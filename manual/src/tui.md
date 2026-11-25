@@ -1,6 +1,6 @@
 # TUI mode
 
-`delta --tui` is an interactive git client and pager whose diffs are rendered by delta. You can
+`delta tui` is an interactive git client and pager whose diffs are rendered by delta. You can
 stage, fold and navigate delta's output whatever its layout: side-by-side, line numbers etc. do not
 prevent staging individual lines. It is based on [gitu](https://github.com/altsem/gitu) by altsem, a
 git client inspired by Magit, and is embedded via a [fork](https://github.com/dandavison/gitu).
@@ -17,14 +17,14 @@ In git config:
 [core]
     pager = delta
 [pager]
-    diff = delta --tui
-    show = delta --tui
-    log = delta --tui
+    diff = delta tui
+    show = delta tui
+    log = delta tui
 [sequence]
-    editor = delta --tui sequence-editor
+    editor = delta tui sequence-editor
 ```
 
-With this, `git diff`, `git show`, `git log` and `git rebase -i` open in the TUI. `delta --tui` on its own opens the status view.
+With this, `git diff`, `git show`, `git log` and `git rebase -i` open in the TUI. `delta tui` on its own opens the status view.
 
 ## Getting around
 
@@ -58,9 +58,9 @@ A fuller config, with ideas for making the TUI look nice. Each part is explained
 
 ```gitconfig
 [pager]
-    diff = delta --tui
-    show = delta --tui
-    log = delta --tui
+    diff = delta tui
+    show = delta tui
+    log = delta tui
 
 # Everything below is optional: suggestions to show what is available.
 
@@ -220,7 +220,7 @@ A menu opens with its key, lists what is in it, and closes with `q`, `esc` or `l
 
 ### Interactive rebase list
 
-With `sequence.editor` set as in Setup, `git rebase -i` opens its instruction list in the TUI. `r i` and `delta --tui rebase <upstream>` open it directly; `r i` with no commit under the cursor opens the log to choose one. Commits are listed newest first, as in the log.
+With `sequence.editor` set as in Setup, `git rebase -i` opens its instruction list in the TUI. `r i` and `delta tui rebase <upstream>` open it directly; `r i` with no commit under the cursor opens the log to choose one. Commits are listed newest first, as in the log.
 
 | key | action | binding |
 |---|---|---|
@@ -359,13 +359,13 @@ With `--quit-if-one-screen` (as less's), output that fits on the screen is print
 
 ```gitconfig
 [pager]
-    log = delta --tui --quit-if-one-screen
+    log = delta tui --quit-if-one-screen
 ```
 
 Other programs that page a diff can use the TUI too, e.g. for `gh pr diff`:
 
 ```sh
-export GH_PAGER='delta --tui'
+export GH_PAGER='delta tui'
 ```
 
 ## TUI config
@@ -391,7 +391,7 @@ A list is the key given once per item, and takes the items of `[delta]` and of e
 Earlier versions of the TUI read its settings from git config's `[delta-tui]` sections. A `[delta-tui]` section in git config is now an error, and the TUI does not start. To convert one, run
 
 ```sh
-delta --tui --migrate-old-config
+delta tui --migrate-old-config
 ```
 
 which prints the settings in your `[delta-tui]` sections as a `[delta]` section, to replace them with. This option is temporary: it will be removed in a future release.
@@ -419,7 +419,7 @@ Values below are the defaults except where marked as an example.
     # commits in the rebase instruction list. See "Log and commit formats" above.
     # Example:
     log-args = --stat
-    # Arguments to the `git show` run by right or enter on a commit and `delta --tui
+    # Arguments to the `git show` run by right or enter on a commit and `delta tui
     # show`. Example:
     show-args = --stat
     # Files left out of diff and log views, as git pathspecs. Example:

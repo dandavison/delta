@@ -1,7 +1,8 @@
 # Full --help output
 
 ```txt
-A viewer for git and diff output
+A viewer for git and diff output. `delta tui` runs it as an interactive git
+client and pager: see `delta tui --help`.
 
 Usage: delta [OPTIONS] [MINUS_FILE] [PLUS_FILE]
 
@@ -489,7 +490,13 @@ Options:
       --line-numbers-left-style <STYLE>
           Style string for the left column of line numbers.
 
-          See STYLES and LINE NUMBERS sections.
+          This styles the text around the line numbers in
+          --line-numbers-left-format, such as the dividing characters. The
+          special value "line" paints that text in the style of the line
+          instead: --line-numbers-minus-style in a removed line,
+          --line-numbers-plus-style in an added line, and
+          --line-numbers-zero-style in an unchanged line. See STYLES and LINE
+          NUMBERS sections.
 
           [default: auto]
 
@@ -522,7 +529,13 @@ Options:
       --line-numbers-right-style <STYLE>
           Style string for the right column of line numbers.
 
-          See STYLES and LINE NUMBERS sections.
+          This styles the text around the line numbers in
+          --line-numbers-right-format, such as the dividing characters. The
+          special value "line" paints that text in the style of the line
+          instead: --line-numbers-minus-style in a removed line,
+          --line-numbers-plus-style in an added line, and
+          --line-numbers-zero-style in an unchanged line. See STYLES and LINE
+          NUMBERS sections.
 
           [default: auto]
 
@@ -827,16 +840,12 @@ Options:
           [default: auto]
           [possible values: auto, always, never]
 
-      --tui
-          Run gitu, an interactive git interface that uses delta to draw
-          diffs.
+      --agent-instructions
+          Print instructions for AI agents on using delta.
 
-          Must be the first argument; the arguments after it are gitu's (see
-          `delta --tui --help`). To use it as git's pager, set e.g.
-          pager.diff to `delta --tui`. See
-          <https://dandavison.github.io/delta/tui.html>.
-
-          [aliases: --gitu]
+          They are a skill: markdown with YAML front matter, which can be
+          saved as a SKILL.md. For now they cover reviewing code with a
+          person in delta tui. Same as `delta tui --agent-instructions`.
 
       --whitespace-error-style <STYLE>
           Style string for whitespace errors.
