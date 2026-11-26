@@ -660,7 +660,7 @@ pub fn paint_minus_and_plus_lines(
     side_by_side: bool,
     config: &config::Config,
 ) {
-    let find_prose = reflow::needs_prose(&lines);
+    let find_prose = reflow::needs_prose(&lines, config);
     let [(minus_syntax, minus_prose), (plus_syntax, plus_prose)] =
         [Minus, Plus].map(|side| syntax_state.side_lines(side, lines[side], find_prose, config));
     let syntax_style_sections = MinusPlus::new(minus_syntax, plus_syntax);

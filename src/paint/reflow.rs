@@ -28,8 +28,8 @@ struct Paragraph<'a> {
 
 /// Whether `highlight` needs to know which lines are prose. Paragraphs are paired across the
 /// sides, so there's nothing to do when a side is empty.
-pub fn needs_prose(lines: &MinusPlus<&Vec<(String, State)>>) -> bool {
-    !lines[Minus].is_empty() && !lines[Plus].is_empty()
+pub fn needs_prose(lines: &MinusPlus<&Vec<(String, State)>>, config: &Config) -> bool {
+    config.prose_reflow && !lines[Minus].is_empty() && !lines[Plus].is_empty()
 }
 
 /// Override the per-line diff styles of rewrapped paragraphs.
@@ -202,7 +202,7 @@ mod tests {
 
     /// The prose of each paragraph in added lines.
     fn paragraphs(extension: &str, text: &str) -> Vec<Vec<String>> {
-        let config = make_config_from_args(&[]);
+        let config = make_config_from_args(&["--prose-reflow=always"]);
         let syntax = config
             .syntax_set
             .find_syntax_by_extension(extension)

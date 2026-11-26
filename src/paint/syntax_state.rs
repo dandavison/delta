@@ -85,7 +85,7 @@ impl<'p> SyntaxState<'p> {
         lines: &'a [(String, State)],
         config: &Config,
     ) -> Vec<LineSections<'a, SyntectStyle>> {
-        if self.highlighter.is_none() {
+        if self.highlighter.is_none() || !any_highlighted(lines, config) {
             return lines
                 .iter()
                 .map(|(line, _)| unstyled(line, config))
@@ -109,7 +109,7 @@ impl<'p> SyntaxState<'p> {
             .highlighter
             .as_ref()
             .filter(|_| any_highlighted(lines, config));
-        if lines.is_empty() {
+        if lines.is_empty() || !should_parse(highlighter, config) {
             return lines
                 .iter()
                 .map(|(line, _)| (unstyled(line, config), None))
@@ -143,6 +143,9 @@ impl<'p> SyntaxState<'p> {
             .highlighter
             .as_ref()
             .filter(|_| Painter::should_compute_syntax_highlighting(state, config));
+        if !should_parse(highlighter, config) {
+            return unstyled(line, config);
+        }
         let Position { plus, minus } = &mut self.position;
         let (sections, _) = plus.parse_line(line, highlighter, false, config);
         if let Some(side) = minus {
@@ -223,6 +226,11 @@ impl SideState {
         }
         (sections, prose)
     }
+}
+
+// Skipping lines leaves the state behind, which only matters for finding prose.
+fn should_parse(highlighter: Option<&Highlighter>, config: &Config) -> bool {
+    config.prose_reflow || highlighter.is_some()
 }
 
 fn any_highlighted(lines: &[(String, State)], config: &Config) -> bool {
