@@ -31,7 +31,7 @@ pub fn show_colors() -> std::io::Result<()> {
 
     let mut painter = paint::Painter::new(writer, &config);
     painter.set_syntax(Some("a.ts"));
-    painter.set_highlighter();
+    painter.reset_syntax_state();
 
     let title_style = ansi_term::Style::new().bold();
     let mut style = style::Style {

@@ -78,7 +78,7 @@ impl StateMachine<'_> {
                 // Emit syntax-highlighted code
                 if self.state == State::Unknown {
                     self.painter.set_syntax(self.get_filename().as_deref());
-                    self.painter.set_highlighter();
+                    self.painter.reset_syntax_state();
                 }
                 self.state = State::Blame(key);
                 self.painter.syntax_highlight_and_paint_line(

@@ -124,7 +124,7 @@ impl StateMachine<'_> {
             self.painter.set_syntax(Some(grep_line.path.as_ref()));
         }
         if new_path || new_section {
-            self.painter.set_highlighter()
+            self.painter.reset_syntax_state()
         }
         self.state = State::Grep(
             self.config

@@ -175,7 +175,7 @@ impl StateMachine<'_> {
         if let Some(side_by_side) = self.hunk_side_by_side.take() {
             self.painter.side_by_side = side_by_side;
         }
-        self.painter.set_highlighter();
+        self.painter.reset_syntax_state();
         self.painter.emit()?;
 
         let ParsedHunkHeader {
@@ -246,7 +246,7 @@ impl StateMachine<'_> {
                 },
             )?;
         };
-        self.painter.set_highlighter();
+        self.painter.reset_syntax_state();
         Ok(true)
     }
 }
