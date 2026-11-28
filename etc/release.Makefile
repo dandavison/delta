@@ -5,8 +5,8 @@ release: \
 	clean \
 	check-environment \
 	bump-version \
-	draft-release-notes \
-	create-github-release \
+	create-draft-release \
+	push-release-tag \
 	bump-version-in-documentation-links
 
 
@@ -33,21 +33,21 @@ $(BUMP_VERSION_SENTINEL): | check-environment
 	touch $(BUMP_VERSION_SENTINEL)
 
 
-draft-release-notes:
+create-draft-release:
 	[ -n  "$$DELTA_OLD_VERSION" ]
 	[ -n  "$$DELTA_NEW_VERSION" ]
 	gh release create "$$DELTA_NEW_VERSION" --draft --generate-notes --notes-start-tag "$$DELTA_OLD_VERSION"
 
 
-CREATE_GITHUB_RELEASE_SENTINEL=.make-sentinels/create-github-release
-create-github-release: $(CREATE_GITHUB_RELEASE_SENTINEL)
-$(CREATE_GITHUB_RELEASE_SENTINEL): | check-environment
+PUSH_RELEASE_TAG_SENTINEL=.make-sentinels/push-release-tag
+push-release-tag: $(PUSH_RELEASE_TAG_SENTINEL)
+$(PUSH_RELEASE_TAG_SENTINEL): | check-environment
 	@echo \# Creating release tag
 	git tag "$$DELTA_NEW_VERSION"
 	git push
 	git push --tags
 	@echo \# See https://github.com/dandavison/delta/releases
-	touch $(CREATE_GITHUB_RELEASE_SENTINEL)
+	touch $(PUSH_RELEASE_TAG_SENTINEL)
 
 
 BUMP_VERSION_IN_DOCUMENTATION_LINKS_SENTINEL=.make-sentinels/bump-version-in-documentation-links
@@ -65,6 +65,6 @@ $(BUMP_VERSION_IN_DOCUMENTATION_LINKS_SENTINEL): | check-environment
 	release	\
 	check-environment \
 	bump-version \
-	draft-release-notes \
-	create-github-release \
+	create-draft-release \
+	push-release-tag \
 	bump-version-in-documentation-links
