@@ -19,9 +19,9 @@ pub fn make_feature() -> Vec<(String, OptionValueFunction)> {
     builtin_feature!([
         (
             "side-by-side",
-            bool,
+            cli::SideBySide,
             None,
-            _opt => true
+            _opt => cli::SideBySide::On(cli::SideBySideScope::All)
         ),
         ("features", bool, None, _opt => "line-numbers"),
         ("line-numbers-left-format", String, None, _opt => "│{nm:^4}│".to_string()),
@@ -258,6 +258,7 @@ pub fn paint_zero_lines_side_by_side<'a>(
     config: &Config,
     line_numbers_data: &mut Option<&mut line_numbers::LineNumbersData>,
     diff_line_metadata: &mut Option<&mut DiffLineMetadata>,
+    line_state: &State,
     painted_prefix: Option<ansi_term::ANSIString>,
     background_color_extends_to_terminal_width: BgShouldFill,
 ) {
@@ -282,9 +283,11 @@ pub fn paint_zero_lines_side_by_side<'a>(
         // before each panel's cell. Compute it once so the counters advance a
         // single step for the line; a wrapped continuation row re-emits the
         // line's record (osc_for_line handles this) so it, too, is identified.
+        // The line's own state, since a combined diff's line takes its record from
+        // it; the states here are drawn as a unified diff's.
         let osc = diff_line_metadata
             .as_mut()
-            .map(|md| md.osc_for_line(&state))
+            .map(|md| md.osc_for_line(if line_index == 0 { line_state } else { &state }))
             .unwrap_or_default();
         for panel_side in &[Left, Right] {
             let (mut panel_line, panel_line_is_empty) = Painter::paint_line(
@@ -692,8 +695,8 @@ pub mod tests {
         .explain_ansi()
         .with_input(TWO_PLUS_LINES_DIFF)
         .expect_after_header(r#"
-        (blue)│(88)    (blue)│(normal)              (blue)│(28)  1 (blue)│(231 22)a (203)=(231) (141)1(normal 22)         (normal)
-        (blue)│(88)    (blue)│(normal)              (blue)│(28)  2 (blue)│(231 22)b (203)=(231) (141)234567(normal 22)    (normal)"#);
+        (blue)│(238)    (blue)│(normal)              (blue)│(28)  1 (blue)│(231 22)a (203)=(231) (141)1(normal 22)         (normal)
+        (blue)│(238)    (blue)│(normal)              (blue)│(28)  2 (blue)│(231 22)b (203)=(231) (141)234567(normal 22)    (normal)"#);
 
         DeltaTest::with_args(&[
             "--side-by-side",
@@ -704,8 +707,8 @@ pub mod tests {
         .explain_ansi()
         .with_input(TWO_PLUS_LINES_DIFF)
         .expect_after_header(r#"
-        (blue)│(88)    (blue)│(normal)              (blue) │(28)  1 (blue)│(231 22)a (203)=(231) (141)1(normal)
-        (blue)│(88)    (blue)│(normal)              (blue) │(28)  2 (blue)│(231 22)b (203)=(231) (141)234567(normal)"#);
+        (blue)│(238)    (blue)│(normal)              (blue) │(28)  1 (blue)│(231 22)a (203)=(231) (141)1(normal)
+        (blue)│(238)    (blue)│(normal)              (blue) │(28)  2 (blue)│(231 22)b (203)=(231) (141)234567(normal)"#);
     }
 
     #[test]
@@ -808,4 +811,175 @@ pub mod tests {
             │    │三 │    │"#,
         );
     }
+
+    #[test]
+    fn test_side_by_side_hunk_only_mixed_hunks_are_side_by_side() {
+        DeltaTest::with_args(&["--side-by-side=hunk", "--width", "40"])
+            .with_input(MIXED_ADDED_AND_NEW_FILE_DIFF)
+            .expect_after_skip(
+                1,
+                r#"
+            #indent_mark
+            a.txt
+            ────────────────────────────────────────
+            
+            ───┐
+            1: │
+            ───┘
+            │  1 │one           │  1 │one
+            │  2 │two           │    │
+            │    │              │  2 │TWO
+            │  3 │three         │  3 │three
+            
+            ────┐
+            10: │
+            ────┘
+             10 ⋮ 10 │ten
+             11 ⋮ 11 │eleven
+                ⋮ 12 │extra1
+                ⋮ 13 │extra2
+             12 ⋮ 14 │twelve
+            
+            added: b.txt
+            ────────────────────────────────────────
+            
+            ───┐
+            1: │
+            ───┘
+                ⋮  1 │new 1
+                ⋮  2 │new 2"#,
+            );
+    }
+
+    #[test]
+    fn test_side_by_side_hunk_switches_layout_after_buffered_lines() {
+        DeltaTest::with_args(&["--side-by-side=hunk", "--width", "40"])
+            .with_input(ZERO_CONTEXT_DIFF)
+            .expect_after_skip(
+                1,
+                r#"
+            #indent_mark
+            a.txt
+            ────────────────────────────────────────
+            
+            ───┐
+            2: │
+            ───┘
+            │  2 │two           │    │
+            │    │              │  2 │TWO
+            
+            ───┐
+            6: │
+            ───┘
+                ⋮  6 │extra1
+                ⋮  7 │extra2
+            
+            ───┐
+            9: │
+            ───┘
+              8 ⋮    │eight"#,
+            );
+    }
+
+    #[test]
+    fn test_side_by_side_hunk_without_line_numbers() {
+        DeltaTest::with_args(&["--side-by-side=hunk", "--width", "40"])
+            .set_config(|cfg| cfg.line_numbers = false)
+            .with_input(MIXED_ADDED_AND_NEW_FILE_DIFF)
+            .expect_after_skip(
+                1,
+                r#"
+            #indent_mark
+            a.txt
+            ────────────────────────────────────────
+            
+            ───┐
+            1: │
+            ───┘
+            one                 one
+            two                 
+                                TWO
+            three               three
+            
+            ────┐
+            10: │
+            ────┘
+            ten
+            eleven
+            extra1
+            extra2
+            twelve
+            
+            added: b.txt
+            ────────────────────────────────────────
+            
+            ───┐
+            1: │
+            ───┘
+            new 1
+            new 2"#,
+            );
+    }
+
+    #[test]
+    fn test_side_by_side_hunk_with_min_width_wider_than_terminal_is_unified() {
+        let unified = DeltaTest::with_args(&["--side-by-side=99999", "--width", "40"])
+            .with_input(MIXED_ADDED_AND_NEW_FILE_DIFF);
+        DeltaTest::with_args(&["--side-by-side=hunk,99999", "--width", "40"])
+            .with_input(MIXED_ADDED_AND_NEW_FILE_DIFF)
+            .expect(&format!("\n{}", unified.output));
+    }
+
+    #[test]
+    fn test_side_by_side_hunk_odd_width_without_line_numbers() {
+        // An odd width pads the right panel (see `UseFullPanelWidth`), but not unified lines.
+        DeltaTest::with_args(&["--side-by-side=hunk", "--width", "41"])
+            .set_config(|cfg| cfg.line_numbers = false)
+            .with_input(MIXED_ADDED_AND_NEW_FILE_DIFF)
+            .expect_contains("\nextra1\n")
+            .expect_contains("\nnew 1\n");
+    }
+
+    const MIXED_ADDED_AND_NEW_FILE_DIFF: &str = "\
+diff --git a/a.txt b/a.txt
+index 1111111..2222222 100644
+--- a/a.txt
++++ b/a.txt
+@@ -1,3 +1,3 @@
+ one
+-two
++TWO
+ three
+@@ -10,3 +10,5 @@
+ ten
+ eleven
++extra1
++extra2
+ twelve
+diff --git a/b.txt b/b.txt
+new file mode 100644
+index 0000000..3333333
+--- /dev/null
++++ b/b.txt
+@@ -0,0 +1,2 @@
++new 1
++new 2
+";
+
+    // As produced by git diff -U0: the first hunk ends with buffered minus and plus lines, and
+    // the hunk lengths of 0 decide the layout of the next hunks without reading ahead.
+    const ZERO_CONTEXT_DIFF: &str = "\
+diff --git a/a.txt b/a.txt
+index 1111111..2222222 100644
+--- a/a.txt
++++ b/a.txt
+@@ -2 +2 @@
+-two
++TWO
+@@ -5,0 +6,2 @@
++extra1
++extra2
+@@ -8 +9,0 @@
+-eight
+";
 }
