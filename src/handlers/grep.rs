@@ -101,6 +101,11 @@ impl StateMachine<'_> {
         let grep_line = if let Some(grep_line) = parse_raw_grep_line(&raw_line) {
             grep_line
         } else {
+            // `rg --json` lines are not printed as themselves, so there is
+            // nothing to color without changing them: leave them alone.
+            if self.config.color_only && self.line.starts_with('{') {
+                return Ok(false);
+            }
             line = self.line.clone(); // TODO: avoid clone
             if let Some(grep_line) = parse_grep_line(&line) {
                 grep_line
