@@ -122,7 +122,8 @@ pub struct StateMachine<'a> {
     // emitted. See look_ahead_at_hunk.
     pub hunk_side_by_side: Option<bool>,
     // The numbers of old and new lines of the current hunk still to come, from its header. None
-    // when they are not counted: in a merge diff, or with --word-diff or --color-words.
+    // when they are not counted: in a merge diff, with --word-diff or --color-words, or when the
+    // hunk does not match its header.
     pub hunk_lines_remaining: Option<(usize, usize)>,
 }
 

@@ -78,15 +78,17 @@ impl StateMachine<'_> {
         if let State::HunkHeader(_, parsed_hunk_header, line, raw_line) = &self.state.clone() {
             self.emit_hunk_header_line(parsed_hunk_header, line, raw_line)?;
         }
-        let new_state = if self.line == "-- " && self.hunk_lines_remaining == Some((0, 0)) {
+        if self.line == "-- " && self.hunk_lines_remaining == Some((0, 0)) {
             // The signature separator that follows the last hunk in `git format-patch` output,
-            // not a removed line, as the hunk is complete. Other lines after a complete hunk are
-            // still handled as hunk lines, because hand-written diffs often have wrong hunk
-            // lengths.
-            None
-        } else {
-            new_line_state(&self.line, &self.raw_line, &self.state, self.config)
-        };
+            // not a removed line, as the hunk is complete. The signature after it is not part of
+            // the diff. Other lines after a complete hunk are still handled as hunk lines,
+            // because hand-written diffs often have wrong hunk lengths.
+            self.painter.paint_buffered_minus_and_plus_lines();
+            self.state = State::Unknown;
+            self.hunk_lines_remaining = None;
+            return self.emit_line_unchanged();
+        }
+        let new_state = new_line_state(&self.line, &self.raw_line, &self.state, self.config);
         if let (
             Some(
                 HunkMinus(Combined(MergeParents::Prefix(prefix), _), _)
@@ -153,6 +155,10 @@ impl StateMachine<'_> {
                 // The first character here could be e.g. '\' from '\ No newline at end of file'. This
                 // is not a hunk line, but the parser does not have a more accurate state corresponding
                 // to this.
+                if !self.line.starts_with('\\') {
+                    // The hunk does not match its header.
+                    self.hunk_lines_remaining = None;
+                }
                 self.painter.paint_buffered_minus_and_plus_lines();
                 self.painter
                     .output_buffer
@@ -165,12 +171,12 @@ impl StateMachine<'_> {
         Ok(true)
     }
 
-    /// Count a hunk line with `minus` old and `plus` new lines toward the hunk's lengths.
+    /// Count a hunk line with `minus` old and `plus` new lines toward the hunk's lengths, and
+    /// stop counting if the hunk has more lines than its header says.
     fn count_hunk_line(&mut self, minus: usize, plus: usize) {
-        if let Some((minus_remaining, plus_remaining)) = &mut self.hunk_lines_remaining {
-            *minus_remaining = minus_remaining.saturating_sub(minus);
-            *plus_remaining = plus_remaining.saturating_sub(plus);
-        }
+        self.hunk_lines_remaining = self
+            .hunk_lines_remaining
+            .and_then(|(m, p)| Some((m.checked_sub(minus)?, p.checked_sub(plus)?)));
     }
 }
 
@@ -389,6 +395,67 @@ index 94954ab..543b7f1 100644
         let input = FORMAT_PATCH_TAIL.replace("@@ -1,2 +1,2 @@", "@@ -1,3 +1,2 @@");
         let output = run_delta(&input, &make_config_from_args(&[]));
         assert!(!output.lines().any(|line| line == "-- "), "{}", output);
+    }
+
+    #[test]
+    fn test_format_patch_signature_hunk_boundaries() {
+        let header = "diff --git a/f b/f\n--- a/f\n+++ b/f\n";
+        let signature = "-- \n-custom\n+signature\n with context prefix\n\n";
+        for hunk in [
+            "@@ -1 +0,0 @@\n--\n",
+            "@@ -0,0 +1 @@\n+new\n",
+            "@@ -1 +1 @@\n-old\n+new\n",
+            "@@ -1,2 +1 @@\n-old\n context\n",
+            "@@ -1 +1 @@\n-old\n\\ No newline at end of file\n+new\n\\ No newline at end of file\n",
+            "@@ -1 +0,0 @@\n-old\n\\ Keine neue Zeile am Dateiende.\n",
+            "@@ -0,0 +0,0 @@\n",
+            "@@ -1 +1 @@\n-old\n+new\n@@ -5 +4,0 @@\n-- \n",
+        ] {
+            for args in [
+                vec!["--color-only"],
+                vec!["--line-numbers"],
+                vec!["--side-by-side"],
+            ] {
+                DeltaTest::with_args(&args)
+                    .with_input(&format!("{header}{hunk}{signature}"))
+                    .expect_raw_contains(&format!("\n{signature}"));
+            }
+        }
+
+        // Both plain unified diffs and later files/patches must reset the counts.
+        let diff = "--- a/f\n+++ b/f\n@@ -1 +0,0 @@\n-- \n";
+        DeltaTest::with_args(&["--color-only"])
+            .with_input(&format!("{diff}{signature}"))
+            .expect_raw_contains(&format!("\n{signature}"));
+        let patch =
+            format!("{header}@@ -1 +0,0 @@\n-old\n{header}@@ -1 +1 @@\n-- \n+new\n{signature}");
+        let output = DeltaTest::with_args(&["--color-only"]).with_input(&patch.repeat(2));
+        assert_eq!(output.raw_output.matches(signature).count(), 2);
+    }
+
+    #[test]
+    fn test_format_patch_signature_requires_complete_hunk() {
+        for hunk in [
+            "@@ -1,2 +0,0 @@\n-old\n",           // Missing old line.
+            "@@ -1 +1 @@\n-old\n",               // Missing new line.
+            "@@ -1 +0,0 @@\n-old\n-extra\n",     // Overrun.
+            "@@ -1 +0,0 @@\n-old\nunexpected\n", // Lost boundary.
+        ] {
+            DeltaTest::with_args(&[
+                "--color-only",
+                "--minus-style",
+                "red",
+                "--minus-emph-style",
+                "red",
+                "--whitespace-error-style",
+                "red",
+            ])
+            .explain_ansi()
+            .with_input(&format!(
+                "diff --git a/f b/f\n--- a/f\n+++ b/f\n{hunk}-- \n"
+            ))
+            .expect_contains("(red)-- (normal)");
+        }
     }
 
     mod word_diff {
