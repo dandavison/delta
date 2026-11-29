@@ -127,6 +127,17 @@ impl StateMachine<'_> {
                 self.minus_line_counter.count_line();
                 state
             }
+            _ if self.line.starts_with('\\')
+                && matches!(self.state, HunkMinus(Unified, _))
+                && !self.painter.minus_lines.is_empty() =>
+            {
+                // "\ No newline at end of file" after removed lines. Added lines may follow, so
+                // don't paint the removed lines yet.
+                let mut marker = tabs::expand(&self.raw_line, &self.config.tab_cfg);
+                marker.push('\n');
+                self.painter.minus_no_newline_marker = Some(marker);
+                self.state.clone()
+            }
             _ => {
                 // The first character here could be e.g. '\' from '\ No newline at end of file'. This
                 // is not a hunk line, but the parser does not have a more accurate state corresponding

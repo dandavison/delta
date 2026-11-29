@@ -28,6 +28,10 @@ pub type LineSections<'a, S> = Vec<(S, &'a str)>;
 pub struct Painter<'p> {
     pub minus_lines: Vec<(String, State)>,
     pub plus_lines: Vec<(String, State)>,
+    // A "\ No newline at end of file" line that followed `minus_lines`. It is emitted after
+    // `minus_lines` are painted, so that they are painted together with the plus lines that
+    // follow it.
+    pub minus_no_newline_marker: Option<String>,
     pub writer: &'p mut dyn Write,
     pub syntax: &'p SyntaxReference,
     pub highlighter: Option<HighlightLines<'p>>,
@@ -105,6 +109,7 @@ impl<'p> Painter<'p> {
         Self {
             minus_lines: Vec::new(),
             plus_lines: Vec::new(),
+            minus_no_newline_marker: None,
             output_buffer: String::new(),
             syntax: default_syntax,
             highlighter: None,
@@ -182,6 +187,7 @@ impl<'p> Painter<'p> {
             &mut self.highlighter,
             &mut self.output_buffer,
             self.side_by_side,
+            self.minus_no_newline_marker.take().as_deref(),
             self.config,
         );
         self.minus_lines.clear();
@@ -644,6 +650,7 @@ fn unified_line_numbers_data<'a, 'p>(
     line_numbers_data.as_mut().filter(|_| config.line_numbers)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn paint_minus_and_plus_lines(
     lines: MinusPlus<&Vec<(String, State)>>,
     line_numbers_data: &mut Option<LineNumbersData>,
@@ -651,6 +658,7 @@ pub fn paint_minus_and_plus_lines(
     highlighter: &mut Option<HighlightLines>,
     output_buffer: &mut String,
     side_by_side: bool,
+    minus_no_newline_marker: Option<&str>,
     config: &config::Config,
 ) {
     let syntax_style_sections = MinusPlus::new(
@@ -694,7 +702,10 @@ pub fn paint_minus_and_plus_lines(
             diff_line_metadata,
             output_buffer,
             config,
-        )
+        );
+        if let Some(marker) = minus_no_newline_marker {
+            output_buffer.push_str(marker);
+        }
     } else {
         // Unified diff mode:
         if !lines[Minus].is_empty() {
@@ -710,6 +721,9 @@ pub fn paint_minus_and_plus_lines(
                 Some(config.minus_empty_line_marker_style),
                 BgShouldFill::default(),
             );
+        }
+        if let Some(marker) = minus_no_newline_marker {
+            output_buffer.push_str(marker);
         }
         if !lines[Plus].is_empty() {
             Painter::paint_lines(

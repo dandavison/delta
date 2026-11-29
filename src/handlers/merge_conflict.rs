@@ -203,6 +203,7 @@ impl StateMachine<'_> {
                 &mut self.painter.highlighter,
                 &mut self.painter.output_buffer,
                 self.painter.side_by_side,
+                None,
                 self.config,
             );
             self.painter.emit()?;
