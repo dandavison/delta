@@ -7,6 +7,7 @@ use bat::assets::HighlightingAssets;
 use console::Term;
 
 use crate::cli;
+use crate::color::ColorMode;
 use crate::config;
 use crate::env::DeltaEnv;
 use crate::errors::*;
@@ -100,13 +101,79 @@ pub fn set_options(
     set_available_terminal_width(opt);
     set_side_by_side_width(opt);
     let input_features = decide_features_on_the_command_line(opt, &builtin_features, arg_matches);
-    let features = gather_features_without_switches_that_are_off(
+    // Gathering reads whether --features was given from opt.features, and its result replaces
+    // that, so each gathering starts from the command line's value. Each also starts from the
+    // features that the command line keeps out, since a feature for the mode can change which
+    // switches are off.
+    let features_arg = opt.features.clone();
+    let features_kept_out_by_command_line = opt.computed.features_kept_out.clone();
+    let mut features = gather_features_without_switches_that_are_off(
         opt,
         &builtin_features,
         git_config,
         &input_features,
         arg_matches,
+        None,
     );
+    opt.features = Some(features.join(" "));
+
+    // Set light, dark, and syntax-theme, and decide the mode from them, before other option
+    // values are read, since some depend on the mode, such as the line-numbers feature's colours.
+    // The mode is decided from the features without dark-features or light-features, so that a
+    // feature in those cannot change the mode that selects it. Whether to ask the terminal its
+    // background depends on color-only.
+    set__light__dark__syntax_theme__options(opt, git_config, arg_matches, &option_names);
+    set_options!(
+        [color_only],
+        opt,
+        builtin_features,
+        git_config,
+        arg_matches,
+        &option_names,
+        false
+    );
+    // The command line turns color-only on or off, as it does other switch features below.
+    if opt
+        .computed
+        .command_line_switch_features
+        .contains("color-only")
+    {
+        opt.color_only = true;
+    }
+    if opt.computed.features_turned_off.contains("color-only") {
+        opt.color_only = false;
+    }
+    theme::set_color_mode(opt);
+    let mode = Some(opt.computed.color_mode).filter(|mode| {
+        git_config.as_ref().is_some_and(|git_config| {
+            git_config
+                .get::<String>(features_for_mode_key(*mode))
+                .is_some()
+        })
+    });
+    if mode.is_some() {
+        opt.features = features_arg;
+        opt.computed.features_kept_out = features_kept_out_by_command_line;
+        features = gather_features_without_switches_that_are_off(
+            opt,
+            &builtin_features,
+            git_config,
+            &input_features,
+            arg_matches,
+            mode,
+        );
+        opt.features = Some(features.join(" "));
+        // A feature for the mode may set the syntax theme.
+        set_options!(
+            [syntax_theme],
+            opt,
+            HashMap::<String, features::BuiltinFeature>::new(),
+            git_config,
+            arg_matches,
+            &option_names,
+            false
+        );
+    }
     // The features of the hunks that --side-by-side=hunk draws in a single column: those in
     // effect, without side-by-side's own values, but with the line-numbers it brings in.
     let features_without_side_by_side: Vec<String> = features
@@ -114,10 +181,6 @@ pub fn set_options(
         .filter(|feature| *feature != "side-by-side")
         .cloned()
         .collect();
-    opt.features = Some(features.join(" "));
-
-    // Set light, dark, and syntax-theme.
-    set__light__dark__syntax_theme__options(opt, git_config, arg_matches, &option_names);
 
     // HACK: make minus-line styles have syntax-highlighting iff side-by-side.
     if features.contains(&"side-by-side".to_string()) {
@@ -280,7 +343,7 @@ pub fn set_options(
     // Setting ComputedValues
     set_widths_and_isatty(opt);
     set_true_color(opt);
-    theme::set__color_mode__syntax_theme__syntax_set(opt, assets);
+    theme::set__syntax_theme__syntax_set(opt, assets);
     opt.computed.inspect_raw_lines =
         cli::InspectRawLines::from_str(&opt.inspect_raw_lines).unwrap();
     opt.computed.paging_mode = parse_paging_mode(&opt.paging_mode);
@@ -361,11 +424,16 @@ fn set__light__dark__syntax_theme__options(
 //    - `diff-so-fancy`
 //    - `navigate`
 //
-// 3. Suppose the main [delta] section has `features = d e`. Then
+// 3. Suppose the main [delta] section has `dark-features = g h`, and delta renders for a dark
+//    background (`light-features` for a light one). Then
+//    - `h`, followed by h's "ordered descendents"
+//    - `g`, followed by g's "ordered descendents"
+//
+// 4. Suppose the main [delta] section has `features = d e`. Then
 //    - `e`, followed by e's "ordered descendents"
 //    - `d`, followed by d's "ordered descendents"
 //
-// 4. Suppose the main [delta] section has `diff-highlight = true` followed by `raw = true`.
+// 5. Suppose the main [delta] section has `diff-highlight = true` followed by `raw = true`.
 //    Then
 //    - `diff-highlight`
 //    - `raw`
@@ -566,12 +634,14 @@ enum Origin {
 }
 
 /// The features gathered from `input_features` (those named in --features or DELTA_FEATURES), the
-/// flags, and git config.
+/// flags, and git config. `mode`, if given, adds the features that git config lists for it in
+/// `dark-features` or `light-features`.
 fn gather_features(
     opt: &cli::Opt,
     builtin_features: &HashMap<String, features::BuiltinFeature>,
     git_config: &Option<GitConfig>,
     input_features: &[String],
+    mode: Option<ColorMode>,
 ) -> Gathered {
     let mut features = VecDeque::new();
     let mut named = HashSet::new();
@@ -615,8 +685,24 @@ fn gather_features(
     let from_command_line = features.iter().cloned().collect();
 
     if let Some(git_config) = git_config {
-        // Gather features from [delta] section if --features was not passed.
+        // Gather features from [delta] section if --features was not passed: those for the mode,
+        // which rank above the others.
         if opt.features.is_none() {
+            let for_mode =
+                mode.and_then(|mode| git_config.get::<String>(features_for_mode_key(mode)));
+            if let Some(feature_string) = for_mode {
+                for feature in split_feature_string(&feature_string) {
+                    gather_features_recursively(
+                        feature,
+                        Origin::User,
+                        &mut features,
+                        &mut named,
+                        builtin_features,
+                        opt,
+                        Some(git_config),
+                    )
+                }
+            }
             if let Some(feature_string) = git_config.get::<String>("delta.features") {
                 for feature in split_feature_string(&feature_string) {
                     gather_features_recursively(
@@ -802,13 +888,14 @@ fn gather_features_without_switches_that_are_off(
     git_config: &mut Option<GitConfig>,
     input_features: &[String],
     arg_matches: &clap::ArgMatches,
+    mode: Option<ColorMode>,
 ) -> Vec<String> {
     loop {
         let Gathered {
             features,
             from_command_line,
             named_by_user,
-        } = gather_features(opt, builtin_features, git_config, input_features);
+        } = gather_features(opt, builtin_features, git_config, input_features, mode);
         opt.computed.command_line_features = from_command_line;
         opt.computed.features_named_by_user = named_by_user;
         let given = opt.features.replace(features.join(" "));
@@ -891,6 +978,14 @@ fn set_unified_line_numbers_formats(
     opt.computed.unified_line_numbers_right_format =
         get_unified_option_value!(line_numbers_right_format, "line-numbers-right-format");
     opt.features = features;
+}
+
+/// The git config key that lists the features for `mode`.
+fn features_for_mode_key(mode: ColorMode) -> &'static str {
+    match mode {
+        ColorMode::Dark => "delta.dark-features",
+        ColorMode::Light => "delta.light-features",
+    }
 }
 
 fn split_feature_string(features: &str) -> impl Iterator<Item = &str> {
