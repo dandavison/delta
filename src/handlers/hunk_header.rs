@@ -34,10 +34,26 @@ use regex::Regex;
 #[derive(Clone, Default, Debug, PartialEq, Eq)]
 pub struct ParsedHunkHeader {
     code_fragment: String,
-    line_numbers_and_hunk_lengths: Vec<(usize, usize)>,
+    pub line_numbers_and_hunk_lengths: Vec<(usize, usize)>,
+}
+
+impl ParsedHunkHeader {
+    /// The number of lines on the minus and plus sides of a unified diff hunk, or None for a
+    /// combined diff hunk.
+    pub fn unified_hunk_lengths(&self) -> Option<(usize, usize)> {
+        match self.line_numbers_and_hunk_lengths.as_slice() {
+            &[(_, minus_length), (_, plus_length)] => Some((minus_length, plus_length)),
+            _ => None,
+        }
+    }
 }
 
 pub enum HunkHeaderIncludeHunkLabel {
+    Yes,
+    No,
+}
+
+pub enum HunkHeaderIncludeBlankRowAbove {
     Yes,
     No,
 }
@@ -165,6 +181,10 @@ impl StateMachine<'_> {
         raw_line: &str,
     ) -> std::io::Result<bool> {
         self.painter.paint_buffered_minus_and_plus_lines();
+        // Switch layout only now: the lines just painted belong to the previous hunk.
+        if let Some(side_by_side) = self.hunk_side_by_side.take() {
+            self.painter.side_by_side = side_by_side;
+        }
         self.painter.set_highlighter();
         self.painter.emit()?;
 
@@ -181,17 +201,31 @@ impl StateMachine<'_> {
                 .initialize_hunk(line_numbers_and_hunk_lengths, self.plus_file.to_string());
         }
 
+        if let Some(md) = self.painter.diff_line_metadata.as_mut() {
+            // Select the file path the same way the hunk-header line below does.
+            let file = if self.plus_file == "/dev/null" {
+                self.minus_file.clone()
+            } else {
+                self.plus_file.clone()
+            };
+            md.initialize_hunk(line_numbers_and_hunk_lengths, file);
+        }
+
+        // The `h` record for every row of the hunk-header decoration. Empty
+        // when no host negotiated emission, in which case the decoration is
+        // drawn unchanged.
+        let h_osc = self
+            .painter
+            .diff_line_metadata
+            .as_ref()
+            .map_or(String::new(), |md| md.osc_for_hunk_header());
+
         if self.config.hunk_header_style.is_raw {
-            write_hunk_header_raw(&mut self.painter, line, raw_line, self.config)?;
+            write_hunk_header_raw(&mut self.painter, line, raw_line, &h_osc, self.config)?;
         } else if self.config.hunk_header_style.is_omitted {
+            write!(self.painter.writer, "{h_osc}")?;
             writeln!(self.painter.writer)?;
         } else {
-            // Add a blank line below the hunk-header-line for readability, unless
-            // color_only mode is active.
-            if !self.config.color_only {
-                writeln!(self.painter.writer)?;
-            }
-
             write_line_of_code_with_optional_path_and_line_number(
                 code_fragment,
                 line_numbers_and_hunk_lengths,
@@ -212,6 +246,14 @@ impl StateMachine<'_> {
                 &self.config.hunk_header_style_include_code_fragment,
                 ":",
                 self.config,
+                &h_osc,
+                // Add a blank line above the hunk-header-line for readability, unless
+                // color_only mode is active.
+                if self.config.color_only {
+                    &HunkHeaderIncludeBlankRowAbove::No
+                } else {
+                    &HunkHeaderIncludeBlankRowAbove::Yes
+                },
             )?;
         };
         self.painter.set_highlighter();
@@ -277,6 +319,7 @@ fn write_hunk_header_raw(
     painter: &mut Painter,
     line: &str,
     raw_line: &str,
+    metadata_osc: &str,
     config: &Config,
 ) -> std::io::Result<()> {
     let (mut draw_fn, pad, decoration_ansi_term_style) =
@@ -284,14 +327,20 @@ fn write_hunk_header_raw(
     if config.hunk_header_style.decoration_style != DecorationStyle::NoDecoration {
         writeln!(painter.writer)?;
     }
-    draw_fn(
+    crate::features::diff_line_metadata::write_with_header_osc(
         painter.writer,
-        &format!("{}{}", line, if pad { " " } else { "" }),
-        &format!("{}{}", raw_line, if pad { " " } else { "" }),
-        "",
-        &config.decorations_width,
-        config.hunk_header_style,
-        decoration_ansi_term_style,
+        metadata_osc,
+        |w| {
+            draw_fn(
+                w,
+                &format!("{}{}", line, if pad { " " } else { "" }),
+                &format!("{}{}", raw_line, if pad { " " } else { "" }),
+                "",
+                &config.decorations_width,
+                config.hunk_header_style,
+                decoration_ansi_term_style,
+            )
+        },
     )?;
     Ok(())
 }
@@ -313,6 +362,8 @@ pub fn write_line_of_code_with_optional_path_and_line_number(
     include_code_fragment: &HunkHeaderIncludeCodeFragment,
     file_path_separator: &str,
     config: &Config,
+    metadata_osc: &str,
+    include_blank_row_above: &HunkHeaderIncludeBlankRowAbove,
 ) -> std::io::Result<()> {
     let (mut draw_fn, _, decoration_ansi_term_style) = draw::get_draw_function(decoration_style);
     let line = match (config.color_only, include_code_fragment) {
@@ -339,6 +390,9 @@ pub fn write_line_of_code_with_optional_path_and_line_number(
     );
 
     if !line.is_empty() || !file_with_line_number.is_empty() {
+        if matches!(include_blank_row_above, HunkHeaderIncludeBlankRowAbove::Yes) {
+            writeln!(painter.writer)?;
+        }
         write_to_output_buffer(
             &file_with_line_number,
             file_path_separator,
@@ -348,16 +402,26 @@ pub fn write_line_of_code_with_optional_path_and_line_number(
             painter,
             config,
         );
-        draw_fn(
+        let output_buffer = &painter.output_buffer;
+        crate::features::diff_line_metadata::write_with_header_osc(
             painter.writer,
-            &painter.output_buffer,
-            &painter.output_buffer,
-            "",
-            &config.decorations_width,
-            config.null_style,
-            decoration_ansi_term_style,
+            metadata_osc,
+            |w| {
+                draw_fn(
+                    w,
+                    output_buffer,
+                    output_buffer,
+                    "",
+                    &config.decorations_width,
+                    config.null_style,
+                    decoration_ansi_term_style,
+                )
+            },
         )?;
         painter.output_buffer.clear();
+    } else if matches!(include_blank_row_above, HunkHeaderIncludeBlankRowAbove::Yes) {
+        // There is no header row, so the blank row carries its metadata.
+        writeln!(painter.writer, "{metadata_osc}")?;
     }
 
     Ok(())
@@ -671,6 +735,52 @@ pub mod tests {
             integration_test_utils::run_delta(GIT_LOG_OUTPUT_WITH_NOT_A_HUNK_HEADER, &config);
         let output = strip_ansi_codes(&output);
         assert!(output.contains("@@@2021-12-05"));
+    }
+
+    #[test]
+    fn test_hunk_header_record_when_hunk_header_row_is_empty() {
+        // With no file, line number or code fragment to show, delta draws no
+        // hunk header row. The hunk's `h` record goes on the blank row above
+        // where the header row would be, so that a host can still see where
+        // the hunk starts.
+        let input = "\
+diff --git a/a.txt b/a.txt
+index 1111111..2222222 100644
+--- a/a.txt
++++ b/a.txt
+@@ -1,3 +1,3 @@
+ one
+-two
++TWO
+ three
+@@ -10,3 +10,3 @@
+ ten
+-eleven
++ELEVEN
+ twelve
+";
+        let config = integration_test_utils::make_config_from_args(&[
+            "--hunk-header-style",
+            "syntax",
+            "--file-style",
+            "omit",
+            "--file-decoration-style",
+            "none",
+        ]);
+        let output = integration_test_utils::run_delta_with_diff_line_metadata(input, &config);
+        let output = strip_ansi_codes(&output.replace("\x1b]1717;", "⟦").replace("\x1b\\", "⟧"));
+        insta::assert_snapshot!(output, @r"
+        ⟦1;h;1;;a.txt⟧
+        ⟦1;c;1;;a.txt⟧one
+        ⟦1;d;2;2;a.txt⟧two
+        ⟦1;a;2;;a.txt⟧TWO
+        ⟦1;c;3;;a.txt⟧three
+        ⟦1;h;10;;a.txt⟧
+        ⟦1;c;10;;a.txt⟧ten
+        ⟦1;d;11;11;a.txt⟧eleven
+        ⟦1;a;11;;a.txt⟧ELEVEN
+        ⟦1;c;12;;a.txt⟧twelve
+        ");
     }
 
     const GIT_LOG_OUTPUT_WITH_NOT_A_HUNK_HEADER: &str = "\

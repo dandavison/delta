@@ -96,7 +96,19 @@ impl StateMachine<'_> {
                 _ => None,
             }
         });
-        self.state = match new_line_state(&self.line, &self.raw_line, &self.state, self.config) {
+        let new_state = new_line_state(&self.line, &self.raw_line, &self.state, self.config);
+        if let (
+            Some(
+                HunkMinus(Combined(MergeParents::Prefix(prefix), _), _)
+                | HunkZero(Combined(MergeParents::Prefix(prefix), _), _)
+                | HunkPlus(Combined(MergeParents::Prefix(prefix), _), _),
+            ),
+            Some(metadata),
+        ) = (&new_state, self.painter.diff_line_metadata.as_mut())
+        {
+            metadata.hold_combined_line(prefix);
+        }
+        self.state = match new_state {
             Some(HunkMinus(diff_type, raw_line)) => {
                 if let HunkPlus(_, _) = self.state {
                     // We have just entered a new subhunk; process the previous one
@@ -132,6 +144,17 @@ impl StateMachine<'_> {
                 self.painter.paint_zero_line(&line, state.clone());
                 self.minus_line_counter.count_line();
                 state
+            }
+            _ if self.line.starts_with('\\')
+                && matches!(self.state, HunkMinus(Unified, _))
+                && !self.painter.minus_lines.is_empty() =>
+            {
+                // "\ No newline at end of file" after removed lines. Added lines may follow, so
+                // don't paint the removed lines yet.
+                let mut marker = tabs::expand(&self.raw_line, &self.config.tab_cfg);
+                marker.push('\n');
+                self.painter.minus_no_newline_marker = Some(marker);
+                self.state.clone()
             }
             _ => {
                 // The first character here could be e.g. '\' from '\ No newline at end of file'. This
@@ -292,7 +315,53 @@ fn new_line_state(
 
 #[cfg(test)]
 mod tests {
-    use crate::tests::integration_test_utils::DeltaTest;
+    use crate::ansi::strip_ansi_codes;
+    use crate::tests::integration_test_utils::{make_config_from_args, run_delta, DeltaTest};
+
+    const DIFF_WITH_MINUS_NO_NEWLINE_MARKER: &str = r#"diff --git i/test.json w/test.json
+index d89de76..34d7810 100644
+--- i/test.json
++++ w/test.json
+@@ -1,4 +1,4 @@
+ {
+   "foo": "bar",
+-  "baz": "qux"
+-}
+\ No newline at end of file
++  "baz": ""
++}
+"#;
+
+    #[test]
+    fn test_minus_no_newline_marker_does_not_change_other_lines() {
+        let without_marker =
+            DIFF_WITH_MINUS_NO_NEWLINE_MARKER.replace("\\ No newline at end of file\n", "");
+        for args in [
+            &[][..],
+            &["--line-numbers"],
+            &["--side-by-side"],
+            &["--color-only"],
+        ] {
+            let config = make_config_from_args(args);
+            let output = run_delta(DIFF_WITH_MINUS_NO_NEWLINE_MARKER, &config);
+            let marker = output
+                .lines()
+                .find(|line| strip_ansi_codes(line) == "\\ No newline at end of file")
+                .unwrap_or_else(|| panic!("no marker line in output with args {:?}", args));
+            assert_eq!(
+                output.replacen(&format!("{marker}\n"), "", 1),
+                run_delta(&without_marker, &config),
+                "args: {args:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_minus_no_newline_marker_keeps_its_position_with_color_only() {
+        let config = make_config_from_args(&["--color-only"]);
+        let output = run_delta(DIFF_WITH_MINUS_NO_NEWLINE_MARKER, &config);
+        assert_eq!(strip_ansi_codes(&output), DIFF_WITH_MINUS_NO_NEWLINE_MARKER);
+    }
 
     #[test]
     fn test_format_patch_signature() {
@@ -485,6 +554,81 @@ Custom signature\n\n";
 ",
             );
         }
+
+        #[test]
+        fn test_map_styles_to_delta_style_name() {
+            DeltaTest::with_args(&[
+                "--minus-emph-style",
+                "bold blue",
+                "--plus-emph-style",
+                "dim yellow",
+                "--map-styles",
+                "#010101 => minus-emph-style, #010201 => plus-emph-style",
+            ])
+            .explain_ansi()
+            .with_input(DIFF_WITH_PRIVATE_COLORS)
+            .expect_after_skip(
+                7,
+                "
+(bold blue)aaa(normal)
+(dim yellow)bbb(normal)
+",
+            );
+        }
+
+        #[test]
+        fn test_map_styles_line_ending_in_emph_is_filled_in_non_emph_style() {
+            DeltaTest::with_args(&[
+                "--side-by-side",
+                "--width",
+                "24",
+                "--line-numbers-left-format",
+                "",
+                "--line-numbers-right-format",
+                "",
+                "--minus-non-emph-style",
+                "normal red",
+                "--minus-emph-style",
+                "normal blue",
+                "--plus-non-emph-style",
+                "normal green",
+                "--plus-emph-style",
+                "normal yellow",
+                "--map-styles",
+                "#010102 => minus-non-emph-style, #010101 => minus-emph-style, \
+                 #010202 => plus-non-emph-style, #010201 => plus-emph-style",
+            ])
+            .explain_ansi()
+            .with_input(DIFF_ENDING_IN_PRIVATE_EMPH_COLOR)
+            .expect_after_skip(
+                7,
+                "
+(normal red)a (normal blue)b(normal red)         (normal green)a (normal yellow)c(normal)
+",
+            );
+        }
+
+        // A diff whose lines a program other than git colored, with colors that git does not use.
+        const DIFF_WITH_PRIVATE_COLORS: &str = "\
+diff --git a/file b/file
+index 72943a1..f761ec1 100644
+--- a/file
++++ b/file
+@@ -1 +1 @@
+\x1b[38;2;1;1;1m-aaa\x1b[0m
+\x1b[38;2;1;2;1m+bbb\x1b[0m
+";
+
+        // As DIFF_WITH_PRIVATE_COLORS, with each line ending in a second color.
+        const DIFF_ENDING_IN_PRIVATE_EMPH_COLOR: &str = "\
+diff --git a/file b/file
+index 72943a1..f761ec1 100644
+--- a/file
++++ b/file
+@@ -1 +1 @@
+\x1b[38;2;1;1;2m-a \x1b[38;2;1;1;1mb\x1b[0m
+\x1b[38;2;1;2;2m+a \x1b[38;2;1;2;1mc\x1b[0m
+";
 
         const GIT_DIFF_WITH_COLOR: &str = r#"\
 [33mcommit 3ef7fba7258fe473f1d8befff367bb793c786107[m
