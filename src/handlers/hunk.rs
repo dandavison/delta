@@ -142,7 +142,23 @@ impl StateMachine<'_> {
                 // The first character here could be e.g. '\' from '\ No newline at end of file'. This
                 // is not a hunk line, but the parser does not have a more accurate state corresponding
                 // to this.
+                // A removed "-- " line followed by a line that is not a hunk line is the signature
+                // separator in `git format-patch` output, followed by the signature: by default,
+                // the git version. So show it unchanged.
+                let signature_separator = !self.line.is_empty()
+                    && !self.line.starts_with('\\')
+                    && self.painter.plus_lines.is_empty()
+                    && matches!(
+                        self.painter.minus_lines.last(),
+                        Some((line, HunkMinus(Unified, _))) if line == "- \n"
+                    );
+                if signature_separator {
+                    self.painter.minus_lines.pop();
+                }
                 self.painter.paint_buffered_minus_and_plus_lines();
+                if signature_separator {
+                    self.painter.output_buffer.push_str("-- \n");
+                }
                 self.painter
                     .output_buffer
                     .push_str(&tabs::expand(&self.raw_line, &self.config.tab_cfg));
@@ -343,6 +359,60 @@ index d89de76..34d7810 100644
         let config = make_config_from_args(&["--color-only"]);
         let output = run_delta(DIFF_WITH_MINUS_NO_NEWLINE_MARKER, &config);
         assert_eq!(strip_ansi_codes(&output), DIFF_WITH_MINUS_NO_NEWLINE_MARKER);
+    }
+
+    const FORMAT_PATCH_TAIL: &str = "\
+diff --git a/a.txt b/a.txt
+index 94954ab..543b7f1 100644
+--- a/a.txt
++++ b/a.txt
+@@ -1,2 +1,2 @@
+ hello
+-world
++world1
+-- 
+2.55.0
+";
+
+    #[test]
+    fn test_format_patch_signature_after_hunk_is_not_a_removed_line() {
+        let output = run_delta(FORMAT_PATCH_TAIL, &make_config_from_args(&[]));
+        assert!(output.lines().any(|line| line == "-- "), "{}", output);
+        assert!(output.lines().any(|line| line == "2.55.0"), "{}", output);
+    }
+
+    #[test]
+    fn test_format_patch_signature() {
+        let input = "From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001\n\
+From: Example <example@example.com>\n\
+Date: Thu, 24 Sep 2026 00:00:00 +0000\n\
+Subject: [PATCH] Remove hyphens\n\n\
+---\n\
+ file.txt | 2 --\n\
+ 1 file changed, 2 deletions(-)\n\n\
+diff --git a/file.txt b/file.txt\n\
+index 1234567..e69de29 100644\n\
+--- a/file.txt\n\
++++ b/file.txt\n\
+@@ -1,2 +0,0 @@\n\
+--\n\
+-- \n\
+-- \n\
+Custom signature\n\n";
+        DeltaTest::with_args(&[
+            "--color-only",
+            "--minus-style",
+            "red",
+            "--minus-emph-style",
+            "red",
+            "--whitespace-error-style",
+            "red",
+        ])
+        .explain_ansi()
+        .with_input(input)
+        .expect_contains("(red)--(normal)")
+        .expect_contains("(red)-- (normal)")
+        .expect_raw_contains("\n-- \nCustom signature\n\n");
     }
 
     mod word_diff {
