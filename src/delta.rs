@@ -121,10 +121,6 @@ pub struct StateMachine<'a> {
     // With --side-by-side=hunk, the layout of the hunk whose header has been read but not yet
     // emitted. See look_ahead_at_hunk.
     pub hunk_side_by_side: Option<bool>,
-    // The numbers of old and new lines of the current hunk still to come, from its header. None
-    // when they are not counted: in a merge diff, with --word-diff or --color-words, or when the
-    // hunk does not match its header.
-    pub hunk_lines_remaining: Option<(usize, usize)>,
 }
 
 pub fn delta<I>(lines: ByteLines<I>, writer: &mut dyn Write, config: &Config) -> std::io::Result<()>
@@ -162,7 +158,6 @@ impl<'a> StateMachine<'a> {
             minus_line_counter: AmbiguousDiffMinusCounter::not_needed(),
             held_header_rows: Vec::new(),
             hunk_side_by_side: None,
-            hunk_lines_remaining: None,
         }
     }
 

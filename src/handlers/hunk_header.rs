@@ -22,7 +22,6 @@ use std::convert::TryInto;
 use std::fmt::Write as FmtWrite;
 
 use super::draw;
-use super::hunk::is_word_diff;
 use crate::config::{
     Config, HunkHeaderIncludeCodeFragment, HunkHeaderIncludeFilePath, HunkHeaderIncludeLineNumber,
 };
@@ -152,15 +151,6 @@ impl StateMachine<'_> {
                     self.minus_line_counter = AmbiguousDiffMinusCounter::count_from(minus_lines);
                 }
             }
-            self.hunk_lines_remaining = match (
-                &diff_type,
-                parsed_hunk_header.line_numbers_and_hunk_lengths.as_slice(),
-            ) {
-                (Unified, &[(_, minus_lines), (_, plus_lines)]) if !is_word_diff() => {
-                    Some((minus_lines, plus_lines))
-                }
-                _ => None,
-            };
 
             self.state = HunkHeader(
                 diff_type,
