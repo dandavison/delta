@@ -126,4 +126,13 @@ pub mod tests {
         let env = DeltaEnv::init();
         assert_eq!(env.pagers.1, Some("less".into()));
     }
+
+    #[test]
+    fn test_env_parsing_with_pager_with_arguments() {
+        let _guard = ENV_ACCESS.lock().unwrap();
+        let pager = r#"/bin/sh -c "head -10000 | cat""#;
+        env::set_var("PAGER", pager);
+        let env = DeltaEnv::init();
+        assert_eq!(env.pagers.1, Some(pager.into()));
+    }
 }
