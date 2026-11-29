@@ -286,7 +286,53 @@ fn new_line_state(
 
 #[cfg(test)]
 mod tests {
-    use crate::tests::integration_test_utils::DeltaTest;
+    use crate::ansi::strip_ansi_codes;
+    use crate::tests::integration_test_utils::{make_config_from_args, run_delta, DeltaTest};
+
+    const DIFF_WITH_MINUS_NO_NEWLINE_MARKER: &str = r#"diff --git i/test.json w/test.json
+index d89de76..34d7810 100644
+--- i/test.json
++++ w/test.json
+@@ -1,4 +1,4 @@
+ {
+   "foo": "bar",
+-  "baz": "qux"
+-}
+\ No newline at end of file
++  "baz": ""
++}
+"#;
+
+    #[test]
+    fn test_minus_no_newline_marker_does_not_change_other_lines() {
+        let without_marker =
+            DIFF_WITH_MINUS_NO_NEWLINE_MARKER.replace("\\ No newline at end of file\n", "");
+        for args in [
+            &[][..],
+            &["--line-numbers"],
+            &["--side-by-side"],
+            &["--color-only"],
+        ] {
+            let config = make_config_from_args(args);
+            let output = run_delta(DIFF_WITH_MINUS_NO_NEWLINE_MARKER, &config);
+            let marker = output
+                .lines()
+                .find(|line| strip_ansi_codes(line) == "\\ No newline at end of file")
+                .unwrap_or_else(|| panic!("no marker line in output with args {:?}", args));
+            assert_eq!(
+                output.replacen(&format!("{marker}\n"), "", 1),
+                run_delta(&without_marker, &config),
+                "args: {args:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_minus_no_newline_marker_keeps_its_position_with_color_only() {
+        let config = make_config_from_args(&["--color-only"]);
+        let output = run_delta(DIFF_WITH_MINUS_NO_NEWLINE_MARKER, &config);
+        assert_eq!(strip_ansi_codes(&output), DIFF_WITH_MINUS_NO_NEWLINE_MARKER);
+    }
 
     mod word_diff {
         use super::*;
