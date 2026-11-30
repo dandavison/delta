@@ -154,10 +154,34 @@ impl<'a> Alignment<'a> {
 pub const MAX_TABLE_CELLS: usize = 3100 * 3100;
 
 /// The edit operations aligning `x` with `y`, coalesced, from a table of at most `max_cells`
-/// cells.
+/// cells. The table's size is the product of the lengths of `x` and `y`, so for long lines the
+/// alignment is limited to the tokens between those the two have in common at the start and end,
+/// and if those are still too many, they are all marked as changed, as diff-highlight does.
 pub fn coalesced_operations(x: &[&str], y: &[&str], max_cells: usize) -> Vec<(Operation, usize)> {
-    let _ = max_cells;
-    Alignment::new(x.to_vec(), y.to_vec()).coalesced_operations()
+    let fits = |x: &[&str], y: &[&str]| (x.len() + 1).saturating_mul(y.len() + 1) <= max_cells;
+    if fits(x, y) {
+        return Alignment::new(x.to_vec(), y.to_vec()).coalesced_operations();
+    }
+    let prefix = x.iter().zip(y).take_while(|(a, b)| a == b).count();
+    let suffix = x[prefix..]
+        .iter()
+        .rev()
+        .zip(y[prefix..].iter().rev())
+        .take_while(|(a, b)| a == b)
+        .count();
+    // The middles are aligned after a matching "", as whole lines are (see `tokenize()`), and the
+    // operation for it is dropped.
+    let x_middle = [&[""], &x[prefix..x.len() - suffix]].concat();
+    let y_middle = [&[""], &y[prefix..y.len() - suffix]].concat();
+    let mut operations = vec![NoOp; prefix];
+    if fits(&x_middle, &y_middle) {
+        operations.extend(&Alignment::new(x_middle, y_middle).operations()[1..]);
+    } else {
+        operations.extend(vec![Deletion; x_middle.len() - 1]);
+        operations.extend(vec![Insertion; y_middle.len() - 1]);
+    }
+    operations.extend(vec![NoOp; suffix]);
+    run_length_encode(operations)
 }
 
 fn run_length_encode<T>(sequence: Vec<T>) -> Vec<(T, usize)>
