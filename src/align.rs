@@ -233,6 +233,13 @@ mod tests {
 
     use unicode_segmentation::UnicodeSegmentation;
 
+    /// The table has a cell for every pair of tokens in two lines, so the cell's size multiplies
+    /// the memory that long lines take.
+    #[test]
+    fn test_alignment_table_cell_is_8_bytes() {
+        assert_eq!(std::mem::size_of::<Cell>(), 8);
+    }
+
     #[test]
     fn test_coalesced_operations_within_budget_are_the_exact_alignment() {
         let x = vec!["", "a", "p", "q", "r", "z"];
