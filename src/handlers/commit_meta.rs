@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::rc::Rc;
 
 use super::draw;
 use crate::delta::{State, StateMachine};
@@ -6,18 +7,16 @@ use crate::features;
 use crate::features::diff_line_metadata::{commit_id, write_with_header_osc};
 
 impl StateMachine<'_> {
-    #[inline]
-    fn test_commit_meta_header_line(&self) -> bool {
-        self.config.commit_regex.is_match(&self.line)
-    }
-
     pub fn handle_commit_meta_header_line(&mut self) -> std::io::Result<bool> {
-        if !self.test_commit_meta_header_line() {
+        let Some(marker) = self.config.commit_regex.find(&self.line) else {
             return Ok(false);
-        }
+        };
+        let marker_end = marker.end();
         let mut handled_line = false;
+        // Pending file and line links still belong to the previous commit.
         self.painter.paint_buffered_minus_and_plus_lines();
         self.handle_pending_line_with_diff_name()?;
+        self.current_commit = commit_id(&self.line, marker_end).map(Rc::from);
         self.state = State::CommitMeta;
         if self.should_handle() {
             self.painter.emit()?;
@@ -80,10 +79,8 @@ impl StateMachine<'_> {
         let Some(metadata) = self.painter.diff_line_metadata.as_ref() else {
             return String::new();
         };
-        let Some(marker) = self.config.commit_regex.find(&self.line) else {
-            return String::new();
-        };
-        commit_id(&self.line, marker.end())
+        self.current_commit
+            .as_deref()
             .map_or(String::new(), |commit| metadata.osc_for_commit(commit))
     }
 }

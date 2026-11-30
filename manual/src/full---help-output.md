@@ -409,6 +409,10 @@ Options:
           it. See <https://dandavison.github.io/delta/hyperlinks.html> for
           details.
 
+          The placeholder "{commit}" uses the current commit hash from input
+          such as git show or git log --patch. When no commit hash is
+          available, it uses "HEAD".
+
           [default: file://{path}]
 
       --inline-hint-style <STYLE>
