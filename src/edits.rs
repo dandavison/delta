@@ -48,12 +48,13 @@ where
     'minus_lines_loop: for (minus_index, minus_line) in minus_lines.iter().enumerate() {
         let mut considered = 0; // plus lines considered so far as match for minus_line
         for plus_line in &plus_lines[plus_index..] {
-            let alignment = align::Alignment::new(
-                tokenize(minus_line, tokenization_regex),
-                tokenize(plus_line, tokenization_regex),
-            );
+            let x = tokenize(minus_line, tokenization_regex);
+            let y = tokenize(plus_line, tokenization_regex);
+            let operations = align::coalesced_operations(&x, &y, align::MAX_TABLE_CELLS);
             let (annotated_minus_line, annotated_plus_line, distance) = annotate(
-                alignment,
+                &x,
+                &y,
+                operations,
                 noop_deletions[minus_index],
                 deletion,
                 noop_insertions[plus_index],
@@ -171,8 +172,11 @@ fn tokenize<'a>(line: &'a str, regex: &Regex) -> Vec<&'a str> {
 // occurrences of the same operation. Since it is returning &strs pointing into the memory of the
 // original line, it's not possible to coalesce them in this function.
 #[allow(clippy::type_complexity)]
+#[allow(clippy::too_many_arguments)]
 fn annotate<'a, Annotation>(
-    alignment: align::Alignment<'a>,
+    x: &[&'a str],
+    y: &[&'a str],
+    operations: Vec<(align::Operation, usize)>,
     noop_deletion: Annotation,
     deletion: Annotation,
     noop_insertion: Annotation,
@@ -211,15 +215,14 @@ where
         &line[old_offset..*line_offset]
     };
     let mut minus_section = |n: usize, offset: &mut usize| {
-        get_section(n, &mut minus_line_offset, offset, &alignment.x, minus_line)
+        get_section(n, &mut minus_line_offset, offset, x, minus_line)
     };
-    let mut plus_section = |n: usize, offset: &mut usize| {
-        get_section(n, &mut plus_line_offset, offset, &alignment.y, plus_line)
-    };
+    let mut plus_section =
+        |n: usize, offset: &mut usize| get_section(n, &mut plus_line_offset, offset, y, plus_line);
     let distance_contribution = |section: &str| UnicodeWidthStr::width(section.trim());
 
     let (mut minus_op_prev, mut plus_op_prev) = (noop_deletion, noop_insertion);
-    for (op, n) in alignment.coalesced_operations() {
+    for (op, n) in operations {
         match op {
             align::Operation::Deletion => {
                 let minus_section = minus_section(n, &mut x_offset);
@@ -237,7 +240,7 @@ where
                 let coalesce_space_with_previous = is_space
                     && ((minus_op_prev == deletion
                         && plus_op_prev == insertion
-                        && (x_offset < alignment.x.len() - 1 || y_offset < alignment.y.len() - 1))
+                        && (x_offset < x.len() - 1 || y_offset < y.len() - 1))
                         || (minus_op_prev == noop_deletion && plus_op_prev == noop_insertion));
                 annotated_minus_line.push((
                     if coalesce_space_with_previous {

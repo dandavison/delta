@@ -148,6 +148,57 @@ impl<'a> Alignment<'a> {
     }
 }
 
+/// The largest alignment table that is built in full. It is the size for two lines of the
+/// default `--max-line-length`, 3000 characters, at one token per character, with some margin, so
+/// that with default settings every pair of lines is aligned exactly.
+pub const MAX_TABLE_CELLS: usize = 3100 * 3100;
+
+/// The edit operations aligning `x` with `y`, coalesced, from a table of at most `max_cells`
+/// cells. The table's size is the product of the lengths of `x` and `y`, so long lines are not
+/// aligned in full.
+pub fn coalesced_operations(x: &[&str], y: &[&str], max_cells: usize) -> Vec<(Operation, usize)> {
+    if table_fits(x, y, max_cells) {
+        Alignment::new(x.to_vec(), y.to_vec()).coalesced_operations()
+    } else {
+        coalesced_operations_between_common_ends(x, y, max_cells)
+    }
+}
+
+/// The edit operations aligning `x` with `y`, coalesced, from aligning only the tokens between
+/// those the two have in common at the start and end. If those are still too many for a table of
+/// `max_cells` cells, they are all marked as changed, as diff-highlight does.
+fn coalesced_operations_between_common_ends(
+    x: &[&str],
+    y: &[&str],
+    max_cells: usize,
+) -> Vec<(Operation, usize)> {
+    let prefix = x.iter().zip(y).take_while(|(a, b)| a == b).count();
+    let suffix = x[prefix..]
+        .iter()
+        .rev()
+        .zip(y[prefix..].iter().rev())
+        .take_while(|(a, b)| a == b)
+        .count();
+    // The middles are aligned after a matching "", as whole lines are (see `tokenize()`), and the
+    // operation for it is dropped.
+    let x_middle = [&[""], &x[prefix..x.len() - suffix]].concat();
+    let y_middle = [&[""], &y[prefix..y.len() - suffix]].concat();
+    let mut operations = vec![NoOp; prefix];
+    if table_fits(&x_middle, &y_middle, max_cells) {
+        operations.extend(&Alignment::new(x_middle, y_middle).operations()[1..]);
+    } else {
+        operations.extend(vec![Deletion; x_middle.len() - 1]);
+        operations.extend(vec![Insertion; y_middle.len() - 1]);
+    }
+    operations.extend(vec![NoOp; suffix]);
+    run_length_encode(operations)
+}
+
+/// Whether the alignment table for `x` and `y` has at most `max_cells` cells.
+fn table_fits(x: &[&str], y: &[&str], max_cells: usize) -> bool {
+    (x.len() + 1).saturating_mul(y.len() + 1) <= max_cells
+}
+
 fn run_length_encode<T>(sequence: Vec<T>) -> Vec<(T, usize)>
 where
     T: Copy,
@@ -181,6 +232,36 @@ mod tests {
     use super::*;
 
     use unicode_segmentation::UnicodeSegmentation;
+
+    #[test]
+    fn test_coalesced_operations_within_budget_are_the_exact_alignment() {
+        let x = vec!["", "a", "p", "q", "r", "z"];
+        let y = vec!["", "a", "s", "q", "t", "z"];
+        assert_eq!(
+            coalesced_operations(&x, &y, 7 * 7),
+            Alignment::new(x, y).coalesced_operations()
+        );
+    }
+
+    #[test]
+    fn test_coalesced_operations_over_budget_align_what_differs_exactly() {
+        let x = vec!["", "a", "b", "c", "d", "e", "f", "g"];
+        let y = vec!["", "a", "b", "c", "X", "e", "f", "g"];
+        assert_eq!(
+            coalesced_operations(&x, &y, 3 * 3),
+            Alignment::new(x, y).coalesced_operations()
+        );
+    }
+
+    #[test]
+    fn test_coalesced_operations_over_budget_mark_what_differs_as_one_change() {
+        let x = vec!["", "a", "p", "q", "r", "z"];
+        let y = vec!["", "a", "s", "q", "t", "z"];
+        assert_eq!(
+            coalesced_operations(&x, &y, 3 * 3),
+            vec![(NoOp, 2), (Deletion, 3), (Insertion, 3), (NoOp, 1)]
+        );
+    }
 
     #[test]
     fn test_run_length_encode() {
