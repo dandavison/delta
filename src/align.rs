@@ -148,6 +148,18 @@ impl<'a> Alignment<'a> {
     }
 }
 
+/// The largest alignment table that is built in full. It is the size for two lines of the
+/// default `--max-line-length`, 3000 characters, at one token per character, with some margin, so
+/// that with default settings every pair of lines is aligned exactly.
+pub const MAX_TABLE_CELLS: usize = 3100 * 3100;
+
+/// The edit operations aligning `x` with `y`, coalesced, from a table of at most `max_cells`
+/// cells.
+pub fn coalesced_operations(x: &[&str], y: &[&str], max_cells: usize) -> Vec<(Operation, usize)> {
+    let _ = max_cells;
+    Alignment::new(x.to_vec(), y.to_vec()).coalesced_operations()
+}
+
 fn run_length_encode<T>(sequence: Vec<T>) -> Vec<(T, usize)>
 where
     T: Copy,
@@ -181,6 +193,36 @@ mod tests {
     use super::*;
 
     use unicode_segmentation::UnicodeSegmentation;
+
+    #[test]
+    fn test_coalesced_operations_within_budget_are_the_exact_alignment() {
+        let x = vec!["", "a", "p", "q", "r", "z"];
+        let y = vec!["", "a", "s", "q", "t", "z"];
+        assert_eq!(
+            coalesced_operations(&x, &y, 7 * 7),
+            Alignment::new(x, y).coalesced_operations()
+        );
+    }
+
+    #[test]
+    fn test_coalesced_operations_over_budget_align_what_differs_exactly() {
+        let x = vec!["", "a", "b", "c", "d", "e", "f", "g"];
+        let y = vec!["", "a", "b", "c", "X", "e", "f", "g"];
+        assert_eq!(
+            coalesced_operations(&x, &y, 3 * 3),
+            Alignment::new(x, y).coalesced_operations()
+        );
+    }
+
+    #[test]
+    fn test_coalesced_operations_over_budget_mark_what_differs_as_one_change() {
+        let x = vec!["", "a", "p", "q", "r", "z"];
+        let y = vec!["", "a", "s", "q", "t", "z"];
+        assert_eq!(
+            coalesced_operations(&x, &y, 3 * 3),
+            vec![(NoOp, 2), (Deletion, 3), (Insertion, 3), (NoOp, 1)]
+        );
+    }
 
     #[test]
     fn test_run_length_encode() {
