@@ -194,12 +194,19 @@ impl<'a> StateMachine<'a> {
     fn handle_line(&mut self, raw_line_bytes: &[u8]) -> std::io::Result<()> {
         self.ingest_line(raw_line_bytes);
 
-        if self.source == Source::Unknown {
-            self.source = detect_source(&self.line);
-            // Handle (rare) plain `diff -u file1 file2` header. Done here to avoid having
-            // to introduce and handle a Source::DiffUnifiedAmbiguous variant everywhere.
-            if self.line.starts_with("--- ") {
-                self.minus_line_counter = AmbiguousDiffMinusCounter::prepare_to_count();
+        if self.source == Source::Unknown && !matches!(self.state, State::GitShowFile) {
+            // `git show <rev>:<path>` prints file contents. A line of that file which
+            // looks like a diff header (`--- comment` in Lua, `diff --git`, …) must
+            // not switch delta into diff parsing: the header is then held for a `+++`
+            // line that never comes, and every following line is skipped (#1368).
+            let detected = detect_source(&self.line);
+            if detected == Source::Unknown || !calling_process_is_git_show_file() {
+                self.source = detected;
+                // Handle (rare) plain `diff -u file1 file2` header. Done here to avoid having
+                // to introduce and handle a Source::DiffUnifiedAmbiguous variant everywhere.
+                if self.line.starts_with("--- ") {
+                    self.minus_line_counter = AmbiguousDiffMinusCounter::prepare_to_count();
+                }
             }
         }
 
@@ -396,6 +403,14 @@ pub fn format_raw_line<'a>(line: &'a str, config: &Config) -> Cow<'a, str> {
     } else {
         Cow::from(line)
     }
+}
+
+/// True when the parent is `git show <rev>:<path>`, which prints one file rather than a diff.
+fn calling_process_is_git_show_file() -> bool {
+    matches!(
+        &*utils::process::calling_process(),
+        utils::process::CallingProcess::GitShow(_, Some(_))
+    )
 }
 
 /// Try to detect what is producing the input for delta.
