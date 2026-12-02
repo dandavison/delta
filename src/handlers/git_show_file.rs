@@ -99,10 +99,7 @@ opt.number = true
         );
     }
 
-    // `git show <commit>` is a diff. Its `---` headers must still be headers.
-    #[test]
-    fn git_show_of_a_commit_still_parses_diff_headers() {
-        let input = "\
+    const COMMIT_DIFF: &str = "\
 commit abc
 diff --git a/init.lua b/init.lua
 --- a/init.lua
@@ -111,17 +108,46 @@ diff --git a/init.lua b/init.lua
 -old
 +new
 ";
+
+    // `git show <commit>` is a diff. The `a/` and `b/` prefixes are stripped, so the
+    // header is the path alone, not `a/init.lua ⟶ b/init.lua`.
+    #[test]
+    fn git_show_of_a_commit_still_parses_diff_headers() {
         let output = DeltaTest::with_args(&[])
             .with_calling_process("git show HEAD")
-            .with_input(input);
+            .with_input(COMMIT_DIFF)
+            .expect_contains("\ninit.lua\n")
+            .expect_contains("\nold\n")
+            .expect_contains("\nnew\n");
         assert!(
-            output.output.contains("init.lua"),
-            "a commit's diff lost the file name:\n{}",
+            !output.output.contains("a/init.lua") && !output.output.contains("b/init.lua"),
+            "diff prefixes were left on the header:\n{}",
             output.output
         );
         assert!(
-            output.output.contains("old") && output.output.contains("new"),
-            "a commit's diff lost the changed lines:\n{}",
+            !output.output.contains('⟶'),
+            "same-file header was drawn with an arrow:\n{}",
+            output.output
+        );
+    }
+
+    // `git show :/pattern` selects a commit by message. It is not `git show <rev>:<path>`.
+    #[test]
+    fn git_show_commit_message_search_strips_diff_prefixes() {
+        let output = DeltaTest::with_args(&[])
+            .with_calling_process("git show :/something")
+            .with_input(COMMIT_DIFF)
+            .expect_contains("\ninit.lua\n")
+            .expect_contains("\nold\n")
+            .expect_contains("\nnew\n");
+        assert!(
+            !output.output.contains("a/init.lua") && !output.output.contains("b/init.lua"),
+            "diff prefixes were left on the header:\n{}",
+            output.output
+        );
+        assert!(
+            !output.output.contains('⟶'),
+            "same-file header was drawn with an arrow:\n{}",
             output.output
         );
     }

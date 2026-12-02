@@ -194,13 +194,17 @@ impl<'a> StateMachine<'a> {
     fn handle_line(&mut self, raw_line_bytes: &[u8]) -> std::io::Result<()> {
         self.ingest_line(raw_line_bytes);
 
-        if self.source == Source::Unknown && !matches!(self.state, State::GitShowFile) {
-            // `git show <rev>:<path>` prints file contents. A line of that file which
-            // looks like a diff header (`--- comment` in Lua, `diff --git`, …) must
-            // not switch delta into diff parsing: the header is then held for a `+++`
-            // line that never comes, and every following line is skipped (#1368).
+        if self.source == Source::Unknown {
             let detected = detect_source(&self.line);
-            if detected == Source::Unknown || !calling_process_is_git_show_file() {
+            // A line starting with `---` is a unified-diff header, and also a Lua comment
+            // in `git show <rev>:<path>` output (#1368). Only then, and only for a real
+            // file show (or once that show is already in progress), skip recording
+            // Source::DiffUnified and do not arm the minus-line counter. `commit `,
+            // `diff --git `, `diff --cc `, and `diff --combined ` still record
+            // Source::GitDiff. Those lines are still handled by the diff-header handlers.
+            let skip_ambiguous_minus_header = self.line.starts_with("--- ")
+                && (matches!(self.state, State::GitShowFile) || calling_process_is_git_show_file());
+            if !skip_ambiguous_minus_header {
                 self.source = detected;
                 // Handle (rare) plain `diff -u file1 file2` header. Done here to avoid having
                 // to introduce and handle a Source::DiffUnifiedAmbiguous variant everywhere.
@@ -405,12 +409,16 @@ pub fn format_raw_line<'a>(line: &'a str, config: &Config) -> Cow<'a, str> {
     }
 }
 
-/// True when the parent is `git show <rev>:<path>`, which prints one file rather than a diff.
+/// True when the parent is `git show <rev>:<path>`, which prints one file.
+/// `git show :/<pattern>` selects a commit by message and is not a file show.
 fn calling_process_is_git_show_file() -> bool {
-    matches!(
-        &*utils::process::calling_process(),
-        utils::process::CallingProcess::GitShow(_, Some(_))
-    )
+    match &*utils::process::calling_process() {
+        utils::process::CallingProcess::GitShow(command_line, Some(_)) => !matches!(
+            command_line.last_arg.as_deref(),
+            Some(arg) if arg.starts_with(":/")
+        ),
+        _ => false,
+    }
 }
 
 /// Try to detect what is producing the input for delta.
