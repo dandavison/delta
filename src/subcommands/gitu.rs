@@ -116,16 +116,16 @@ fn run(args: &Args) -> Res<i32> {
     let env = crate::env::DeltaEnv::init();
     let opt = delta_options(&env, GitConfig::try_create(&env));
     tell_gitu_about_delta(&mut config, &opt);
-    // The deltas gitu runs write to pipes, so they cannot ask the terminal its
-    // background; this one asked, unless git config sets light or dark, before
-    // gitu takes the terminal over.
-    if let Some(mode) = opt.computed.terminal_color_mode {
-        let mode = match mode {
-            crate::color::ColorMode::Dark => "dark",
-            crate::color::ColorMode::Light => "light",
-        };
-        env::set_var(crate::env::DELTA_TERMINAL_COLOR_MODE, mode);
-    }
+    // The deltas gitu runs write to pipes, and in-process option helpers run while gitu owns the
+    // terminal, so neither may ask the terminal its background; this one asked above (unless git
+    // config sets light or dark) before gitu took over, and records the result (or "" if none) so
+    // later reads never re-query.
+    let mode = match opt.computed.terminal_color_mode {
+        Some(crate::color::ColorMode::Dark) => "dark",
+        Some(crate::color::ColorMode::Light) => "light",
+        None => "",
+    };
+    env::set_var(crate::env::DELTA_TERMINAL_COLOR_MODE, mode);
     let config = Arc::new(config);
 
     let hook_config = config.clone();
@@ -189,9 +189,7 @@ fn tell_gitu_about_delta(config: &mut Config, opt: &crate::cli::Opt) {
 /// Whether delta draws side by side in `env`, whose `COLUMNS` is the width it draws at: a
 /// minimum width such as `side-by-side = 120` must be met.
 fn draws_side_by_side(env: &crate::env::DeltaEnv, git_config: Option<GitConfig>) -> bool {
-    // gitu has the terminal, so delta must not ask it its background.
-    let args = ["delta", "--detect-dark-light=never"];
-    crate::cli::Opt::from_iter_and_git_config(env, args, git_config)
+    crate::cli::Opt::from_iter_and_git_config(env, ["delta"], git_config)
         .computed
         .side_by_side
 }
@@ -220,9 +218,7 @@ fn enabled_features(env: &crate::env::DeltaEnv, git_config: Option<GitConfig>) -
         columns: Some(u32::MAX.to_string()),
         ..env.clone()
     };
-    // gitu has the terminal, so delta must not ask it its background.
-    let args = ["delta", "--detect-dark-light=never"];
-    let opt = crate::cli::Opt::from_iter_and_git_config(&env, args, git_config);
+    let opt = crate::cli::Opt::from_iter_and_git_config(&env, ["delta"], git_config);
     // What a builtin feature brings in as a default, such as side-by-side's line numbers, is not
     // enabled by the user's config.
     opt.features
@@ -243,9 +239,7 @@ fn option_values(
     git_config: Option<GitConfig>,
     names: &[&str],
 ) -> Vec<Option<String>> {
-    // gitu has the terminal, so delta must not ask it its background.
-    let args = ["delta", "--detect-dark-light=never"];
-    let mut opt = crate::cli::Opt::from_iter_and_git_config(env, args, git_config);
+    let mut opt = crate::cli::Opt::from_iter_and_git_config(env, ["delta"], git_config);
     let mut git_config = opt.git_config.take();
     let builtin_features = crate::features::make_builtin_features();
     names
@@ -272,9 +266,7 @@ fn option_lists(
     git_config: Option<GitConfig>,
     names: &[&str],
 ) -> Vec<Vec<String>> {
-    // gitu has the terminal, so delta must not ask it its background.
-    let args = ["delta", "--detect-dark-light=never"];
-    let mut opt = crate::cli::Opt::from_iter_and_git_config(env, args, git_config);
+    let mut opt = crate::cli::Opt::from_iter_and_git_config(env, ["delta"], git_config);
     let Some(git_config) = opt.git_config.take() else {
         return vec![vec![]; names.len()];
     };
@@ -899,22 +891,20 @@ mod tests {
         );
         fs::remove_file(path).unwrap();
 
-        // detect-dark-light = never in git config still ignores DELTA_TERMINAL_COLOR_MODE.
-        let never_path = config_file(&format!(
-            "[delta]\n\tdetect-dark-light = never\n{git_config_text}"
-        ));
-        let open_never = || {
+        // Explicit dark = true in git config overrides DELTA_TERMINAL_COLOR_MODE=light.
+        let dark_path = config_file(&format!("[delta]\n\tdark = true\n{git_config_text}"));
+        let open_dark = || {
             Some(GitConfig::from_path(
                 &crate::env::DeltaEnv::default(),
-                &never_path,
+                &dark_path,
                 false,
             ))
         };
         assert_eq!(
-            option_values(&light_env, open_never(), &["comment-decoration-style"]),
+            option_values(&light_env, open_dark(), &["comment-decoration-style"]),
             vec![Some("#388bfd box".to_owned())]
         );
-        fs::remove_file(never_path).unwrap();
+        fs::remove_file(dark_path).unwrap();
     }
 
     fn configure(toml: &str) -> Config {
