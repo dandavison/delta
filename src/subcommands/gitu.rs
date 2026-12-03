@@ -11,7 +11,7 @@ use ::gitu::config::{
     RendererSideBySide,
 };
 use ::gitu::{error::Error, term, Res};
-use clap::CommandFactory;
+use clap::{CommandFactory, FromArgMatches};
 
 use crate::git_config::GitConfig;
 
@@ -56,13 +56,12 @@ pub fn has_agent_instructions() -> bool {
 }
 
 fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Args, clap::Error> {
-    ::gitu::cli::try_parse_with(
-        Args::command()
-            .name("delta tui")
-            .bin_name("delta tui")
-            .about(ABOUT),
-        std::iter::once("delta tui".into()).chain(args),
-    )
+    let matches = Args::command()
+        .name("delta tui")
+        .bin_name("delta tui")
+        .about(ABOUT)
+        .try_get_matches_from(std::iter::once("delta tui".into()).chain(args))?;
+    Args::from_arg_matches(&matches)
 }
 
 /// What clap says of `err`, and, for an argument gitu does not take, where
@@ -866,4 +865,4 @@ mod tests {
         fs::write(&path, toml).unwrap();
         path
     }
-}
+            }
