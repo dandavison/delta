@@ -26,8 +26,8 @@ use crate::tests::TESTING;
 
 /// Decide the mode delta renders in, light or dark: from `--light`, `--dark` or git config, else
 /// from the terminal's background, else from the syntax theme, else dark. It is decided before
-/// `dark-features` or `light-features` are added, so that those cannot change the mode that
-/// selects them.
+/// `[delta "dark"]` or `[delta "light"]` is added, so that neither can change the mode that
+/// selects it.
 pub fn set_color_mode(opt: &mut cli::Opt) {
     let terminal_color_mode = if !opt.light && !opt.dark && should_detect_color_mode(opt) {
         detect_color_mode()

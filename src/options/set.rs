@@ -119,9 +119,9 @@ pub fn set_options(
 
     // Set light, dark, and syntax-theme, and decide the mode from them, before other option
     // values are read, since some depend on the mode, such as the line-numbers feature's colours.
-    // The mode is decided from the features without dark-features or light-features, so that a
-    // feature in those cannot change the mode that selects it. Whether to ask the terminal its
-    // background depends on color-only.
+    // The mode is decided without [delta "dark"] or [delta "light"], so that neither section (nor
+    // any feature it brings in) can change the mode that selects it. Whether to ask the terminal
+    // its background depends on color-only.
     set__light__dark__syntax_theme__options(opt, git_config, arg_matches, &option_names);
     set_options!(
         [color_only],
@@ -145,11 +145,9 @@ pub fn set_options(
     }
     theme::set_color_mode(opt);
     let mode = Some(opt.computed.color_mode).filter(|mode| {
-        git_config.as_ref().is_some_and(|git_config| {
-            git_config
-                .get::<String>(features_for_mode_key(*mode))
-                .is_some()
-        })
+        git_config
+            .as_ref()
+            .is_some_and(|git_config| git_config.has_feature(mode_feature_name(*mode)))
     });
     if mode.is_some() {
         opt.features = features_arg;
@@ -424,10 +422,9 @@ fn set__light__dark__syntax_theme__options(
 //    - `diff-so-fancy`
 //    - `navigate`
 //
-// 3. Suppose the main [delta] section has `dark-features = g h`, and delta renders for a dark
-//    background (`light-features` for a light one). Then
-//    - `h`, followed by h's "ordered descendents"
-//    - `g`, followed by g's "ordered descendents"
+// 3. Suppose git config has a `[delta "dark"]` section, and delta renders for a dark
+//    background (`[delta "light"]` for a light one). Then
+//    - `dark` (or `light`), followed by its "ordered descendents"
 //
 // 4. Suppose the main [delta] section has `features = d e`. Then
 //    - `e`, followed by e's "ordered descendents"
@@ -634,8 +631,7 @@ enum Origin {
 }
 
 /// The features gathered from `input_features` (those named in --features or DELTA_FEATURES), the
-/// flags, and git config. `mode`, if given, adds the features that git config lists for it in
-/// `dark-features` or `light-features`.
+/// flags, and git config. `mode`, if given, adds `[delta "dark"]` or `[delta "light"]`.
 fn gather_features(
     opt: &cli::Opt,
     builtin_features: &HashMap<String, features::BuiltinFeature>,
@@ -685,23 +681,19 @@ fn gather_features(
     let from_command_line = features.iter().cloned().collect();
 
     if let Some(git_config) = git_config {
-        // Gather features from [delta] section if --features was not passed: those for the mode,
-        // which rank above the others.
+        // Gather features from git config if --features was not passed: `[delta "dark"]` or
+        // `[delta "light"]` for the mode, which ranks above `delta.features`.
         if opt.features.is_none() {
-            let for_mode =
-                mode.and_then(|mode| git_config.get::<String>(features_for_mode_key(mode)));
-            if let Some(feature_string) = for_mode {
-                for feature in split_feature_string(&feature_string) {
-                    gather_features_recursively(
-                        feature,
-                        Origin::User,
-                        &mut features,
-                        &mut named,
-                        builtin_features,
-                        opt,
-                        Some(git_config),
-                    )
-                }
+            if let Some(mode) = mode {
+                gather_features_recursively(
+                    mode_feature_name(mode),
+                    Origin::User,
+                    &mut features,
+                    &mut named,
+                    builtin_features,
+                    opt,
+                    Some(git_config),
+                );
             }
             if let Some(feature_string) = git_config.get::<String>("delta.features") {
                 for feature in split_feature_string(&feature_string) {
@@ -980,11 +972,11 @@ fn set_unified_line_numbers_formats(
     opt.features = features;
 }
 
-/// The git config key that lists the features for `mode`.
-fn features_for_mode_key(mode: ColorMode) -> &'static str {
+/// The feature name for `mode`: `[delta "dark"]` or `[delta "light"]`.
+fn mode_feature_name(mode: ColorMode) -> &'static str {
     match mode {
-        ColorMode::Dark => "delta.dark-features",
-        ColorMode::Light => "delta.light-features",
+        ColorMode::Dark => "dark",
+        ColorMode::Light => "light",
     }
 }
 
