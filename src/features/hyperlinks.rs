@@ -88,6 +88,7 @@ pub fn format_osc8_file_hyperlink<'a, P>(
     absolute_path: P,
     line_number: Option<usize>,
     text: &str,
+    commit: Option<&str>,
     config: &Config,
 ) -> Cow<'a, str>
 where
@@ -95,9 +96,13 @@ where
     P: std::fmt::Debug,
 {
     debug_assert!(absolute_path.as_ref().is_absolute());
-    let mut url = config
-        .hyperlinks_file_link_format
-        .replace("{path}", &absolute_path.as_ref().to_string_lossy());
+    let format = config.hyperlinks_file_link_format.as_str();
+    let format = if format.contains("{commit}") {
+        Cow::Owned(format.replace("{commit}", commit.unwrap_or("HEAD")))
+    } else {
+        Cow::Borrowed(format)
+    };
+    let mut url = format.replace("{path}", &absolute_path.as_ref().to_string_lossy());
     if let Some(host) = &config.hostname {
         url = url.replace("{host}", host)
     }
@@ -136,19 +141,96 @@ pub mod tests {
         let config =
             make_config_from_args(&["--hyperlinks-file-link-format", "file://{path}:{line}"]);
 
-        let result =
-            format_osc8_file_hyperlink("/absolute/path/to/file.rs", Some(42), "file.rs", &config);
+        let result = format_osc8_file_hyperlink(
+            "/absolute/path/to/file.rs",
+            Some(42),
+            "file.rs",
+            None,
+            &config,
+        );
         assert_eq!(
             result,
             "\u{1b}]8;;file:///absolute/path/to/file.rs:42\u{1b}\\file.rs\u{1b}]8;;\u{1b}\\",
         );
 
         let result =
-            format_osc8_file_hyperlink("/absolute/path/to/file.rs", None, "file.rs", &config);
+            format_osc8_file_hyperlink("/absolute/path/to/file.rs", None, "file.rs", None, &config);
         assert_eq!(
             result,
             "\u{1b}]8;;file:///absolute/path/to/file.rs:1\u{1b}\\file.rs\u{1b}]8;;\u{1b}\\",
         );
+    }
+
+    #[test]
+    fn test_file_hyperlinks_follow_commit_headers() {
+        let delta = DeltaTest::with_args(&[
+            "--hyperlinks",
+            "--hyperlinks-file-link-format",
+            "revision:{commit}:{path}:{line}",
+            "--line-numbers",
+            "--commit-style",
+            "omit",
+        ]);
+        let patch = |file: &str| {
+            format!(
+                "diff --git a/{file} b/{file}\n\
+                 --- a/{file}\n\
+                 +++ b/{file}\n\
+                 @@ -1,2 +1,2 @@\n\
+                 -old\n\
+                 +new\n \
+                 context\n"
+            )
+        };
+        let links = |input: &str| {
+            delta
+                .with_input(input)
+                .raw_output
+                .split("\x1b]8;;revision:")
+                .skip(1)
+                .map(|link| link.split_once("\x1b\\").unwrap().0.to_string())
+                .collect::<Vec<_>>()
+        };
+        let expected = |commit: &str, file: &str| {
+            let path = utils::path::fake_delta_cwd_for_tests().join(file);
+            // File header, hunk header, changed line, and context line.
+            [1, 1, 1, 2].map(|line| format!("{commit}:{}:{line}", path.display()))
+        };
+        let first_commit = "1234567890abcdef1234567890abcdef12345678";
+        let log = format!(
+            "commit {first_commit} (HEAD -> main)\n\
+             {}commit abcdef1\n\
+             {}commit missing-hash\n{}",
+            patch("first"),
+            patch("second"),
+            patch("unrecognized"),
+        );
+        assert_eq!(
+            links(&log),
+            [
+                expected(first_commit, "first"),
+                expected("abcdef1", "second"),
+                expected("HEAD", "unrecognized"),
+            ]
+            .concat()
+        );
+        let working_tree_file = "{commit}.txt";
+        assert_eq!(
+            links(&patch(working_tree_file)),
+            expected("HEAD", working_tree_file)
+        );
+
+        let mode_only = "diff --git a/mode.txt b/mode.txt\nold mode 100644\nnew mode 100755\n";
+        let log = format!(
+            "commit abcdef1\n{mode_only}commit {first_commit}\n{}",
+            patch("first")
+        );
+        let mode_links: Vec<_> = links(&log)
+            .into_iter()
+            .filter(|link| link.ends_with("/mode.txt:1"))
+            .collect();
+        assert!(!mode_links.is_empty());
+        assert!(mode_links.iter().all(|link| link.starts_with("abcdef1:")));
     }
 
     #[test]

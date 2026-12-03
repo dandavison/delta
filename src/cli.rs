@@ -483,6 +483,9 @@ pub struct Opt {
     /// OS should handle. You can specify any scheme, such as "file-line://{path}:{line}" and
     /// register an application to handle it. See
     /// <https://dandavison.github.io/delta/hyperlinks.html> for details.
+    ///
+    /// The placeholder "{commit}" uses the current commit hash from input such as git show or
+    /// git log --patch. When no commit hash is available, it uses "HEAD".
     pub hyperlinks_file_link_format: String,
 
     #[arg(

@@ -96,6 +96,7 @@ impl StateMachine<'_> {
 
         if self.source == Source::DiffUnified {
             self.state = State::DiffHeader(DiffType::Unified);
+            self.diff_commit.clone_from(&self.current_commit);
             // The `---` line starts a new file section, and with no `diff --git`
             // line in this format, nothing has reset `plus_file`: it still holds
             // the previous file's path. Clear it so the stale path cannot leak
@@ -262,6 +263,7 @@ impl StateMachine<'_> {
             comparing,
             &self.minus_file_event,
             &self.plus_file_event,
+            self.diff_commit.as_deref(),
             self.config,
         );
         // FIXME: no support for 'raw'
@@ -302,6 +304,7 @@ impl StateMachine<'_> {
                     absolute_path,
                     None,
                     file,
+                    self.diff_commit.as_deref(),
                     self.config,
                 ),
                 _ => Cow::from(file),
@@ -490,13 +493,15 @@ fn _parse_file_path(path: &str, git_diff_name: bool) -> String {
     .to_string()
 }
 
-pub fn get_file_change_description_from_file_paths(
+#[allow(clippy::too_many_arguments)]
+fn get_file_change_description_from_file_paths(
     minus_file: &str,
     plus_file: &str,
     binary_file: bool,
     comparing: bool,
     minus_file_event: &FileEvent,
     plus_file_event: &FileEvent,
+    commit: Option<&str>,
     config: &Config,
 ) -> String {
     let format_label = |label: &str| {
@@ -526,6 +531,7 @@ pub fn get_file_change_description_from_file_paths(
                     absolute_path,
                     None,
                     &formatted_file,
+                    commit,
                     config,
                 ),
                 _ => formatted_file,

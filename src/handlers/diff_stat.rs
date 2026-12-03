@@ -21,9 +21,12 @@ impl StateMachine<'_> {
         let mut handled_line = false;
         if self.config.relative_paths {
             if let Some(cwd) = self.config.cwd_relative_to_repo_root.as_deref() {
-                if let Some(replacement_line) =
-                    relativize_path_in_diff_stat_line(&self.raw_line, cwd, self.config)
-                {
+                if let Some(replacement_line) = relativize_path_in_diff_stat_line(
+                    &self.raw_line,
+                    cwd,
+                    self.current_commit.as_deref(),
+                    self.config,
+                ) {
                     self.painter.emit()?;
                     writeln!(self.painter.writer, "{replacement_line}")?;
                     handled_line = true
@@ -46,6 +49,7 @@ lazy_static! {
 pub fn relativize_path_in_diff_stat_line(
     line: &str,
     cwd_relative_to_repo_root: &str,
+    commit: Option<&str>,
     config: &Config,
 ) -> Option<String> {
     let caps = DIFF_STAT_LINE_REGEX.captures(line)?;
@@ -62,6 +66,7 @@ pub fn relativize_path_in_diff_stat_line(
             absolute_path,
             None,
             relative_path,
+            commit,
             config,
         ),
         _ => Cow::from(relative_path),
