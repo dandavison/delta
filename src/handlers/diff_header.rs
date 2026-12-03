@@ -515,7 +515,7 @@ pub fn get_file_change_description_from_file_paths(
             plus_file
         )
     } else {
-        let format_file = |file, hyperlink| {
+        let format_file_with_hyperlink = |file, hyperlink| {
             let formatted_file = if let Some(regex_replacement) = &config.file_regex_replacement {
                 regex_replacement.execute(file)
             } else {
@@ -533,21 +533,22 @@ pub fn get_file_change_description_from_file_paths(
             }
             formatted_file
         };
+        let format_file = |file| format_file_with_hyperlink(file, true);
         let description = match (minus_file, plus_file, minus_file_event, plus_file_event) {
             (minus_file, plus_file, _, _) if minus_file == plus_file => format!(
                 "{}{}",
                 format_label(&config.file_modified_label),
-                format_file(minus_file, true)
+                format_file(minus_file)
             ),
             (minus_file, "/dev/null", _, _) => format!(
                 "{}{}",
                 format_label(&config.file_removed_label),
-                format_file(minus_file, true)
+                format_file(minus_file)
             ),
             ("/dev/null", plus_file, _, _) => format!(
                 "{}{}",
                 format_label(&config.file_added_label),
-                format_file(plus_file, true)
+                format_file(plus_file)
             ),
             // minus_file_event == plus_file_event
             (minus_file, plus_file, file_event, _) => format!(
@@ -557,9 +558,9 @@ pub fn get_file_change_description_from_file_paths(
                     FileEvent::Copy => &config.file_copied_label,
                     _ => &config.file_modified_label,
                 }),
-                format_file(minus_file, *file_event != FileEvent::Rename),
+                format_file_with_hyperlink(minus_file, *file_event != FileEvent::Rename),
                 config.right_arrow,
-                format_file(plus_file, true)
+                format_file(plus_file)
             ),
         };
         if binary_file {
