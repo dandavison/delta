@@ -1075,7 +1075,8 @@ pub struct Opt {
     /// Deprecated: use --true-color.
     pub _24_bit_color: Option<String>,
 
-    /// First file to be compared when delta is being used to diff two files.
+    /// First file to be compared when delta is being used to diff two files,
+    /// or a single diff/patch file to display (e.g. `delta file.patch`).
     ///
     /// `delta file1 file2` is equivalent to `diff -u file1 file2 | delta`.
     pub minus_file: Option<PathBuf>,
@@ -1358,6 +1359,7 @@ pub enum DetectDarkLight {
 #[derive(Debug)]
 pub enum Call<T> {
     Delta(T),
+    DeltaFile(T, PathBuf),
     DeltaDiff(T, PathBuf, PathBuf),
     SubCommand(T, subcommands::SubCommand),
     Help(String),
@@ -1438,6 +1440,7 @@ impl Opt {
                     (Some(minus_file), Some(plus_file)) => {
                         Call::DeltaDiff(matches, minus_file, plus_file)
                     }
+                    (Some(file), None) if file.as_os_str() != "-" => Call::DeltaFile(matches, file),
                     _ => Call::Delta(matches),
                 }
             }
@@ -1458,6 +1461,7 @@ impl Opt {
         };
         let (matches, call) = match Self::handle_help_and_version(&args) {
             Call::Delta(t) => (t, Call::Delta(())),
+            Call::DeltaFile(t, file) => (t, Call::DeltaFile((), file)),
             Call::DeltaDiff(t, a, b) => (t, Call::DeltaDiff((), a, b)),
             Call::SubCommand(t, cmd) => (t, Call::SubCommand((), cmd)),
             Call::Help(help) => return (Call::Help(help), None),
