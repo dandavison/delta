@@ -116,16 +116,7 @@ fn run(args: &Args) -> Res<i32> {
     let env = crate::env::DeltaEnv::init();
     let opt = delta_options(&env, GitConfig::try_create(&env));
     tell_gitu_about_delta(&mut config, &opt);
-    // The deltas gitu runs write to pipes, and in-process option helpers run while gitu owns the
-    // terminal, so neither may ask the terminal its background; this one asked above (unless git
-    // config sets light or dark) before gitu took over, and records the result (or "" if none) so
-    // later reads never re-query.
-    let mode = match opt.computed.terminal_color_mode {
-        Some(crate::color::ColorMode::Dark) => "dark",
-        Some(crate::color::ColorMode::Light) => "light",
-        None => "",
-    };
-    env::set_var(crate::env::DELTA_TERMINAL_COLOR_MODE, mode);
+    set_tui_env(&opt);
     let config = Arc::new(config);
 
     let hook_config = config.clone();
@@ -138,6 +129,22 @@ fn run(args: &Args) -> Res<i32> {
     }));
 
     ::gitu::run(config, args, &mut term::backend())
+}
+
+fn set_tui_env(opt: &crate::cli::Opt) {
+    // The deltas gitu runs write to pipes, and in-process option helpers run while gitu owns the
+    // terminal, so neither may ask the terminal its background; this one asked above (unless git
+    // config sets light or dark) before gitu took over, and records the result (or "" if none) so
+    // later reads never re-query.
+    let mode = match opt.computed.terminal_color_mode {
+        Some(crate::color::ColorMode::Dark) => "dark",
+        Some(crate::color::ColorMode::Light) => "light",
+        None => "",
+    };
+    env::set_var(crate::env::DELTA_TERMINAL_COLOR_MODE, mode);
+    // gitu re-runs the git command it is paging with stdout piped; tell git a pager is in use so
+    // auto settings such as `log.decorate=auto` behave as they do when git writes to a pager.
+    env::set_var("GIT_PAGER_IN_USE", "true");
 }
 
 /// Make gitu render diffs with this delta executable, whatever gitu's own config
@@ -905,6 +912,57 @@ mod tests {
             vec![Some("#388bfd box".to_owned())]
         );
         fs::remove_file(dark_path).unwrap();
+    }
+
+    #[test]
+    fn test_tui_env_preserves_auto_log_decorations() {
+        let dir = std::env::temp_dir().join(format!(
+            "delta-gitu-test-repo-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        let git = |args: &[&str]| {
+            let output = std::process::Command::new("git")
+                .current_dir(&dir)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "git {:?} failed: {}",
+                args,
+                String::from_utf8_lossy(&output.stderr)
+            );
+            String::from_utf8(output.stdout).unwrap()
+        };
+
+        git(&["init"]);
+        git(&[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "--allow-empty",
+            "-m",
+            "initial",
+        ]);
+
+        let opt = delta_options(&crate::env::DeltaEnv::default(), None);
+        set_tui_env(&opt);
+
+        let log_output = git(&["-c", "log.decorate=auto", "log", "-n", "1"]);
+        let _ = fs::remove_dir_all(&dir);
+
+        let first_line = log_output.lines().next().unwrap_or("");
+        assert!(
+            first_line.contains("(HEAD"),
+            "expected auto decoration in git log output, got: {:?}",
+            first_line
+        );
     }
 
     fn configure(toml: &str) -> Config {
