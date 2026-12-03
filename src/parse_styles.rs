@@ -3,6 +3,7 @@ use std::collections::{HashMap, HashSet};
 use crate::cli;
 use crate::color;
 use crate::fatal;
+use crate::features::line_numbers;
 use crate::git_config::GitConfig;
 use crate::style::{self, Style};
 
@@ -40,14 +41,25 @@ pub fn parse_styles(opt: &cli::Opt) -> HashMap<String, Style> {
     resolved_styles
 }
 
-pub fn parse_styles_map(opt: &cli::Opt) -> Option<HashMap<style::AnsiTermStyleEqualityKey, Style>> {
+/// Parse `--map-styles`. A style it maps to may be one of delta's own `styles`, by name, such as
+/// `minus-emph-style`.
+pub fn parse_styles_map(
+    opt: &cli::Opt,
+    styles: &HashMap<String, Style>,
+) -> Option<HashMap<style::AnsiTermStyleEqualityKey, Style>> {
     if let Some(styles_map_str) = &opt.map_styles {
         let mut styles_map = HashMap::new();
         for pair_str in styles_map_str.split(',') {
             let mut style_strs = pair_str.split("=>").map(|s| s.trim());
             if let (Some(from_str), Some(to_str)) = (style_strs.next(), style_strs.next()) {
                 let from_style = parse_as_style_or_reference_to_git_config(from_str, opt);
-                let to_style = parse_as_style_or_reference_to_git_config(to_str, opt);
+                let to_style = match style_from_str(to_str, None, None, true, opt.git_config()) {
+                    StyleReference::Reference(style_ref) => match styles.get(&style_ref) {
+                        Some(style) => *style,
+                        None => parse_as_reference_to_git_config(&style_ref, opt),
+                    },
+                    StyleReference::Style(style) => style,
+                };
                 styles_map.insert(
                     style::ansi_term_style_equality_key(from_style.ansi_term_style),
                     to_style,
@@ -251,8 +263,13 @@ fn make_hunk_styles(opt: &cli::Opt, styles: &mut HashMap<&str, StyleReference>) 
 
 fn make_line_number_styles(opt: &cli::Opt, styles: &mut HashMap<&str, StyleReference>) {
     let true_color = opt.computed.true_color;
+    // With the value "line" the style used is that of the line, so this one is unused.
     let line_numbers_left_style = style_from_str(
-        &opt.line_numbers_left_style,
+        if line_numbers::is_line_style(&opt.line_numbers_left_style) {
+            "auto"
+        } else {
+            &opt.line_numbers_left_style
+        },
         None,
         None,
         true_color,
@@ -283,8 +300,13 @@ fn make_line_number_styles(opt: &cli::Opt, styles: &mut HashMap<&str, StyleRefer
         opt.git_config(),
     );
 
+    // With the value "line" the style used is that of the line, so this one is unused.
     let line_numbers_right_style = style_from_str(
-        &opt.line_numbers_right_style,
+        if line_numbers::is_line_style(&opt.line_numbers_right_style) {
+            "auto"
+        } else {
+            &opt.line_numbers_right_style
+        },
         None,
         None,
         true_color,

@@ -8,8 +8,10 @@ use syntect::easy::HighlightLines;
 use syntect::highlighting::Style as SyntectStyle;
 use syntect::parsing::{SyntaxReference, SyntaxSet};
 
+use crate::cli;
 use crate::config::{self, delta_unreachable, Config};
 use crate::delta::{DiffType, InMergeConflict, MergeParents, State};
+use crate::features::diff_line_metadata::DiffLineMetadata;
 use crate::features::hyperlinks;
 use crate::features::line_numbers::{self, LineNumbersData};
 use crate::features::side_by_side::ansifill;
@@ -26,17 +28,29 @@ pub type LineSections<'a, S> = Vec<(S, &'a str)>;
 pub struct Painter<'p> {
     pub minus_lines: Vec<(String, State)>,
     pub plus_lines: Vec<(String, State)>,
+    // A "\ No newline at end of file" line that followed `minus_lines`. It is emitted after
+    // `minus_lines` are painted, so that they are painted together with the plus lines that
+    // follow it.
+    pub minus_no_newline_marker: Option<String>,
     pub writer: &'p mut dyn Write,
     pub syntax: &'p SyntaxReference,
     pub highlighter: Option<HighlightLines<'p>>,
     pub config: &'p config::Config,
+    // Whether the lines being painted are laid out side-by-side. Starts out as
+    // config.side_by_side, but can be changed between hunks.
+    pub side_by_side: bool,
     pub output_buffer: String,
     // If config.line_numbers is true, then the following is always Some().
     // In side-by-side mode it is always Some (but possibly an empty one), even
     // if config.line_numbers is false. See `UseFullPanelWidth` as well.
     pub line_numbers_data: Option<line_numbers::LineNumbersData<'p>>,
+    // Emits per-line diff metadata as an OSC sequence for a host application;
+    // Some only when the host negotiated emission via the OSC1717 env var.
+    pub diff_line_metadata: Option<DiffLineMetadata>,
     pub merge_conflict_lines: merge_conflict::MergeConflictLines,
     pub merge_conflict_commit_names: merge_conflict::MergeConflictCommitNames,
+    // The OSC 1717 records of the lines in `merge_conflict_lines`, when emitted.
+    pub merge_conflict_records: merge_conflict::MergeConflictRecords,
 }
 
 // How the background of a line is filled up to the end
@@ -74,10 +88,14 @@ impl<'p> Painter<'p> {
         let panel_width_fix = ansifill::UseFullPanelWidth::new(config);
 
         let line_numbers_data = if config.line_numbers {
-            Some(line_numbers::LineNumbersData::from_format_strings(
+            let mut data = line_numbers::LineNumbersData::from_format_strings(
                 &config.line_numbers_format,
                 panel_width_fix,
-            ))
+            );
+            if config.side_by_side && config.side_by_side_scope == cli::SideBySideScope::Hunk {
+                data.set_unified_format(&config.unified_line_numbers_format);
+            }
+            Some(data)
         } else if config.side_by_side {
             // If line numbers are disabled in side-by-side then the data is still used
             // for width calculation and to pad odd width to even, see `UseFullPanelWidth`
@@ -91,14 +109,18 @@ impl<'p> Painter<'p> {
         Self {
             minus_lines: Vec::new(),
             plus_lines: Vec::new(),
+            minus_no_newline_marker: None,
             output_buffer: String::new(),
             syntax: default_syntax,
             highlighter: None,
             writer,
             config,
+            side_by_side: config.side_by_side,
             line_numbers_data,
+            diff_line_metadata: DiffLineMetadata::from_env(),
             merge_conflict_lines: merge_conflict::MergeConflictLines::new(),
             merge_conflict_commit_names: merge_conflict::MergeConflictCommitNames::new(),
+            merge_conflict_records: merge_conflict::MergeConflictRecords::new(),
         }
     }
 
@@ -161,8 +183,11 @@ impl<'p> Painter<'p> {
         paint_minus_and_plus_lines(
             MinusPlus::new(&self.minus_lines, &self.plus_lines),
             &mut self.line_numbers_data,
+            &mut self.diff_line_metadata.as_mut(),
             &mut self.highlighter,
             &mut self.output_buffer,
+            self.side_by_side,
+            self.minus_no_newline_marker.take().as_deref(),
             self.config,
         );
         self.minus_lines.clear();
@@ -182,7 +207,7 @@ impl<'p> Painter<'p> {
             &[false],
             self.config,
         );
-        if self.config.side_by_side {
+        if self.side_by_side {
             // `lines[0].0` so the line has the '\n' already added (as in the +- case)
             side_by_side::paint_zero_lines_side_by_side(
                 &lines[0].0,
@@ -191,7 +216,9 @@ impl<'p> Painter<'p> {
                 &mut self.output_buffer,
                 self.config,
                 &mut self.line_numbers_data.as_mut(),
-                painted_prefix(state, self.config),
+                &mut self.diff_line_metadata.as_mut(),
+                &state,
+                painted_prefix(state.clone(), self.config),
                 BgShouldFill::With(BgFillMethod::Spaces),
             );
         } else {
@@ -202,7 +229,8 @@ impl<'p> Painter<'p> {
                 &[false],
                 &mut self.output_buffer,
                 self.config,
-                &mut self.line_numbers_data.as_mut(),
+                &mut unified_line_numbers_data(&mut self.line_numbers_data, self.config),
+                &mut self.diff_line_metadata.as_mut(),
                 None,
                 BgShouldFill::default(),
             );
@@ -220,6 +248,7 @@ impl<'p> Painter<'p> {
         output_buffer: &mut String,
         config: &config::Config,
         line_numbers_data: &mut Option<&mut line_numbers::LineNumbersData>,
+        diff_line_metadata: &mut Option<&mut DiffLineMetadata>,
         empty_line_style: Option<Style>, // a style with background color to highlight an empty line
         background_color_extends_to_terminal_width: BgShouldFill,
     ) {
@@ -274,6 +303,11 @@ impl<'p> Painter<'p> {
                 }
             };
 
+            // Prepend the per-line diff metadata OSC sequence, so it precedes
+            // the line's first cell (incl. any gutter) -- see the design notes.
+            if let Some(metadata) = diff_line_metadata.as_mut() {
+                output_buffer.push_str(&metadata.osc_for_line(state));
+            }
             output_buffer.push_str(&line);
             output_buffer.push('\n');
         }
@@ -304,6 +338,7 @@ impl<'p> Painter<'p> {
             &[false],
             &mut self.output_buffer,
             self.config,
+            &mut None,
             &mut None,
             None,
             background_color_extends_to_terminal_width,
@@ -341,13 +376,14 @@ impl<'p> Painter<'p> {
                 // Consider the following raw line, from git colorMoved:
                 // ␛[1;36m+␛[m␛[1;36mclass·X:·pass␛[m␊ The last style section returned by
                 // parse_style_sections will be a default style associated with the terminal newline
-                // character; we want the last "real" style.
-                diff_sections
-                    .iter()
-                    .rev()
-                    .filter(|(_, s)| s != &"\n")
+                // character; we want the last "real" style. A line whose colors map-styles maps to
+                // emph and non-emph styles is filled, as delta fills a line it styles itself, in its
+                // non-emph style.
+                let real_sections = || diff_sections.iter().rev().filter(|(_, s)| s != &"\n");
+                real_sections()
+                    .find(|(style, _)| !style.is_emph)
+                    .or_else(|| real_sections().next())
                     .map(|(style, _)| *style)
-                    .next()
                     .unwrap_or(config.null_style)
             }
             State::Blame(_) => diff_sections[0].0,
@@ -418,6 +454,7 @@ impl<'p> Painter<'p> {
             if let Some((line_numbers, styles)) = line_numbers::linenumbers_and_styles(
                 line_numbers_data.as_mut().unwrap(),
                 state,
+                side_by_side_panel,
                 config,
                 increment,
             ) {
@@ -603,11 +640,25 @@ pub fn prepare_raw_line(raw_line: &str, prefix_length: usize, config: &config::C
     ansi::ansi_preserving_slice(&line, prefix_length)
 }
 
+/// The line numbers data for painting unified lines. Side-by-side mode always has line numbers
+/// data, even with line numbers disabled (see `UseFullPanelWidth`), but with --side-by-side=hunk
+/// some hunks are unified, and these must not paint it.
+fn unified_line_numbers_data<'a, 'p>(
+    line_numbers_data: &'a mut Option<LineNumbersData<'p>>,
+    config: &config::Config,
+) -> Option<&'a mut LineNumbersData<'p>> {
+    line_numbers_data.as_mut().filter(|_| config.line_numbers)
+}
+
+#[allow(clippy::too_many_arguments)]
 pub fn paint_minus_and_plus_lines(
     lines: MinusPlus<&Vec<(String, State)>>,
     line_numbers_data: &mut Option<LineNumbersData>,
+    diff_line_metadata: &mut Option<&mut DiffLineMetadata>,
     highlighter: &mut Option<HighlightLines>,
     output_buffer: &mut String,
+    side_by_side: bool,
+    minus_no_newline_marker: Option<&str>,
     config: &config::Config,
 ) {
     let syntax_style_sections = MinusPlus::new(
@@ -640,7 +691,7 @@ pub fn paint_minus_and_plus_lines(
         &lines_have_homolog[Plus],
         config,
     );
-    if config.side_by_side {
+    if side_by_side {
         side_by_side::paint_minus_and_plus_lines_side_by_side(
             lines,
             syntax_style_sections,
@@ -648,9 +699,13 @@ pub fn paint_minus_and_plus_lines(
             lines_have_homolog,
             line_alignment,
             line_numbers_data,
+            diff_line_metadata,
             output_buffer,
             config,
-        )
+        );
+        if let Some(marker) = minus_no_newline_marker {
+            output_buffer.push_str(marker);
+        }
     } else {
         // Unified diff mode:
         if !lines[Minus].is_empty() {
@@ -661,10 +716,14 @@ pub fn paint_minus_and_plus_lines(
                 &lines_have_homolog[Minus],
                 output_buffer,
                 config,
-                &mut line_numbers_data.as_mut(),
+                &mut unified_line_numbers_data(line_numbers_data, config),
+                diff_line_metadata,
                 Some(config.minus_empty_line_marker_style),
                 BgShouldFill::default(),
             );
+        }
+        if let Some(marker) = minus_no_newline_marker {
+            output_buffer.push_str(marker);
         }
         if !lines[Plus].is_empty() {
             Painter::paint_lines(
@@ -674,7 +733,8 @@ pub fn paint_minus_and_plus_lines(
                 &lines_have_homolog[Plus],
                 output_buffer,
                 config,
-                &mut line_numbers_data.as_mut(),
+                &mut unified_line_numbers_data(line_numbers_data, config),
+                diff_line_metadata,
                 Some(config.plus_empty_line_marker_style),
                 BgShouldFill::default(),
             );

@@ -1,10 +1,10 @@
 use std::cmp::max;
 use std::collections::VecDeque;
 
-const DELETION_COST: usize = 2;
-const INSERTION_COST: usize = 2;
+const DELETION_COST: u32 = 2;
+const INSERTION_COST: u32 = 2;
 // extra cost for starting a new group of changed tokens
-const INITIAL_MISMATCH_PENALTY: usize = 1;
+const INITIAL_MISMATCH_PENALTY: u32 = 1;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Operation {
@@ -16,12 +16,12 @@ pub enum Operation {
 use Operation::*;
 
 /// Needleman-Wunsch / Wagner-Fischer table for computation of edit distance and associated
-/// alignment.
+/// alignment. A cell's parent is not stored, as its operation determines it (see
+/// `Alignment::parent`): there is a cell for every pair of tokens, so its size matters.
 #[derive(Clone, Debug)]
 struct Cell {
-    parent: usize,
     operation: Operation,
-    cost: usize,
+    cost: u32,
 }
 
 #[derive(Debug)]
@@ -40,7 +40,6 @@ impl<'a> Alignment<'a> {
         let dim = [y.len() + 1, x.len() + 1];
         let table = vec![
             Cell {
-                parent: 0,
                 operation: NoOp,
                 cost: 0
             };
@@ -59,16 +58,14 @@ impl<'a> Alignment<'a> {
         // row (j + 1); the index of this element is given by index(i, j).
         for i in 1..self.dim[1] {
             self.table[i] = Cell {
-                parent: 0,
                 operation: Deletion,
-                cost: i * DELETION_COST + INITIAL_MISMATCH_PENALTY,
+                cost: i as u32 * DELETION_COST + INITIAL_MISMATCH_PENALTY,
             };
         }
         for j in 1..self.dim[0] {
             self.table[j * self.dim[1]] = Cell {
-                parent: 0,
                 operation: Insertion,
-                cost: j * INSERTION_COST + INITIAL_MISMATCH_PENALTY,
+                cost: j as u32 * INSERTION_COST + INITIAL_MISMATCH_PENALTY,
             };
         }
 
@@ -85,22 +82,19 @@ impl<'a> Alignment<'a> {
                 // choose the insertion first)
                 let candidates = [
                     Cell {
-                        parent: up,
                         operation: Insertion,
                         cost: self.mismatch_cost(up, INSERTION_COST),
                     },
                     Cell {
-                        parent: left,
                         operation: Deletion,
                         cost: self.mismatch_cost(left, DELETION_COST),
                     },
                     Cell {
-                        parent: diag,
                         operation: NoOp,
                         cost: if x_i == y_j {
                             self.table[diag].cost
                         } else {
-                            usize::MAX
+                            u32::MAX
                         },
                     },
                 ];
@@ -114,7 +108,7 @@ impl<'a> Alignment<'a> {
         }
     }
 
-    fn mismatch_cost(&self, parent: usize, basic_cost: usize) -> usize {
+    fn mismatch_cost(&self, parent: usize, basic_cost: u32) -> u32 {
         self.table[parent].cost
             + basic_cost
             + if self.table[parent].operation == NoOp {
@@ -127,15 +121,28 @@ impl<'a> Alignment<'a> {
     /// Read edit operations from the table.
     pub fn operations(&self) -> Vec<Operation> {
         let mut ops = VecDeque::with_capacity(max(self.x.len(), self.y.len()));
-        let mut cell = &self.table[self.index(self.x.len(), self.y.len())];
+        let mut index = self.index(self.x.len(), self.y.len());
         loop {
-            ops.push_front(cell.operation);
-            if cell.parent == 0 {
-                break;
+            ops.push_front(self.table[index].operation);
+            match self.parent(index) {
+                Some(parent) if parent != 0 => index = parent,
+                _ => break,
             }
-            cell = &self.table[cell.parent];
         }
         Vec::from(ops)
+    }
+
+    /// The cell that the alignment reaches the cell at `index` from, as its operation says, or
+    /// `None` for a cell in the first row or column, where the alignment starts.
+    fn parent(&self, index: usize) -> Option<usize> {
+        if index.is_multiple_of(self.dim[1]) || index < self.dim[1] {
+            return None;
+        }
+        Some(match self.table[index].operation {
+            Insertion => index - self.dim[1],
+            Deletion => index - 1,
+            NoOp => index - self.dim[1] - 1,
+        })
     }
 
     pub fn coalesced_operations(&self) -> Vec<(Operation, usize)> {
@@ -146,6 +153,57 @@ impl<'a> Alignment<'a> {
     fn index(&self, i: usize, j: usize) -> usize {
         j * self.dim[1] + i
     }
+}
+
+/// The largest alignment table that is built in full. It is the size for two lines of the
+/// default `--max-line-length`, 3000 characters, at one token per character, with some margin, so
+/// that with default settings every pair of lines is aligned exactly.
+pub const MAX_TABLE_CELLS: usize = 3100 * 3100;
+
+/// The edit operations aligning `x` with `y`, coalesced, from a table of at most `max_cells`
+/// cells. The table's size is the product of the lengths of `x` and `y`, so long lines are not
+/// aligned in full.
+pub fn coalesced_operations(x: &[&str], y: &[&str], max_cells: usize) -> Vec<(Operation, usize)> {
+    if table_fits(x, y, max_cells) {
+        Alignment::new(x.to_vec(), y.to_vec()).coalesced_operations()
+    } else {
+        coalesced_operations_between_common_ends(x, y, max_cells)
+    }
+}
+
+/// The edit operations aligning `x` with `y`, coalesced, from aligning only the tokens between
+/// those the two have in common at the start and end. If those are still too many for a table of
+/// `max_cells` cells, they are all marked as changed, as diff-highlight does.
+fn coalesced_operations_between_common_ends(
+    x: &[&str],
+    y: &[&str],
+    max_cells: usize,
+) -> Vec<(Operation, usize)> {
+    let prefix = x.iter().zip(y).take_while(|(a, b)| a == b).count();
+    let suffix = x[prefix..]
+        .iter()
+        .rev()
+        .zip(y[prefix..].iter().rev())
+        .take_while(|(a, b)| a == b)
+        .count();
+    // The middles are aligned after a matching "", as whole lines are (see `tokenize()`), and the
+    // operation for it is dropped.
+    let x_middle = [&[""], &x[prefix..x.len() - suffix]].concat();
+    let y_middle = [&[""], &y[prefix..y.len() - suffix]].concat();
+    let mut operations = vec![NoOp; prefix];
+    if table_fits(&x_middle, &y_middle, max_cells) {
+        operations.extend(&Alignment::new(x_middle, y_middle).operations()[1..]);
+    } else {
+        operations.extend(vec![Deletion; x_middle.len() - 1]);
+        operations.extend(vec![Insertion; y_middle.len() - 1]);
+    }
+    operations.extend(vec![NoOp; suffix]);
+    run_length_encode(operations)
+}
+
+/// Whether the alignment table for `x` and `y` has at most `max_cells` cells.
+fn table_fits(x: &[&str], y: &[&str], max_cells: usize) -> bool {
+    (x.len() + 1).saturating_mul(y.len() + 1) <= max_cells
 }
 
 fn run_length_encode<T>(sequence: Vec<T>) -> Vec<(T, usize)>
@@ -181,6 +239,43 @@ mod tests {
     use super::*;
 
     use unicode_segmentation::UnicodeSegmentation;
+
+    /// The table has a cell for every pair of tokens in two lines, so the cell's size multiplies
+    /// the memory that long lines take.
+    #[test]
+    fn test_alignment_table_cell_is_8_bytes() {
+        assert_eq!(std::mem::size_of::<Cell>(), 8);
+    }
+
+    #[test]
+    fn test_coalesced_operations_within_budget_are_the_exact_alignment() {
+        let x = vec!["", "a", "p", "q", "r", "z"];
+        let y = vec!["", "a", "s", "q", "t", "z"];
+        assert_eq!(
+            coalesced_operations(&x, &y, 7 * 7),
+            Alignment::new(x, y).coalesced_operations()
+        );
+    }
+
+    #[test]
+    fn test_coalesced_operations_over_budget_align_what_differs_exactly() {
+        let x = vec!["", "a", "b", "c", "d", "e", "f", "g"];
+        let y = vec!["", "a", "b", "c", "X", "e", "f", "g"];
+        assert_eq!(
+            coalesced_operations(&x, &y, 3 * 3),
+            Alignment::new(x, y).coalesced_operations()
+        );
+    }
+
+    #[test]
+    fn test_coalesced_operations_over_budget_mark_what_differs_as_one_change() {
+        let x = vec!["", "a", "p", "q", "r", "z"];
+        let y = vec!["", "a", "s", "q", "t", "z"];
+        assert_eq!(
+            coalesced_operations(&x, &y, 3 * 3),
+            vec![(NoOp, 2), (Deletion, 3), (Insertion, 3), (NoOp, 1)]
+        );
+    }
 
     #[test]
     fn test_run_length_encode() {
@@ -405,12 +500,13 @@ mod tests {
 
         /// Compute levenshtein distance from the filled table.
         pub fn levenshtein_distance(&self) -> usize {
-            self.table[self.index(self.x.len(), self.y.len())].cost
+            self.table[self.index(self.x.len(), self.y.len())].cost as usize
         }
 
         #[allow(dead_code)]
-        fn format_cell(&self, cell: &Cell) -> String {
-            let parent = &self.table[cell.parent];
+        fn format_cell(&self, index: usize) -> String {
+            let cell = &self.table[index];
+            let parent = &self.table[self.parent(index).unwrap_or(0)];
             let op = match cell.operation {
                 Deletion => "-",
                 Insertion => "+",
@@ -435,8 +531,7 @@ mod tests {
                     if j == 0 {
                         print!("{}     ", if i > 0 { self.y[i - 1] } else { " " })
                     }
-                    let cell = &self.table[self.index(j, i)];
-                    print!("{}   ", self.format_cell(cell));
+                    print!("{}   ", self.format_cell(self.index(j, i)));
                 }
                 println!();
             }

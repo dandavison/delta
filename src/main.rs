@@ -58,6 +58,19 @@ pub mod errors {
 
 #[cfg(not(tarpaulin_include))]
 fn main() -> std::io::Result<()> {
+    #[cfg(feature = "gitu")]
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| subcommands::gitu::is_tui(&arg))
+    {
+        process::exit(subcommands::gitu::main(std::env::args_os().skip(2)));
+    }
+    #[cfg(feature = "gitu")]
+    if let Some(message) = subcommands::gitu::misplaced_tui(std::env::args_os()) {
+        eprintln!("{message}");
+        process::exit(2);
+    }
+
     // Do this first because both parsing all the input in `run_app()` and
     // listing all processes takes about 50ms on Linux.
     // It also improves the chance that the calling process is still around when
@@ -103,6 +116,19 @@ pub fn run_app(
     }
     let opt = opt.unwrap_or_else(|| delta_unreachable("Opt is set"));
 
+    #[cfg(feature = "gitu")]
+    if opt.agent_instructions {
+        // FIXME: revert this. delta-gitu 0.1.27 does not have --agent-instructions, so until delta
+        // depends on one that does, delta --agent-instructions prints nothing and exits 0 instead
+        // of failing.
+        if !subcommands::gitu::has_agent_instructions() {
+            return Ok(0);
+        }
+        return Ok(subcommands::gitu::main([OsString::from(
+            "--agent-instructions",
+        )]));
+    }
+
     let subcommand_result = if let Some(shell) = opt.generate_completion {
         Some(subcommands::generate_completion::generate_completion_file(
             shell,
@@ -136,15 +162,13 @@ pub fn run_app(
         return Ok(0);
     };
 
-    let _show_config = opt.show_config;
-    let config = config::Config::from(opt);
-
-    if _show_config {
+    if opt.show_config {
         let stdout = io::stdout();
         let mut stdout = stdout.lock();
-        subcommands::show_config::show_config(&config, &mut stdout)?;
+        subcommands::show_config::show_config(opt, &mut stdout)?;
         return Ok(0);
     }
+    let config = config::Config::from(opt);
 
     // The following block structure is because of `writer` and related lifetimes:
     let pager_cfg = (&config).into();
