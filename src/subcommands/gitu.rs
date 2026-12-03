@@ -849,6 +849,74 @@ mod tests {
             .contains_key("hello"));
     }
 
+    #[test]
+    fn test_in_process_helpers_respect_autodetected_terminal_color_mode() {
+        let git_config_text = "\
+[delta \"light\"]
+\tfeatures = comments-light
+\tcommand = hi echo light
+\tside-by-side = true
+[delta \"comments-light\"]
+\tcomment-decoration-style = \"#0550ae box\"
+[delta \"dark\"]
+\tfeatures = comments-dark
+[delta \"comments-dark\"]
+\tcomment-decoration-style = \"#388bfd box\"
+";
+        let path = config_file(git_config_text);
+        let open = || {
+            Some(GitConfig::from_path(
+                &crate::env::DeltaEnv::default(),
+                &path,
+                false,
+            ))
+        };
+        let light_env = crate::env::DeltaEnv {
+            terminal_color_mode: Some("light".into()),
+            columns: Some("200".into()),
+            ..crate::env::DeltaEnv::default()
+        };
+        assert_eq!(
+            option_values(&light_env, open(), &["comment-decoration-style"]),
+            vec![Some("#0550ae box".to_owned())]
+        );
+        assert_eq!(
+            option_lists(&light_env, open(), &["command"]),
+            vec![vec!["hi echo light".to_owned()]]
+        );
+        assert!(enabled_features(&light_env, open()).contains(&"comments-light".to_owned()));
+        assert!(draws_side_by_side(&light_env, open()));
+
+        // An empty DELTA_TERMINAL_COLOR_MODE (detection skipped/failed) falls back to dark without
+        // querying the terminal.
+        let unset_env = crate::env::DeltaEnv {
+            terminal_color_mode: Some(String::new()),
+            ..crate::env::DeltaEnv::default()
+        };
+        assert_eq!(
+            option_values(&unset_env, open(), &["comment-decoration-style"]),
+            vec![Some("#388bfd box".to_owned())]
+        );
+        fs::remove_file(path).unwrap();
+
+        // detect-dark-light = never in git config still ignores DELTA_TERMINAL_COLOR_MODE.
+        let never_path = config_file(&format!(
+            "[delta]\n\tdetect-dark-light = never\n{git_config_text}"
+        ));
+        let open_never = || {
+            Some(GitConfig::from_path(
+                &crate::env::DeltaEnv::default(),
+                &never_path,
+                false,
+            ))
+        };
+        assert_eq!(
+            option_values(&light_env, open_never(), &["comment-decoration-style"]),
+            vec![Some("#388bfd box".to_owned())]
+        );
+        fs::remove_file(never_path).unwrap();
+    }
+
     fn configure(toml: &str) -> Config {
         let path = config_file(toml);
         let mut config = config::init_config(Some(path.clone())).unwrap();
