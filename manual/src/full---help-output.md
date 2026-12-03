@@ -9,7 +9,8 @@ Usage: delta [OPTIONS] [MINUS_FILE] [PLUS_FILE]
 Arguments:
   [MINUS_FILE]
           First file to be compared when delta is being used to diff two
-          files.
+          files, or a single diff/patch file to display (e.g. `delta
+          file.patch`).
 
           `delta file1 file2` is equivalent to `diff -u file1 file2 | delta`.
 
