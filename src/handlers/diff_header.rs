@@ -515,41 +515,39 @@ pub fn get_file_change_description_from_file_paths(
             plus_file
         )
     } else {
-        let format_file_with_hyperlink = |file, hyperlink: bool| {
+        let format_file = |file, hyperlink| {
             let formatted_file = if let Some(regex_replacement) = &config.file_regex_replacement {
                 regex_replacement.execute(file)
             } else {
                 Cow::from(file)
             };
-            match (
-                hyperlink && config.hyperlinks,
-                utils::path::absolute_path(file, config),
-            ) {
-                (true, Some(absolute_path)) => features::hyperlinks::format_osc8_file_hyperlink(
-                    absolute_path,
-                    None,
-                    &formatted_file,
-                    config,
-                ),
-                _ => formatted_file,
+            if hyperlink && config.hyperlinks {
+                if let Some(absolute_path) = utils::path::absolute_path(file, config) {
+                    return features::hyperlinks::format_osc8_file_hyperlink(
+                        absolute_path,
+                        None,
+                        &formatted_file,
+                        config,
+                    );
+                }
             }
+            formatted_file
         };
-        let format_file = |file| format_file_with_hyperlink(file, true);
         let description = match (minus_file, plus_file, minus_file_event, plus_file_event) {
             (minus_file, plus_file, _, _) if minus_file == plus_file => format!(
                 "{}{}",
                 format_label(&config.file_modified_label),
-                format_file(minus_file)
+                format_file(minus_file, true)
             ),
             (minus_file, "/dev/null", _, _) => format!(
                 "{}{}",
                 format_label(&config.file_removed_label),
-                format_file(minus_file)
+                format_file(minus_file, true)
             ),
             ("/dev/null", plus_file, _, _) => format!(
                 "{}{}",
                 format_label(&config.file_added_label),
-                format_file(plus_file)
+                format_file(plus_file, true)
             ),
             // minus_file_event == plus_file_event
             (minus_file, plus_file, file_event, _) => format!(
@@ -559,9 +557,9 @@ pub fn get_file_change_description_from_file_paths(
                     FileEvent::Copy => &config.file_copied_label,
                     _ => &config.file_modified_label,
                 }),
-                format_file_with_hyperlink(minus_file, *file_event != FileEvent::Rename),
+                format_file(minus_file, *file_event != FileEvent::Rename),
                 config.right_arrow,
-                format_file(plus_file)
+                format_file(plus_file, true)
             ),
         };
         if binary_file {
@@ -1254,6 +1252,64 @@ Binary files a/img.png and b/img.png differ
     }
 
     #[test]
+    fn test_renamed_file_does_not_hyperlink_old_path() {
+        let input = "\
+diff --git a/old.rs b/new.rs
+similarity index 100%
+rename from old.rs
+rename to new.rs
+";
+        let new_path = utils::path::fake_delta_cwd_for_tests().join("new.rs");
+        DeltaTest::with_args(&[
+            "--hyperlinks",
+            "--hyperlinks-file-link-format",
+            "file://{path}",
+        ])
+        .with_input(input)
+        .expect_raw_contains(&format!(
+            "renamed: old.rs ⟶   \x1b]8;;file://{}\x1b\\new.rs\x1b]8;;\x1b\\",
+            new_path.display()
+        ));
+
+        DeltaTest::with_args(&[
+            "--hyperlinks",
+            "--hyperlinks-file-link-format",
+            "file://{path}",
+            "--file-transformation",
+            "s/\\.rs$/.txt/",
+        ])
+        .with_input(input)
+        .expect_raw_contains(&format!(
+            "renamed: old.txt ⟶   \x1b]8;;file://{}\x1b\\new.txt\x1b]8;;\x1b\\",
+            new_path.display()
+        ));
+    }
+
+    #[test]
+    fn test_copied_file_hyperlinks_both_paths() {
+        let input = "\
+diff --git a/old.rs b/new.rs
+similarity index 100%
+copy from old.rs
+copy to new.rs
+";
+        let cwd = utils::path::fake_delta_cwd_for_tests();
+        let old_path = cwd.join("old.rs");
+        let new_path = cwd.join("new.rs");
+        DeltaTest::with_args(&[
+            "--hyperlinks",
+            "--hyperlinks-file-link-format",
+            "file://{path}",
+        ])
+        .with_input(input)
+        .expect_raw_contains(&format!(
+            "copied: \x1b]8;;file://{}\x1b\\old.rs\x1b]8;;\x1b\\ ⟶   \x1b]8;;file://{}\x1b\\new.rs\x1b]8;;\x1b\\",
+            old_path.display(),
+            new_path.display()
+        ));
+    }
+
+    #[test]
     fn test_diff_header_ambiguous_3x_minus_extra_and_concatenated() {
         let result = DeltaTest::with_args(&[])
             .explain_ansi()
@@ -1318,21 +1374,5 @@ Binary files a/img.png and b/img.png differ
         (81)print(231)((186)"Hello"(231))(normal)
         (normal 52)-- World?(normal)
         "###);
-    }
-
-    #[test]
-    fn test_renamed_file_hyperlinks_only_new_path() {
-        let config = make_config_from_args(&["--hyperlinks"]);
-        let description = get_file_change_description_from_file_paths(
-            "old.rs",
-            "new.rs",
-            false,
-            false,
-            &FileEvent::Rename,
-            &FileEvent::Rename,
-            &config,
-        );
-        assert!(description.starts_with("renamed: old.rs "));
-        assert_eq!(description.matches("]8;;").count(), 2);
     }
 }
