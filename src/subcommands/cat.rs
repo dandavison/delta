@@ -369,17 +369,16 @@ fn render_code_reader<R: BufRead>(
         write_file_header(name, abs_path, config, md, writer)?;
     }
 
-    let syntax_hint = args.language.as_deref().or_else(|| {
-        display_name.and_then(|n| {
-            Path::new(n)
-                .extension()
-                .and_then(|e| e.to_str())
-                .or(Some(n))
-        })
-    });
-
     let mut painter = Painter::new(writer, config);
-    painter.set_syntax(syntax_hint);
+    if let Some(lang) = args.language.as_deref() {
+        if let Some(syntax) = config.syntax_set.find_syntax_by_token(lang) {
+            painter.syntax = syntax;
+        } else {
+            painter.set_syntax(Some(&format!("file.{lang}")));
+        }
+    } else {
+        painter.set_syntax(display_name);
+    }
     painter.set_highlighter();
 
     let osc_file = display_name.unwrap_or("");
