@@ -78,7 +78,8 @@ lazy_static! {
         [:/]              # This separator differs between SSH and HTTPS URLs
         ~([^/]+)          # Capture the username
         /
-        (.+)             # Capture the repo name
+        (.+?)            # Capture the repo name (lazy to avoid consuming '.git' if present)
+        (?:\.git)?        # Non-capturing group to consume '.git' if present
         $
         "
     )
@@ -230,6 +231,9 @@ mod tests {
             "https://git.sr.ht/~someuser/somerepo",
             "git@git.sr.ht:~someuser/somerepo",
             "git.sr.ht:~someuser/somerepo",
+            // Remote URLs cloned with a .git suffix produce the same slug
+            "https://git.sr.ht/~someuser/somerepo.git",
+            "git@git.sr.ht:~someuser/somerepo.git",
         ];
         for url in urls {
             let parsed = GitRemoteRepo::from_str(url);
