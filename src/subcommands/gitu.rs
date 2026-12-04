@@ -184,30 +184,30 @@ fn tell_gitu_about_delta(config: &mut Config, opt: &crate::cli::Opt) {
         };
         draws_side_by_side(&env, GitConfig::try_create(&env))
     });
-    let syntax_set = Arc::new(opt.computed.syntax_set.clone());
-    let syntax_theme = Arc::new(opt.computed.syntax_theme.clone().unwrap_or_default());
-    let is_light = matches!(color_mode(opt), ColorMode::Light);
-    config.general.markdown_renderer = MarkdownRenderer::new(move |input, width, file_path| {
-        render_markdown(
-            input,
-            width,
-            file_path,
-            &syntax_set,
-            &syntax_theme,
-            is_light,
-        )
-    });
+    // Read the user's config again on each render, so that markdown follows a change to it made
+    // during the session, such as switching between light and dark.
+    config.general.markdown_renderer =
+        MarkdownRenderer::new(|dir, features, input, width, file_path| {
+            let Some(dir) = dir else {
+                return Err("markdown was rendered before gitu resolved its config".to_owned());
+            };
+            let env = options_env(dir, features);
+            render_markdown(
+                input,
+                width,
+                file_path,
+                &delta_options(&env, GitConfig::try_create(&env)),
+            )
+        });
 }
 
 /// Render raw markdown in-process using `pulldown-cmark-mdcat` with OSC 1717 V1 source-line
-/// metadata, reusing delta's loaded syntax set, syntax theme, and light/dark mode.
+/// metadata, with the syntax set, syntax theme, and light/dark mode of delta's options `opt`.
 fn render_markdown(
     input: &str,
     width: usize,
     file_path: &str,
-    syntax_set: &syntect::parsing::SyntaxSet,
-    syntax_theme: &syntect::highlighting::Theme,
-    is_light: bool,
+    opt: &crate::cli::Opt,
 ) -> Result<String, String> {
     use pulldown_cmark::{Options, Parser};
     use pulldown_cmark_mdcat::resources::NoopResourceHandler;
@@ -225,9 +225,9 @@ fn render_markdown(
             columns: std::convert::TryFrom::try_from(width).unwrap_or(u16::MAX),
             ..TerminalSize::default()
         },
-        syntax_set,
-        syntax_theme: syntax_theme.clone(),
-        theme: if is_light {
+        syntax_set: &opt.computed.syntax_set,
+        syntax_theme: opt.computed.syntax_theme.clone().unwrap_or_default(),
+        theme: if matches!(color_mode(opt), ColorMode::Light) {
             Theme::light()
         } else {
             Theme::dark()
@@ -977,13 +977,10 @@ mod tests {
 
     #[test]
     fn in_process_markdown_renderer_emits_osc1717_and_respects_light_and_dark() {
-        let env = crate::env::DeltaEnv::default();
-        let opt = delta_options(&env, None);
-        let syntax_set = &opt.computed.syntax_set;
-        let syntax_theme = opt.computed.syntax_theme.clone().unwrap_or_default();
         let md = "# Heading\n\n```rust\nfn main() {}\n```\n";
 
-        let light = render_markdown(md, 80, "notes.md", syntax_set, &syntax_theme, true).unwrap();
+        let light_opt = options_with("[delta]\n    light = true\n");
+        let light = render_markdown(md, 80, "notes.md", &light_opt).unwrap();
         assert!(light.starts_with("\x1b]1717;1\x1b\\\n"), "{:?}", light);
         assert!(
             light.contains("\x1b]1717;1;c;1;;notes.md\x1b\\"),
@@ -992,7 +989,8 @@ mod tests {
         );
         assert!(light.contains("48;5;254"), "{:?}", light);
 
-        let dark = render_markdown(md, 80, "notes.md", syntax_set, &syntax_theme, false).unwrap();
+        let dark_opt = options_with("[delta]\n    dark = true\n");
+        let dark = render_markdown(md, 80, "notes.md", &dark_opt).unwrap();
         assert!(dark.contains("48;5;235"), "{:?}", dark);
     }
 
