@@ -47,6 +47,8 @@ lazy_static = "1.4"
 log = { version = "0.4", optional = true }
 palette = "0.7.2"
 pathdiff = "0.2.1"
+pulldown-cmark = { version = "0.12.1", default-features = false, optional = true }
+delta-mdcat = { version = "0.1.0", default-features = false, features = ["regex-onig"], optional = true }
 regex = "1.7.1"
 serde_json = "1.0.96"
 serde = { version = "1.0.163", features = ["derive"] }
@@ -66,7 +68,7 @@ xdg = "2.4.1"
 [features]
 default = ["gitu"]
 # `delta tui`: an interactive git client and pager, with delta as its renderer.
-gitu = ["dep:delta-gitu", "dep:log", "dep:simple-logging"]
+gitu = ["dep:delta-gitu", "dep:delta-mdcat", "dep:log", "dep:pulldown-cmark", "dep:simple-logging"]
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(tarpaulin_include)'] }
