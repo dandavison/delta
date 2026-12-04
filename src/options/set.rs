@@ -545,9 +545,9 @@ pub fn is_switch_feature(feature: &str) -> bool {
         .any(|option| option.is_switch_feature && option.name == feature)
 }
 
-/// Whether `feature` is an automatically activated mode section (`dark`, `light`, etc.).
+/// Whether `feature` is an automatically activated mode section (`cat`, `dark`, `light`, etc.).
 pub fn is_mode_feature(feature: &str) -> bool {
-    matches!(feature, "dark" | "light")
+    matches!(feature, "cat" | "dark" | "light")
 }
 
 /// What the command line decides about features, whatever git config says, made once before
