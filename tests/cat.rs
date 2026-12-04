@@ -32,6 +32,7 @@ fn delta() -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_delta"));
     cmd.env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("COLORTERM", "truecolor")
         .env_remove("DELTA_FEATURES")
         .env_remove("OSC1717");
     cmd
