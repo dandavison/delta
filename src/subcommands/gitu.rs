@@ -187,17 +187,16 @@ fn tell_gitu_about_delta(config: &mut Config, opt: &crate::cli::Opt) {
     let syntax_set = Arc::new(opt.computed.syntax_set.clone());
     let syntax_theme = Arc::new(opt.computed.syntax_theme.clone().unwrap_or_default());
     let is_light = matches!(color_mode(opt), ColorMode::Light);
-    config.general.markdown_renderer.builtin =
-        MarkdownRenderer::new(move |input, width, file_path| {
-            render_markdown(
-                input,
-                width,
-                file_path,
-                &syntax_set,
-                &syntax_theme,
-                is_light,
-            )
-        });
+    config.general.markdown_renderer = MarkdownRenderer::new(move |input, width, file_path| {
+        render_markdown(
+            input,
+            width,
+            file_path,
+            &syntax_set,
+            &syntax_theme,
+            is_light,
+        )
+    });
 }
 
 /// Render raw markdown in-process using `pulldown-cmark-mdcat` with OSC 1717 V1 source-line
