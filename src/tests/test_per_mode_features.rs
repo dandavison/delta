@@ -230,9 +230,25 @@ fn the_section_for_the_mode_ranks_above_features() {
         "direct-override"
     );
 
-    // A value in [delta] itself still beats every feature.
+    // A value in [delta] itself beats features listed by [delta "dark"] (like a theme),
+    // while options set directly in [delta "dark"] beat both [delta] and builtin feature sections.
     let git_config = with_per_mode("    plus-style = delta\n");
     assert_eq!(options(&["--dark"], None, &git_config).plus_style, "delta");
+
+    let git_config = r#"
+[delta]
+    features = line-numbers
+    plus-style = delta
+    line-numbers = true
+[delta "line-numbers"]
+    line-numbers = true
+[delta "dark"]
+    plus-style = direct-dark
+    line-numbers = false
+"#;
+    let opt = options(&["--dark"], None, git_config);
+    assert_eq!(opt.plus_style, "direct-dark");
+    assert!(!opt.line_numbers);
 }
 
 #[test]
