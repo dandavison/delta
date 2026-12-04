@@ -1032,6 +1032,7 @@ dependencies = [
  "pretty_assertions",
  "pulldown-cmark",
  "regex",
+ "rgi",
  "rstest",
  "serde",
  "serde_json",
@@ -2061,6 +2062,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "05aaa8004b64fd573fc9d002f4e632d51ad4f026c2b5ba95fcb6c2f32c2c47d8"
 dependencies = [
  "bytemuck",
+]
+
+[[package]]
+name = "rgi"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "aa065d325c130ed4dd407f421a5558c5c8850d091707d99c4621164d518da877"
+dependencies = [
+ "serde",
+ "serde_json",
+ "shell-words",
 ]
 
 [[package]]
