@@ -93,7 +93,7 @@ pub trait GetOptionValue {
             .as_deref()
             .map(|f| f.split_whitespace().rev().collect())
             .unwrap_or_default();
-        let is_mode_feature = |feature: &&str| matches!(*feature, "dark" | "light");
+        let is_mode_feature = |feature: &&str| crate::options::set::is_mode_feature(feature);
         let is_builtin = |feature: &&str| builtin_features.contains_key(*feature);
         let is_switch_feature = |feature: &&str| crate::options::set::is_switch_feature(feature);
         let user_section = |feature: &str| {
@@ -131,8 +131,10 @@ pub trait GetOptionValue {
         // 2. Active mode sections (`[delta "dark"]`, `[delta "light"]`)
         // 3. User sections of active builtin features (`[delta "side-by-side"]`, etc.)
         // 4. Top-level `[delta]`
-        // 5. Regular `delta.features` (themes, user bundles)
-        // 6. Builtin feature defaults
+        // 5. Features listed by active mode sections
+        // 6. Features listed by active builtin feature sections
+        // 7. Regular `delta.features` (themes, user bundles)
+        // 8. Builtin feature defaults
         in_order()
             .filter(from_command_line)
             .find_map(in_place)
@@ -147,6 +149,22 @@ pub trait GetOptionValue {
                     .find_map(user_section)
             })
             .or_else(top_level_delta)
+            .or_else(|| {
+                in_order()
+                    .filter(|feature| {
+                        !from_command_line(feature)
+                            && opt.computed.mode_section_features.contains(*feature)
+                    })
+                    .find_map(in_place)
+            })
+            .or_else(|| {
+                in_order()
+                    .filter(|feature| {
+                        !from_command_line(feature)
+                            && opt.computed.builtin_section_features.contains(*feature)
+                    })
+                    .find_map(in_place)
+            })
             .or_else(|| {
                 in_order()
                     .filter(|feature| !from_command_line(feature))
