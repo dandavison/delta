@@ -366,6 +366,12 @@ pub struct Opt {
     /// Default is "ripgrep" if `rg --json` format is detected, otherwise "classic".
     pub grep_output_type: Option<String>,
 
+    #[arg(long = "cat-highlight-line-style", value_name = "STYLE")]
+    /// Style string for lines highlighted by `delta cat -H`.
+    ///
+    /// See STYLES section.
+    pub cat_highlight_line_style: Option<String>,
+
     #[arg(long = "grep-match-line-style", value_name = "STYLE")]
     /// Style string for matching lines of grep output.
     ///
@@ -1359,6 +1365,7 @@ pub enum DetectDarkLight {
 pub enum Call<T> {
     Delta(T),
     DeltaDiff(T, PathBuf, PathBuf),
+    Cat(T, subcommands::cat::CatArgs),
     SubCommand(T, subcommands::SubCommand),
     Help(String),
     Version(String),
@@ -1366,6 +1373,9 @@ pub enum Call<T> {
 
 impl Opt {
     fn handle_help_and_version(args: &[OsString]) -> Call<ArgMatches> {
+        if let Some(cat_call) = subcommands::cat::extract(args) {
+            return cat_call;
+        }
         match Self::command().try_get_matches_from(args) {
             Err(e) if e.kind() == clap::error::ErrorKind::DisplayVersion => {
                 let version = Self::command().render_version();
@@ -1418,15 +1428,19 @@ impl Opt {
                 Call::SubCommand(matches, subcmd)
             }
             Ok(matches) => {
-                // subcommands take precedence over diffs
+                // subcommands take precedence over diffs, unless `--` ended options/subcommands
                 let minus_file = matches.get_one::<PathBuf>("minus_file").map(PathBuf::from);
-                if let Some(subcmd) = &minus_file {
-                    if let Some(arg) = subcmd.to_str() {
-                        if subcommands::SUBCOMMANDS.contains(&arg) {
-                            let unreachable_error =
-                                Error::new(clap::error::ErrorKind::InvalidSubcommand);
-                            let (matches, subcmd) = subcommands::extract(args, unreachable_error);
-                            return Call::SubCommand(matches, subcmd);
+                let has_double_dash = args.iter().skip(1).any(|a| a == "--");
+                if !has_double_dash {
+                    if let Some(subcmd) = &minus_file {
+                        if let Some(arg) = subcmd.to_str() {
+                            if subcommands::SUBCOMMANDS.contains(&arg) {
+                                let unreachable_error =
+                                    Error::new(clap::error::ErrorKind::InvalidSubcommand);
+                                let (matches, subcmd) =
+                                    subcommands::extract(args, unreachable_error);
+                                return Call::SubCommand(matches, subcmd);
+                            }
                         }
                     }
                 }
@@ -1459,6 +1473,7 @@ impl Opt {
         let (matches, call) = match Self::handle_help_and_version(&args) {
             Call::Delta(t) => (t, Call::Delta(())),
             Call::DeltaDiff(t, a, b) => (t, Call::DeltaDiff((), a, b)),
+            Call::Cat(t, cat_args) => (t, Call::Cat((), cat_args)),
             Call::SubCommand(t, cmd) => (t, Call::SubCommand((), cmd)),
             Call::Help(help) => return (Call::Help(help), None),
             Call::Version(ver) => return (Call::Version(ver), None),

@@ -450,7 +450,23 @@ fn make_blame_styles(opt: &cli::Opt, styles: &mut HashMap<&str, StyleReference>)
 }
 
 fn make_grep_styles(opt: &cli::Opt, styles: &mut HashMap<&str, StyleReference>) {
+    let default_cat_highlight = match opt.computed.color_mode {
+        crate::color::ColorMode::Light => "syntax #fff3cd",
+        crate::color::ColorMode::Dark => "syntax #333333",
+    };
     styles.extend([
+        (
+            "cat-highlight-line-style",
+            style_from_str(
+                opt.cat_highlight_line_style
+                    .as_deref()
+                    .unwrap_or(default_cat_highlight),
+                None,
+                None,
+                opt.computed.true_color,
+                opt.git_config(),
+            ),
+        ),
         (
             "grep-match-line-style",
             if let Some(s) = &opt.grep_match_line_style {

@@ -168,6 +168,18 @@ pub fn run_app(
         subcommands::show_config::show_config(opt, &mut stdout)?;
         return Ok(0);
     }
+    let render_markdown_enabled = opt.features.as_deref().is_some_and(|f| {
+        let mut enabled = false;
+        for token in f.split_whitespace() {
+            if token == "render-markdown" || token == "+render-markdown" {
+                enabled = true;
+            } else if token == "-render-markdown" {
+                enabled = false;
+            }
+        }
+        enabled
+    });
+    let color_mode = opt.computed.color_mode;
     let config = config::Config::from(opt);
 
     // The following block structure is because of `writer` and related lifetimes:
@@ -185,6 +197,16 @@ pub fn run_app(
         output_type.handle().unwrap()
     };
 
+    if let Call::Cat(_, cat_args) = call {
+        return subcommands::cat::run(
+            &cat_args,
+            &config,
+            render_markdown_enabled,
+            color_mode,
+            writer,
+        );
+    }
+
     let subcmd = match call {
         Call::DeltaDiff(_, minus, plus) => {
             match subcommands::diff::build_diff_cmd(&minus, &plus, &config) {
@@ -194,7 +216,7 @@ pub fn run_app(
         }
         Call::SubCommand(_, subcmd) => subcmd,
         Call::Delta(_) => SubCommand::none(),
-        Call::Help(_) | Call::Version(_) => delta_unreachable("help/version handled earlier"),
+        Call::Cat(_, _) | Call::Help(_) | Call::Version(_) => delta_unreachable("handled earlier"),
     };
 
     if subcmd.is_none() {

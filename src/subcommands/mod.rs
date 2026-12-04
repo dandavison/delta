@@ -1,4 +1,5 @@
 // internal subcommands:
+pub mod cat;
 pub mod generate_completion;
 #[cfg(feature = "gitu")]
 pub mod gitu;

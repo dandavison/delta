@@ -386,7 +386,7 @@ impl<'p> Painter<'p> {
                     .map(|(style, _)| *style)
                     .unwrap_or(config.null_style)
             }
-            State::Blame(_) => diff_sections[0].0,
+            State::Blame(_) | State::GitShowFile => diff_sections[0].0,
             _ => config.null_style,
         };
 

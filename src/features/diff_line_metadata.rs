@@ -287,6 +287,14 @@ impl DiffLineMetadata {
     pub fn osc_for_commit(&self, commit: &str) -> String {
         format!("{OSC};{version};C;;;{commit}{ST}", version = self.version)
     }
+
+    /// A `c` (context/content) record for a 1-based line in `delta cat`.
+    pub fn osc_for_cat_line(&self, line: usize, file: &str) -> String {
+        format!(
+            "{OSC};{version};c;{line};;{file}{ST}",
+            version = self.version
+        )
+    }
 }
 
 fn no_record() -> Record {

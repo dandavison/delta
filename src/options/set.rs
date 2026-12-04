@@ -242,6 +242,7 @@ pub fn set_options(
             hunk_label,
             file_style,
             grep_context_line_style,
+            cat_highlight_line_style,
             grep_file_style,
             grep_header_decoration_style,
             grep_header_file_style,

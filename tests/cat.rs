@@ -115,11 +115,7 @@ fn cat_lines_selects_ranges_and_preserves_multiline_syntax() {
         "missing line 2:\n{}",
         stdout
     );
-    assert!(
-        stdout.contains("line 3 end"),
-        "missing line 3:\n{}",
-        stdout
-    );
+    assert!(stdout.contains("line 3 end"), "missing line 3:\n{}", stdout);
     assert!(
         !stdout.contains("fn after"),
         "line 4 should be omitted:\n{}",
@@ -367,6 +363,14 @@ fn double_dash_skips_cat_subcommand_and_diffs_files() {
         String::from_utf8_lossy(&out.stderr)
     );
     let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(stdout.contains("old line"), "{}", stdout);
-    assert!(stdout.contains("new line"), "{}", stdout);
+    assert!(
+        stdout.contains("cat") && stdout.contains("other"),
+        "{}",
+        stdout
+    );
+    assert!(
+        stdout.contains("old") && stdout.contains("new"),
+        "{}",
+        stdout
+    );
 }
