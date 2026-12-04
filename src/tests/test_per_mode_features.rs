@@ -252,6 +252,43 @@ fn the_section_for_the_mode_ranks_above_features() {
 }
 
 #[test]
+fn features_in_mode_and_builtin_sections_beat_features_in_delta() {
+    // Features listed inside `[delta "line-numbers"]` beat features in `[delta]`,
+    // even when `line-numbers = true` is set in `[delta]` or appears before `base` in `features`.
+    for delta_lines in [
+        "    features = base\n    line-numbers = true\n",
+        "    features = line-numbers base\n",
+        "    features = base line-numbers\n",
+    ] {
+        let git_config = format!(
+            r#"[delta]
+{delta_lines}[delta "base"]
+    plus-style = base
+    minus-style = base
+[delta "line-numbers"]
+    features = ln-style
+[delta "ln-style"]
+    plus-style = from-ln-feature
+    minus-style = from-ln-feature
+[delta "dark"]
+    features = dark-style
+[delta "dark-style"]
+    plus-style = from-dark-feature
+"#
+        );
+        let opt = options(&["--dark"], None, &git_config);
+        assert_eq!(
+            opt.plus_style, "from-dark-feature",
+            "dark child feature should beat line-numbers child feature and base ({delta_lines:?})"
+        );
+        assert_eq!(
+            opt.minus_style, "from-ln-feature",
+            "line-numbers child feature should beat base ({delta_lines:?})"
+        );
+    }
+}
+
+#[test]
 fn the_command_line_beats_the_section_for_the_mode() {
     let git_config = format!(
         "{}[delta \"cli\"]\n    plus-style = cli\n    minus-style = cli\n",
