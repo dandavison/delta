@@ -543,7 +543,9 @@ pub fn get_file_change_description_from_file_paths(
             (minus_file, "/dev/null", _, _) => format!(
                 "{}{}",
                 format_label(&config.file_removed_label),
-                format_file(minus_file)
+                // The removed path no longer exists, so it is not hyperlinked,
+                // exactly like the old path of a rename.
+                format_file_with_hyperlink(minus_file, false)
             ),
             ("/dev/null", plus_file, _, _) => format!(
                 "{}{}",
@@ -1308,6 +1310,36 @@ copy to new.rs
             old_path.display(),
             new_path.display()
         ));
+    }
+
+    #[test]
+    fn test_removed_file_does_not_hyperlink_path() {
+        let input = "\
+diff --git a/gone.rs b/gone.rs
+deleted file mode 100644
+index 257cc56..0000000
+--- a/gone.rs
++++ /dev/null
+";
+        // The removed path no longer exists, so it must not be hyperlinked,
+        // exactly like the old path of a rename.
+        DeltaTest::with_args(&[
+            "--hyperlinks",
+            "--hyperlinks-file-link-format",
+            "file://{path}",
+        ])
+        .with_input(input)
+        .expect_raw_contains("removed: gone.rs");
+
+        DeltaTest::with_args(&[
+            "--hyperlinks",
+            "--hyperlinks-file-link-format",
+            "file://{path}",
+            "--file-transformation",
+            "s/\\.rs$/.txt/",
+        ])
+        .with_input(input)
+        .expect_raw_contains("removed: gone.txt");
     }
 
     #[test]
