@@ -386,7 +386,7 @@ impl<'p> Painter<'p> {
                     .map(|(style, _)| *style)
                     .unwrap_or(config.null_style)
             }
-            State::Blame(_) => diff_sections[0].0,
+            State::Blame(_) | State::Cat => diff_sections[0].0,
             _ => config.null_style,
         };
 
@@ -527,7 +527,7 @@ impl<'p> Painter<'p> {
                 true
             }
             State::Blame(_) => true,
-            State::GitShowFile => true,
+            State::GitShowFile | State::Cat => true,
             State::Grep(_, _, _, _) => true,
             State::Unknown
             | State::CommitMeta

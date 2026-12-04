@@ -242,6 +242,7 @@ pub fn set_options(
             hunk_label,
             file_style,
             grep_context_line_style,
+            cat_highlight_line_style,
             grep_file_style,
             grep_header_decoration_style,
             grep_header_file_style,
@@ -544,9 +545,9 @@ pub fn is_switch_feature(feature: &str) -> bool {
         .any(|option| option.is_switch_feature && option.name == feature)
 }
 
-/// Whether `feature` is an automatically activated mode section (`dark`, `light`, etc.).
+/// Whether `feature` is an automatically activated mode section (`cat`, `dark`, `light`, etc.).
 pub fn is_mode_feature(feature: &str) -> bool {
-    matches!(feature, "dark" | "light")
+    matches!(feature, "cat" | "dark" | "light")
 }
 
 /// What the command line decides about features, whatever git config says, made once before
@@ -686,9 +687,21 @@ fn gather_features(
     let from_command_line: HashSet<String> = features.iter().cloned().collect();
 
     if let Some(git_config) = git_config {
-        // Gather features from git config if --features was not passed: `[delta "dark"]` or
-        // `[delta "light"]` for the mode, which ranks above `delta.features`.
+        // Gather features from git config if --features was not passed: `[delta "cat"]` when
+        // running `delta cat`, then `[delta "dark"]` or `[delta "light"]` for the mode, all
+        // ranking above `delta.features`.
         if opt.features.is_none() {
+            if opt.computed.is_cat && git_config.has_feature("cat") {
+                gather_features_recursively(
+                    "cat",
+                    Origin::User,
+                    &mut features,
+                    &mut named,
+                    builtin_features,
+                    opt,
+                    Some(git_config),
+                );
+            }
             if let Some(mode) = mode {
                 gather_features_recursively(
                     mode_feature_name(mode),

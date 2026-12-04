@@ -279,6 +279,10 @@ fn write_additional_styles(config: &config::Config, writer: &mut dyn Write) -> s
             "grep-header-file-style",
             Some(config.classic_grep_header_file_style),
         ),
+        (
+            "cat-highlight-line-style",
+            Some(config.cat_highlight_line_style),
+        ),
         ("grep-match-line-style", Some(config.grep_match_line_style)),
         ("grep-match-word-style", Some(config.grep_match_word_style)),
         (

@@ -366,6 +366,12 @@ pub struct Opt {
     /// Default is "ripgrep" if `rg --json` format is detected, otherwise "classic".
     pub grep_output_type: Option<String>,
 
+    #[arg(long = "cat-highlight-line-style", value_name = "STYLE")]
+    /// Style string for lines highlighted by `delta cat -H`.
+    ///
+    /// See STYLES section.
+    pub cat_highlight_line_style: Option<String>,
+
     #[arg(long = "grep-match-line-style", value_name = "STYLE")]
     /// Style string for matching lines of grep output.
     ///
@@ -1283,6 +1289,7 @@ pub struct ComputedValues {
     pub color_mode: ColorMode,
     /// The terminal's background, if this delta asked the terminal.
     pub terminal_color_mode: Option<ColorMode>,
+    pub is_cat: bool,
     pub paging_mode: PagingMode,
     pub side_by_side: bool,
     /// Features that are not gathered from anywhere: those the command line turns off, and the
@@ -1359,6 +1366,7 @@ pub enum DetectDarkLight {
 pub enum Call<T> {
     Delta(T),
     DeltaDiff(T, PathBuf, PathBuf),
+    Cat(T, subcommands::cat::CatArgs),
     SubCommand(T, subcommands::SubCommand),
     Help(String),
     Version(String),
@@ -1366,6 +1374,9 @@ pub enum Call<T> {
 
 impl Opt {
     fn handle_help_and_version(args: &[OsString]) -> Call<ArgMatches> {
+        if let Some(cat_call) = subcommands::cat::extract(args) {
+            return cat_call;
+        }
         match Self::command().try_get_matches_from(args) {
             Err(e) if e.kind() == clap::error::ErrorKind::DisplayVersion => {
                 let version = Self::command().render_version();
@@ -1418,11 +1429,16 @@ impl Opt {
                 Call::SubCommand(matches, subcmd)
             }
             Ok(matches) => {
-                // subcommands take precedence over diffs
+                // subcommands take precedence over diffs, unless `--` preceded the subcommand
                 let minus_file = matches.get_one::<PathBuf>("minus_file").map(PathBuf::from);
                 if let Some(subcmd) = &minus_file {
                     if let Some(arg) = subcmd.to_str() {
-                        if subcommands::SUBCOMMANDS.contains(&arg) {
+                        let preceded_by_double_dash = args
+                            .iter()
+                            .skip(1)
+                            .take_while(|a| *a != arg)
+                            .any(|a| a == "--");
+                        if !preceded_by_double_dash && subcommands::SUBCOMMANDS.contains(&arg) {
                             let unreachable_error =
                                 Error::new(clap::error::ErrorKind::InvalidSubcommand);
                             let (matches, subcmd) = subcommands::extract(args, unreachable_error);
@@ -1459,6 +1475,7 @@ impl Opt {
         let (matches, call) = match Self::handle_help_and_version(&args) {
             Call::Delta(t) => (t, Call::Delta(())),
             Call::DeltaDiff(t, a, b) => (t, Call::DeltaDiff((), a, b)),
+            Call::Cat(t, cat_args) => (t, Call::Cat((), cat_args)),
             Call::SubCommand(t, cmd) => (t, Call::SubCommand((), cmd)),
             Call::Help(help) => return (Call::Help(help), None),
             Call::Version(ver) => return (Call::Version(ver), None),
@@ -1477,7 +1494,8 @@ impl Opt {
             }
         }
 
-        let opt = Self::from_clap_and_git_config(env, matches, final_config, assets);
+        let is_cat = matches!(call, Call::Cat(_, _));
+        let opt = Self::from_clap_and_git_config(env, matches, final_config, assets, is_cat);
         (call, Some(opt))
     }
 
@@ -1496,6 +1514,7 @@ impl Opt {
             Self::command().get_matches_from(iter),
             git_config,
             assets,
+            false,
         )
     }
 
@@ -1504,10 +1523,12 @@ impl Opt {
         arg_matches: clap::ArgMatches,
         mut git_config: Option<GitConfig>,
         assets: HighlightingAssets,
+        is_cat: bool,
     ) -> Self {
         let mut opt = Opt::from_arg_matches(&arg_matches)
             .unwrap_or_else(|_| delta_unreachable("Opt::from_arg_matches failed"));
         opt.env = env.clone();
+        opt.computed.is_cat = is_cat;
         options::set::set_options(&mut opt, &mut git_config, &arg_matches, assets);
         opt.git_config = git_config;
         opt
@@ -1574,5 +1595,19 @@ mod tests {
     fn help_does_not_list_agent_instructions() {
         let help = Opt::command().render_help().to_string();
         assert!(!help.contains("--agent-instructions"), "{}", help);
+    }
+
+    #[test]
+    fn double_dash_only_disables_subcommand_when_preceding_it() {
+        let args = |s: &[&str]| s.iter().map(OsString::from).collect::<Vec<_>>();
+
+        assert!(matches!(
+            Opt::handle_help_and_version(&args(&["delta", "rg", "--"])),
+            Call::SubCommand(_, _)
+        ));
+        assert!(matches!(
+            Opt::handle_help_and_version(&args(&["delta", "--", "rg", "other"])),
+            Call::DeltaDiff(_, _, _)
+        ));
     }
 }
