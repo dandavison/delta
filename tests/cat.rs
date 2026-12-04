@@ -388,3 +388,46 @@ fn double_dash_skips_cat_subcommand_and_diffs_files() {
         stdout
     );
 }
+
+#[test]
+fn cat_exits_zero_on_broken_pipe() {
+    use std::io::Read;
+
+    let dir = TempDir::new();
+    let file = dir.path().join("big.txt");
+    // Large enough to overflow the OS pipe buffer when the reader closes early.
+    let content = "a line of text to overflow the pipe buffer\n".repeat(10_000);
+    std::fs::write(&file, content).unwrap();
+
+    let mut child = delta()
+        .args([
+            "--no-gitconfig",
+            "--paging=never",
+            "cat",
+            file.to_str().unwrap(),
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+
+    // Read a single byte, then close stdout to trigger BrokenPipe in delta.
+    let mut stdout = child.stdout.take().unwrap();
+    let mut buf = [0u8; 1];
+    let _ = stdout.read(&mut buf);
+    drop(stdout);
+
+    let out = child.wait_with_output().unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        out.status.success(),
+        "expected exit 0 on BrokenPipe, got {:?}, stderr: {}",
+        out.status,
+        stderr
+    );
+    assert!(
+        stderr.is_empty(),
+        "expected no stderr on BrokenPipe, got: {}",
+        stderr
+    );
+}
