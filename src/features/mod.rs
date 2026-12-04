@@ -376,7 +376,26 @@ pub mod tests {
             "blue"
         );
 
-        // Event with --features the main section overrides the feature.
+        // A feature in [delta] `features = ...` is overridden by [delta] itself.
+        let with_config_feature = b"
+[delta]
+    features = my-feature-1
+    minus-style = blue
+
+[delta \"my-feature-1\"]
+    minus-style = green
+";
+        assert_eq!(
+            make_options_from_args_and_git_config(
+                &[],
+                Some(with_config_feature),
+                Some(git_config_path)
+            )
+            .minus_style,
+            "blue"
+        );
+
+        // Passing --features on the command line overrides the main [delta] section.
         assert_eq!(
             make_options_from_args_and_git_config(
                 &["--features", "my-feature-1"],
@@ -384,7 +403,7 @@ pub mod tests {
                 Some(git_config_path),
             )
             .minus_style,
-            "blue"
+            "green"
         );
         remove_file(git_config_path).unwrap();
     }
@@ -553,14 +572,7 @@ pub mod tests {
             "blue reverse"
         );
 
-        // Feature contains key, but main [delta] section still wins.
-        // This is equivalent to
-        //
-        // [delta]
-        //     features = my-whitespace-error-style-feature
-        //     whitespace-error-style = blue reverse
-        //
-        // In this situation, the value from the feature is overridden.
+        // Feature passed on the command line overrides the main [delta] section.
         assert_eq!(
             make_options_from_args_and_git_config(
                 &["--features", "my-whitespace-error-style-feature"],
@@ -568,7 +580,7 @@ pub mod tests {
                 Some(git_config_path)
             )
             .whitespace_error_style,
-            "blue reverse"
+            "green reverse"
         );
 
         remove_file(git_config_path).unwrap();

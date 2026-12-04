@@ -230,9 +230,62 @@ fn the_section_for_the_mode_ranks_above_features() {
         "direct-override"
     );
 
-    // A value in [delta] itself still beats every feature.
+    // A value in [delta] itself beats features listed by [delta "dark"] (like a theme),
+    // while options set directly in [delta "dark"] beat both [delta] and builtin feature sections.
     let git_config = with_per_mode("    plus-style = delta\n");
     assert_eq!(options(&["--dark"], None, &git_config).plus_style, "delta");
+
+    let git_config = r#"
+[delta]
+    features = line-numbers
+    plus-style = delta
+    line-numbers = true
+[delta "line-numbers"]
+    line-numbers = true
+[delta "dark"]
+    plus-style = direct-dark
+    line-numbers = false
+"#;
+    let opt = options(&["--dark"], None, git_config);
+    assert_eq!(opt.plus_style, "direct-dark");
+    assert!(!opt.line_numbers);
+}
+
+#[test]
+fn features_in_mode_and_builtin_sections_beat_features_in_delta() {
+    // Features listed inside `[delta "line-numbers"]` beat features in `[delta]`,
+    // even when `line-numbers = true` is set in `[delta]` or appears before `base` in `features`.
+    for delta_lines in [
+        "    features = base\n    line-numbers = true\n",
+        "    features = line-numbers base\n",
+        "    features = base line-numbers\n",
+    ] {
+        let git_config = format!(
+            r#"[delta]
+{delta_lines}[delta "base"]
+    plus-style = base
+    minus-style = base
+[delta "line-numbers"]
+    features = ln-style
+[delta "ln-style"]
+    plus-style = from-ln-feature
+    minus-style = from-ln-feature
+[delta "dark"]
+    features = dark-style
+[delta "dark-style"]
+    plus-style = from-dark-feature
+"#
+        );
+        let opt = options(&["--dark"], None, &git_config);
+        assert_eq!(
+            opt.plus_style, "from-dark-feature",
+            "dark child feature should beat line-numbers child feature and base ({delta_lines:?})"
+        );
+        assert_eq!(
+            opt.minus_style, "from-ln-feature",
+            "line-numbers child feature should beat base ({delta_lines:?})"
+        );
+    }
 }
 
 #[test]

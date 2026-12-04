@@ -423,7 +423,7 @@ fn a_section_with_the_same_name_as_a_builtin_applies_whenever_the_builtin_is_on(
         "M",
     );
 
-    // A setting in [delta] itself still beats every feature.
+    // An active builtin feature's section beats a top-level setting in [delta].
     let in_delta = format!(
         "[delta]\n    side-by-side = true\n    line-numbers-left-format = \"{{nm:>1}}D\"\n{sections}"
     );
@@ -431,7 +431,7 @@ fn a_section_with_the_same_name_as_a_builtin_applies_whenever_the_builtin_is_on(
         "line-numbers-left-format in [delta]".to_string(),
         options(&[], None, &in_delta),
         "line-numbers-left-format",
-        "{nm:>1}D",
+        "{nm:>1}S",
     );
     assert_no_failures(failures);
 }

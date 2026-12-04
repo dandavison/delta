@@ -544,6 +544,11 @@ pub fn is_switch_feature(feature: &str) -> bool {
         .any(|option| option.is_switch_feature && option.name == feature)
 }
 
+/// Whether `feature` is an automatically activated mode section (`dark`, `light`, etc.).
+pub fn is_mode_feature(feature: &str) -> bool {
+    matches!(feature, "dark" | "light")
+}
+
 /// What the command line decides about features, whatever git config says, made once before
 /// any gathering. Returns the features named in --features or DELTA_FEATURES.
 fn decide_features_on_the_command_line(
@@ -678,7 +683,7 @@ fn gather_features(
             );
         }
     }
-    let from_command_line = features.iter().cloned().collect();
+    let from_command_line: HashSet<String> = features.iter().cloned().collect();
 
     if let Some(git_config) = git_config {
         // Gather features from git config if --features was not passed: `[delta "dark"]` or
@@ -720,7 +725,36 @@ fn gather_features(
         );
     }
 
-    let features = Vec::from(features);
+    let mut features = Vec::from(features);
+    if let Some(gc) = git_config.as_ref() {
+        let mode_descendants = collect_user_descendants(
+            features.iter().filter(|f| is_mode_feature(f)),
+            gc,
+            &features,
+        );
+        let builtin_descendants = collect_user_descendants(
+            features
+                .iter()
+                .filter(|f| builtin_features.contains_key(*f)),
+            gc,
+            &features,
+        );
+        // Stable-order `features` from lowest to highest priority so `get_option_value` can
+        // iterate in reverse without extra tier sets:
+        //   regular delta.features (and builtins in place) < builtin section children < mode sections (+ children) < CLI
+        let priority = |f: &String| -> u8 {
+            if from_command_line.contains(f) {
+                3
+            } else if is_mode_feature(f) || mode_descendants.contains(f) {
+                2
+            } else if builtin_descendants.contains(f) {
+                1
+            } else {
+                0
+            }
+        };
+        features.sort_by_key(priority);
+    }
     Gathered {
         named_by_user: named
             .into_iter()
@@ -729,6 +763,32 @@ fn gather_features(
         features,
         from_command_line,
     }
+}
+
+/// Collect all active features reachable via `delta.<feature>.features` from `roots`.
+fn collect_user_descendants<'a>(
+    roots: impl IntoIterator<Item = &'a String>,
+    git_config: &GitConfig,
+    active_features: &[String],
+) -> HashSet<String> {
+    let mut visited = HashSet::new();
+    let mut stack: Vec<String> = roots.into_iter().cloned().collect();
+    let mut descendants = HashSet::new();
+    while let Some(cur) = stack.pop() {
+        if !visited.insert(cur.clone()) {
+            continue;
+        }
+        if let Some(children) = git_config.get::<String>(&format!("delta.{cur}.features")) {
+            for child in split_feature_string(&children) {
+                if active_features.iter().any(|f| f == child)
+                    && descendants.insert(child.to_owned())
+                {
+                    stack.push(child.to_owned());
+                }
+            }
+        }
+    }
+    descendants
 }
 
 /// Whether `feature` is not gathered from anywhere (see `ComputedValues::features_kept_out`).
