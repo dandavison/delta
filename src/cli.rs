@@ -1590,4 +1590,18 @@ mod tests {
         let help = Opt::command().render_help().to_string();
         assert!(!help.contains("--agent-instructions"), "{}", help);
     }
+
+    #[test]
+    fn double_dash_only_disables_subcommand_when_preceding_it() {
+        let args = |s: &[&str]| s.iter().map(OsString::from).collect::<Vec<_>>();
+
+        assert!(matches!(
+            Opt::handle_help_and_version(&args(&["delta", "rg", "--"])),
+            Call::SubCommand(_, _)
+        ));
+        assert!(matches!(
+            Opt::handle_help_and_version(&args(&["delta", "--", "rg", "other"])),
+            Call::DeltaDiff(_, _, _)
+        ));
+    }
 }
