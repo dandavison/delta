@@ -50,6 +50,7 @@ pathdiff = "0.2.1"
 pulldown-cmark = { version = "0.12.1", default-features = false, optional = true }
 delta-mdcat = { version = "0.1.0", default-features = false, features = ["regex-onig"], optional = true }
 regex = "1.7.1"
+rgi = { path = "/Users/dan/worktrees/rgi/rust/rgi", optional = true }
 serde_json = "1.0.96"
 serde = { version = "1.0.163", features = ["derive"] }
 shell-words = "1.0.0"
@@ -66,9 +67,11 @@ unicode-width = ">=0.1.14, <0.2.0"
 xdg = "2.4.1"
 
 [features]
-default = ["gitu"]
+default = ["gitu", "rgi"]
 # `delta tui`: an interactive git client and pager, with delta as its renderer.
 gitu = ["dep:delta-gitu", "dep:delta-mdcat", "dep:log", "dep:pulldown-cmark", "dep:simple-logging"]
+# `delta rg` on a TTY: interactive ripgrep + fzf TUI.
+rgi = ["dep:rgi"]
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(tarpaulin_include)'] }
