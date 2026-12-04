@@ -565,9 +565,9 @@ dependencies = [
 
 [[package]]
 name = "delta-gitu"
-version = "0.1.30"
+version = "0.1.31"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "38ea5964411556cfbcaa8442797fef6f1416aa04c3eefbebfd02fd12949c9264"
+checksum = "7ce3121dff1ed7aa8fdad913a9d2f2215e6c2c472be49b68b5e2a6c74b1b0095"
 dependencies = [
  "anstyle-parse",
  "arboard",
