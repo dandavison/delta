@@ -63,14 +63,28 @@ fn cat_syntax_highlights_file_with_header_and_line_numbers() {
     assert!(stdout.contains("fn"), "missing code:\n{}", stdout);
     assert!(stdout.contains("println!"), "missing line 2:\n{}", stdout);
     assert!(
-        stdout.contains('\x1b'),
-        "expected ANSI highlighting:\n{}",
-        stdout
-    );
-    assert!(
         !stdout.contains("@@"),
         "cat should not emit synthetic hunk headers:\n{}",
         stdout
+    );
+    // Verify actual Rust syntax highlighting (more than one ANSI color on `fn main() {`),
+    // not plain-text single-color output.
+    let fn_line = stdout
+        .lines()
+        .find(|l| l.contains("main"))
+        .expect("missing `fn main` line");
+    let code_part = fn_line.split_once('│').map_or(fn_line, |(_, rest)| rest);
+    let color_codes: std::collections::HashSet<&str> = code_part
+        .split("\x1b[")
+        .skip(1)
+        .filter_map(|s| s.split('m').next())
+        .filter(|c| *c != "0" && !c.is_empty())
+        .collect();
+    assert!(
+        color_codes.len() >= 2,
+        "expected Rust syntax highlighting with multiple colors on `fn main()`, got {:?}:\n{}",
+        color_codes,
+        code_part
     );
 }
 
