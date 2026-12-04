@@ -457,7 +457,7 @@ fn render_code_reader<R: BufRead>(
         painter.syntax_highlight_and_paint_line(
             &raw_line,
             StyleSectionSpecifier::Style(style),
-            State::GitShowFile,
+            State::Cat,
             bg_fill,
         );
         painter.emit()?;
