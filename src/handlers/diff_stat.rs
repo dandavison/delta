@@ -40,7 +40,7 @@ impl StateMachine<'_> {
 // " src/config.rs |  2 ++"
 lazy_static! {
     static ref DIFF_STAT_LINE_REGEX: Regex =
-        Regex::new(r" ([^\| ][^\|]+[^\| ]) +(\| +[0-9]+ .+)").unwrap();
+        Regex::new(r" ([^| ](?:[^|]*[^| ])?) +(\| +(?:[0-9]+|Bin)\b.*)").unwrap();
 }
 
 pub fn relativize_path_in_diff_stat_line(
@@ -94,6 +94,24 @@ mod tests {
         let caps = caps.unwrap();
         assert_eq!(caps.get(1).unwrap().as_str(), "src/config.rs");
         assert_eq!(caps.get(2).unwrap().as_str(), "|  2 ++");
+    }
+
+    #[test]
+    fn test_diff_stat_line_regex_binary_short_and_empty() {
+        for (line, path, suffix) in [
+            (
+                " sub/img.bin | Bin 3 -> 4 bytes",
+                "sub/img.bin",
+                "| Bin 3 -> 4 bytes",
+            ),
+            (" ab          |   1 +", "ab", "|   1 +"),
+            (" a           |   1 +", "a", "|   1 +"),
+            (" sub/empty   | 0", "sub/empty", "| 0"),
+        ] {
+            let caps = DIFF_STAT_LINE_REGEX.captures(line).unwrap();
+            assert_eq!(caps.get(1).unwrap().as_str(), path);
+            assert_eq!(caps.get(2).unwrap().as_str(), suffix);
+        }
     }
 
     #[test]
