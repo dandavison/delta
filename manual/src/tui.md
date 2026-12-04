@@ -370,7 +370,7 @@ export GH_PAGER='delta tui'
 
 ## Markdown rendering
 
-The TUI renders markdown files in the file view (`.`), new markdown files in diffs, PR descriptions, and review comments while the `render-markdown` feature is enabled. Press `#` to toggle it, or enable it in git config:
+The TUI renders markdown files in the file view (`.`), PR descriptions, and review comments. It also renders new markdown files in diffs while the `render-markdown` feature is enabled. Press `#` to toggle it, or enable it in git config:
 
 ```gitconfig
 [delta]
