@@ -198,13 +198,20 @@ pub fn run_app(
     };
 
     if let Call::Cat(_, cat_args) = call {
-        return subcommands::cat::run(
+        return match subcommands::cat::run(
             &cat_args,
             &config,
             render_markdown_enabled,
             color_mode,
             writer,
-        );
+        ) {
+            Ok(code) => Ok(code),
+            Err(error) if error.kind() == ErrorKind::BrokenPipe => Ok(0),
+            Err(error) => {
+                eprintln!("{error}");
+                Ok(config.error_exit_code)
+            }
+        };
     }
 
     let subcmd = match call {
