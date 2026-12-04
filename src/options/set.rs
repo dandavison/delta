@@ -687,9 +687,21 @@ fn gather_features(
     let from_command_line: HashSet<String> = features.iter().cloned().collect();
 
     if let Some(git_config) = git_config {
-        // Gather features from git config if --features was not passed: `[delta "dark"]` or
-        // `[delta "light"]` for the mode, which ranks above `delta.features`.
+        // Gather features from git config if --features was not passed: `[delta "cat"]` when
+        // running `delta cat`, then `[delta "dark"]` or `[delta "light"]` for the mode, all
+        // ranking above `delta.features`.
         if opt.features.is_none() {
+            if opt.computed.is_cat && git_config.has_feature("cat") {
+                gather_features_recursively(
+                    "cat",
+                    Origin::User,
+                    &mut features,
+                    &mut named,
+                    builtin_features,
+                    opt,
+                    Some(git_config),
+                );
+            }
             if let Some(mode) = mode {
                 gather_features_recursively(
                     mode_feature_name(mode),

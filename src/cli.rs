@@ -1289,6 +1289,7 @@ pub struct ComputedValues {
     pub color_mode: ColorMode,
     /// The terminal's background, if this delta asked the terminal.
     pub terminal_color_mode: Option<ColorMode>,
+    pub is_cat: bool,
     pub paging_mode: PagingMode,
     pub side_by_side: bool,
     /// Features that are not gathered from anywhere: those the command line turns off, and the
@@ -1493,7 +1494,8 @@ impl Opt {
             }
         }
 
-        let opt = Self::from_clap_and_git_config(env, matches, final_config, assets);
+        let is_cat = matches!(call, Call::Cat(_, _));
+        let opt = Self::from_clap_and_git_config(env, matches, final_config, assets, is_cat);
         (call, Some(opt))
     }
 
@@ -1512,6 +1514,7 @@ impl Opt {
             Self::command().get_matches_from(iter),
             git_config,
             assets,
+            false,
         )
     }
 
@@ -1520,10 +1523,12 @@ impl Opt {
         arg_matches: clap::ArgMatches,
         mut git_config: Option<GitConfig>,
         assets: HighlightingAssets,
+        is_cat: bool,
     ) -> Self {
         let mut opt = Opt::from_arg_matches(&arg_matches)
             .unwrap_or_else(|_| delta_unreachable("Opt::from_arg_matches failed"));
         opt.env = env.clone();
+        opt.computed.is_cat = is_cat;
         options::set::set_options(&mut opt, &mut git_config, &arg_matches, assets);
         opt.git_config = git_config;
         opt

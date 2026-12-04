@@ -447,7 +447,7 @@ fn cat_activates_cat_feature_from_gitconfig() {
     file-style = bold blue
 [delta "cat"]
     file-style = omit
-    cat-highlight-line-style = syntax #223344
+    cat-highlight-line-style = "syntax #223344"
 "#,
     )
     .unwrap();
@@ -455,7 +455,6 @@ fn cat_activates_cat_feature_from_gitconfig() {
     // `[delta "cat"]` overrides `[delta "base"]`: omits header and applies highlight style.
     let out = delta()
         .args([
-            "--no-gitconfig",
             "--config",
             gitconfig.to_str().unwrap(),
             "--paging=never",
@@ -487,7 +486,6 @@ fn cat_activates_cat_feature_from_gitconfig() {
     // Explicit CLI flag still overrides `[delta "cat"]`.
     let with_cli = delta()
         .args([
-            "--no-gitconfig",
             "--config",
             gitconfig.to_str().unwrap(),
             "--paging=never",
