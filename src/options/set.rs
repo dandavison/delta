@@ -623,10 +623,6 @@ struct Gathered {
     /// Those of them that the user names, as opposed to those only a builtin feature brings in as
     /// defaults (see `ComputedValues::features_named_by_user`).
     named_by_user: HashSet<String>,
-    /// Active features brought in via `features = ...` in an active mode section.
-    mode_section_features: HashSet<String>,
-    /// Active features brought in via `features = ...` in an active builtin feature's user section.
-    builtin_section_features: HashSet<String>,
 }
 
 /// Where a feature being gathered comes from.
@@ -687,7 +683,7 @@ fn gather_features(
             );
         }
     }
-    let from_command_line = features.iter().cloned().collect();
+    let from_command_line: HashSet<String> = features.iter().cloned().collect();
 
     if let Some(git_config) = git_config {
         // Gather features from git config if --features was not passed: `[delta "dark"]` or
@@ -729,29 +725,36 @@ fn gather_features(
         );
     }
 
-    let features = Vec::from(features);
-    let mode_section_features = git_config
-        .as_ref()
-        .map(|gc| {
-            collect_user_descendants(
-                features.iter().filter(|f| is_mode_feature(f)),
-                gc,
-                &features,
-            )
-        })
-        .unwrap_or_default();
-    let builtin_section_features = git_config
-        .as_ref()
-        .map(|gc| {
-            collect_user_descendants(
-                features
-                    .iter()
-                    .filter(|f| builtin_features.contains_key(*f)),
-                gc,
-                &features,
-            )
-        })
-        .unwrap_or_default();
+    let mut features = Vec::from(features);
+    if let Some(gc) = git_config.as_ref() {
+        let mode_descendants = collect_user_descendants(
+            features.iter().filter(|f| is_mode_feature(f)),
+            gc,
+            &features,
+        );
+        let builtin_descendants = collect_user_descendants(
+            features
+                .iter()
+                .filter(|f| builtin_features.contains_key(*f)),
+            gc,
+            &features,
+        );
+        // Stable-order `features` from lowest to highest priority so `get_option_value` can
+        // iterate in reverse without extra tier sets:
+        //   regular delta.features (and builtins in place) < builtin section children < mode sections (+ children) < CLI
+        let priority = |f: &String| -> u8 {
+            if from_command_line.contains(f) {
+                3
+            } else if is_mode_feature(f) || mode_descendants.contains(f) {
+                2
+            } else if builtin_descendants.contains(f) {
+                1
+            } else {
+                0
+            }
+        };
+        features.sort_by_key(priority);
+    }
     Gathered {
         named_by_user: named
             .into_iter()
@@ -759,8 +762,6 @@ fn gather_features(
             .collect(),
         features,
         from_command_line,
-        mode_section_features,
-        builtin_section_features,
     }
 }
 
@@ -946,13 +947,9 @@ fn gather_features_without_switches_that_are_off(
             features,
             from_command_line,
             named_by_user,
-            mode_section_features,
-            builtin_section_features,
         } = gather_features(opt, builtin_features, git_config, input_features, mode);
         opt.computed.command_line_features = from_command_line;
         opt.computed.features_named_by_user = named_by_user;
-        opt.computed.mode_section_features = mode_section_features;
-        opt.computed.builtin_section_features = builtin_section_features;
         let given = opt.features.replace(features.join(" "));
         let off: Vec<&str> = FEATURE_OPTIONS
             .iter()

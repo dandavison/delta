@@ -1296,11 +1296,6 @@ pub struct ComputedValues {
     /// The features gathered from the command line: --features, DELTA_FEATURES and flags, and the
     /// features they bring in.
     pub command_line_features: HashSet<String>,
-    /// Active features brought in by `features = ...` in an active mode section (e.g. `[delta "dark"]`).
-    pub mode_section_features: HashSet<String>,
-    /// Active features brought in by `features = ...` in an active builtin feature's user section
-    /// (e.g. `[delta "line-numbers"]`, `[delta "side-by-side"]`).
-    pub builtin_section_features: HashSet<String>,
     /// The gathered features that the user names: in --features, DELTA_FEATURES, a flag, a
     /// features list, or an option in git config. A feature that only a builtin feature brings
     /// in as a default, such as side-by-side's line-numbers, is not among them.
