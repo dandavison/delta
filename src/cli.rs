@@ -1428,19 +1428,20 @@ impl Opt {
                 Call::SubCommand(matches, subcmd)
             }
             Ok(matches) => {
-                // subcommands take precedence over diffs, unless `--` ended options/subcommands
+                // subcommands take precedence over diffs, unless `--` preceded the subcommand
                 let minus_file = matches.get_one::<PathBuf>("minus_file").map(PathBuf::from);
-                let has_double_dash = args.iter().skip(1).any(|a| a == "--");
-                if !has_double_dash {
-                    if let Some(subcmd) = &minus_file {
-                        if let Some(arg) = subcmd.to_str() {
-                            if subcommands::SUBCOMMANDS.contains(&arg) {
-                                let unreachable_error =
-                                    Error::new(clap::error::ErrorKind::InvalidSubcommand);
-                                let (matches, subcmd) =
-                                    subcommands::extract(args, unreachable_error);
-                                return Call::SubCommand(matches, subcmd);
-                            }
+                if let Some(subcmd) = &minus_file {
+                    if let Some(arg) = subcmd.to_str() {
+                        let preceded_by_double_dash = args
+                            .iter()
+                            .skip(1)
+                            .take_while(|a| *a != arg)
+                            .any(|a| a == "--");
+                        if !preceded_by_double_dash && subcommands::SUBCOMMANDS.contains(&arg) {
+                            let unreachable_error =
+                                Error::new(clap::error::ErrorKind::InvalidSubcommand);
+                            let (matches, subcmd) = subcommands::extract(args, unreachable_error);
+                            return Call::SubCommand(matches, subcmd);
                         }
                     }
                 }
