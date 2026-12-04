@@ -507,3 +507,53 @@ fn cat_activates_cat_feature_from_gitconfig() {
         with_cli_out
     );
 }
+
+#[test]
+fn cat_feature_overrides_top_level_delta_and_builtin_feature_sections() {
+    let dir = TempDir::new();
+    let file = dir.path().join("hello.txt");
+    std::fs::write(&file, "first line\nsecond line\n").unwrap();
+
+    let gitconfig = dir.path().join("gitconfig");
+    std::fs::write(
+        &gitconfig,
+        r#"[delta]
+    features = line-numbers
+    file-style = bold blue
+    line-numbers = true
+[delta "line-numbers"]
+    line-numbers = true
+[delta "cat"]
+    file-style = omit
+    line-numbers = false
+"#,
+    )
+    .unwrap();
+
+    let out = delta()
+        .args([
+            "--config",
+            gitconfig.to_str().unwrap(),
+            "--paging=never",
+            "cat",
+            file.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        !stdout.contains("hello.txt"),
+        "expected [delta \"cat\"] file-style = omit to override [delta]:\n{}",
+        stdout
+    );
+    assert!(
+        !stdout.contains('│'),
+        "expected [delta \"cat\"] line-numbers = false to override [delta] and [delta \"line-numbers\"]:\n{}",
+        stdout
+    );
+}
