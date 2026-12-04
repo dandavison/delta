@@ -103,6 +103,21 @@ where
         plus_index += 1;
     }
 
+    if let Some(reflowed) = realign_rewrapped_lines(
+        &minus_lines,
+        &plus_lines,
+        &noop_deletions,
+        deletion,
+        &noop_insertions,
+        insertion,
+        tokenization_regex,
+        max_line_distance,
+        &annotated_minus_lines,
+        &annotated_plus_lines,
+    ) {
+        return reflowed;
+    }
+
     (annotated_minus_lines, annotated_plus_lines, line_alignment)
 }
 
@@ -289,6 +304,393 @@ fn compute_distance(d_numer: f64, d_denom: f64) -> f64 {
     } else {
         0.0
     }
+}
+
+struct SectionRun {
+    operation: align::Operation,
+    start: usize,
+    end: usize,
+}
+
+/// Line pairing emphasizes words that only moved across a rewrap, and it paints a
+/// rewritten line flat when that pair is farther apart than `max_line_distance`.
+/// When the block is still one homologous text, align it as a single word sequence
+/// and project the edits back onto the original lines.
+#[allow(clippy::too_many_arguments)]
+fn realign_rewrapped_lines<'a, EditOperation>(
+    minus_lines: &[&'a str],
+    plus_lines: &[&'a str],
+    noop_deletions: &[EditOperation],
+    deletion: EditOperation,
+    noop_insertions: &[EditOperation],
+    insertion: EditOperation,
+    tokenization_regex: &Regex,
+    max_line_distance: f64,
+    paired_minus: &[Vec<(EditOperation, &'a str)>],
+    paired_plus: &[Vec<(EditOperation, &'a str)>],
+) -> Option<(
+    Vec<Vec<(EditOperation, &'a str)>>,
+    Vec<Vec<(EditOperation, &'a str)>>,
+    Vec<(Option<usize>, Option<usize>)>,
+)>
+where
+    EditOperation: Copy + PartialEq,
+{
+    if minus_lines.is_empty() || plus_lines.is_empty() || minus_lines.len() + plus_lines.len() < 3 {
+        return None;
+    }
+    if !flat_lines_share_prefix(
+        minus_lines,
+        paired_minus,
+        plus_lines,
+        paired_plus,
+        deletion,
+        insertion,
+        tokenization_regex,
+    ) {
+        return None;
+    }
+
+    let (joined_minus, minus_spans) = join_lines(minus_lines);
+    let (joined_plus, plus_spans) = join_lines(plus_lines);
+    let x = normalize_line_breaks(&tokenize(&joined_minus, tokenization_regex));
+    let y = normalize_line_breaks(&tokenize(&joined_plus, tokenization_regex));
+    if (x.len() + 1).saturating_mul(y.len() + 1) > align::MAX_TABLE_CELLS {
+        return None;
+    }
+    let operations = align::coalesced_operations(&x, &y, align::MAX_TABLE_CELLS);
+    if alignment_distance(&operations, &x, &y) > max_line_distance {
+        return None;
+    }
+    let (mut minus_runs, mut plus_runs) =
+        project_operations(&operations, &x, &y, &minus_spans, &plus_spans)?;
+    let annotated_minus = runs_to_annotations(
+        minus_lines,
+        &mut minus_runs,
+        align::Operation::Deletion,
+        deletion,
+        noop_deletions,
+    )?;
+    let annotated_plus = runs_to_annotations(
+        plus_lines,
+        &mut plus_runs,
+        align::Operation::Insertion,
+        insertion,
+        noop_insertions,
+    )?;
+    Some((
+        annotated_minus,
+        annotated_plus,
+        zip_line_alignment(minus_lines.len(), plus_lines.len()),
+    ))
+}
+
+fn flat_lines_share_prefix<EditOperation>(
+    lines: &[&str],
+    annotated: &[Vec<(EditOperation, &str)>],
+    other_lines: &[&str],
+    other_annotated: &[Vec<(EditOperation, &str)>],
+    deletion: EditOperation,
+    insertion: EditOperation,
+    tokenization_regex: &Regex,
+) -> bool
+where
+    EditOperation: Copy + PartialEq,
+{
+    lines.iter().zip(annotated).any(|(line, sections)| {
+        if !is_flat(sections, deletion, insertion) {
+            return false;
+        }
+        let words = word_vec(line, tokenization_regex);
+        if words.len() < 2 {
+            return false;
+        }
+        let prefix = &words[..2];
+        other_lines
+            .iter()
+            .zip(other_annotated)
+            .any(|(other, other_sections)| {
+                if !is_flat(other_sections, deletion, insertion) {
+                    return false;
+                }
+                let other_words = word_vec(other, tokenization_regex);
+                other_words.len() >= 2 && other_words[..2] == *prefix
+            })
+    })
+}
+
+fn is_flat<EditOperation>(
+    sections: &[(EditOperation, &str)],
+    deletion: EditOperation,
+    insertion: EditOperation,
+) -> bool
+where
+    EditOperation: Copy + PartialEq,
+{
+    sections
+        .iter()
+        .all(|(op, _)| *op != deletion && *op != insertion)
+}
+
+fn word_vec<'a>(line: &'a str, tokenization_regex: &Regex) -> Vec<&'a str> {
+    tokenization_regex
+        .find_iter(line)
+        .map(|m| m.as_str())
+        .collect()
+}
+
+/// Join lines the way a rewrap does: a trailing newline already is the break, otherwise
+/// a space stands in for the line break. Spans are byte ranges of each line in `joined`.
+fn join_lines(lines: &[&str]) -> (String, Vec<(usize, usize)>) {
+    let mut joined = String::new();
+    let mut spans = Vec::with_capacity(lines.len());
+    for (i, line) in lines.iter().enumerate() {
+        if i > 0 && !lines[i - 1].ends_with('\n') {
+            joined.push(' ');
+        }
+        let start = joined.len();
+        joined.push_str(line);
+        spans.push((start, joined.len()));
+    }
+    (joined, spans)
+}
+
+fn normalize_line_breaks<'a>(tokens: &[&'a str]) -> Vec<&'a str> {
+    tokens
+        .iter()
+        .map(|token| if *token == "\n" { " " } else { *token })
+        .collect()
+}
+
+fn alignment_distance(operations: &[(align::Operation, usize)], x: &[&str], y: &[&str]) -> f64 {
+    let mut x_i = 0;
+    let mut y_i = 0;
+    let mut numer = 0usize;
+    let mut denom = 0usize;
+    for (op, n) in operations {
+        match op {
+            align::Operation::Deletion => {
+                let width = section_width(&x[x_i..x_i + n]);
+                numer += width;
+                denom += width;
+                x_i += n;
+            }
+            align::Operation::Insertion => {
+                let width = section_width(&y[y_i..y_i + n]);
+                numer += width;
+                denom += width;
+                y_i += n;
+            }
+            align::Operation::NoOp => {
+                let width = section_width(&x[x_i..x_i + n]);
+                denom += 2 * width;
+                x_i += n;
+                y_i += n;
+            }
+        }
+    }
+    compute_distance(numer as f64, denom as f64)
+}
+
+fn section_width(tokens: &[&str]) -> usize {
+    let text: String = tokens.iter().copied().collect();
+    UnicodeWidthStr::width(text.trim())
+}
+
+fn project_operations(
+    operations: &[(align::Operation, usize)],
+    x: &[&str],
+    y: &[&str],
+    minus_spans: &[(usize, usize)],
+    plus_spans: &[(usize, usize)],
+) -> Option<(Vec<Vec<SectionRun>>, Vec<Vec<SectionRun>>)> {
+    let x_offsets = token_offsets(x);
+    let y_offsets = token_offsets(y);
+    let mut minus_runs = std::iter::repeat_with(Vec::new)
+        .take(minus_spans.len())
+        .collect::<Vec<_>>();
+    let mut plus_runs = std::iter::repeat_with(Vec::new)
+        .take(plus_spans.len())
+        .collect::<Vec<_>>();
+    let mut x_i = 0;
+    let mut y_i = 0;
+    for (op, n) in operations {
+        match op {
+            align::Operation::Deletion => {
+                push_tokens(&mut minus_runs, x, &x_offsets, x_i, *n, minus_spans, *op)?;
+                x_i += n;
+            }
+            align::Operation::Insertion => {
+                push_tokens(&mut plus_runs, y, &y_offsets, y_i, *n, plus_spans, *op)?;
+                y_i += n;
+            }
+            align::Operation::NoOp => {
+                push_tokens(&mut minus_runs, x, &x_offsets, x_i, *n, minus_spans, *op)?;
+                push_tokens(&mut plus_runs, y, &y_offsets, y_i, *n, plus_spans, *op)?;
+                x_i += n;
+                y_i += n;
+            }
+        }
+    }
+    Some((minus_runs, plus_runs))
+}
+
+fn token_offsets(tokens: &[&str]) -> Vec<usize> {
+    let mut offsets = Vec::with_capacity(tokens.len());
+    let mut byte = 0;
+    for token in tokens {
+        offsets.push(byte);
+        byte += token.len();
+    }
+    offsets
+}
+
+fn push_tokens(
+    runs: &mut [Vec<SectionRun>],
+    tokens: &[&str],
+    offsets: &[usize],
+    start: usize,
+    n: usize,
+    spans: &[(usize, usize)],
+    operation: align::Operation,
+) -> Option<()> {
+    if start + n > tokens.len() {
+        return None;
+    }
+    for index in start..start + n {
+        let token = tokens[index];
+        if token.is_empty() {
+            continue;
+        }
+        let offset = offsets[index];
+        let span = spans.iter().position(|(span_start, span_end)| {
+            offset >= *span_start && offset + token.len() <= *span_end
+        })?;
+        let (span_start, _) = spans[span];
+        push_run(
+            &mut runs[span],
+            operation,
+            offset - span_start,
+            offset - span_start + token.len(),
+        );
+    }
+    Some(())
+}
+
+fn push_run(runs: &mut Vec<SectionRun>, operation: align::Operation, start: usize, end: usize) {
+    if start == end {
+        return;
+    }
+    if let Some(last) = runs.last_mut() {
+        if last.operation == operation && last.end == start {
+            last.end = end;
+            return;
+        }
+    }
+    runs.push(SectionRun {
+        operation,
+        start,
+        end,
+    });
+}
+
+fn runs_to_annotations<'a, EditOperation>(
+    lines: &[&'a str],
+    runs: &mut [Vec<SectionRun>],
+    edit_operation: align::Operation,
+    edit: EditOperation,
+    noops: &[EditOperation],
+) -> Option<Vec<Vec<(EditOperation, &'a str)>>>
+where
+    EditOperation: Copy,
+{
+    if lines.len() != runs.len() || lines.len() != noops.len() {
+        return None;
+    }
+    let mut annotated = Vec::with_capacity(lines.len());
+    for (line_index, line) in lines.iter().enumerate() {
+        if !runs_cover(&runs[line_index], line.len()) {
+            return None;
+        }
+        coalesce_whitespace_between_edits(&mut runs[line_index], line, edit_operation);
+        let line_runs = &runs[line_index];
+        if line_runs.is_empty() {
+            annotated.push(vec![(noops[line_index], *line)]);
+            continue;
+        }
+        let mut sections = Vec::with_capacity(line_runs.len());
+        for run in line_runs {
+            let op = match run.operation {
+                align::Operation::NoOp => noops[line_index],
+                operation if operation == edit_operation => edit,
+                align::Operation::Deletion | align::Operation::Insertion => return None,
+            };
+            sections.push((op, &line[run.start..run.end]));
+        }
+        annotated.push(sections);
+    }
+    Some(annotated)
+}
+
+fn coalesce_whitespace_between_edits(
+    runs: &mut Vec<SectionRun>,
+    line: &str,
+    edit_operation: align::Operation,
+) {
+    let mut index = 1;
+    while index + 1 < runs.len() {
+        let whitespace = runs[index].operation == align::Operation::NoOp
+            && line[runs[index].start..runs[index].end].trim().is_empty();
+        let between_edits = runs[index - 1].operation == edit_operation
+            && runs[index + 1].operation == edit_operation;
+        if whitespace && between_edits {
+            runs[index].operation = edit_operation;
+        }
+        index += 1;
+    }
+    let mut merged: Vec<SectionRun> = Vec::with_capacity(runs.len());
+    for run in runs.drain(..) {
+        if let Some(last) = merged.last_mut() {
+            if last.operation == run.operation && last.end == run.start {
+                last.end = run.end;
+                continue;
+            }
+        }
+        merged.push(run);
+    }
+    *runs = merged;
+}
+
+fn runs_cover(runs: &[SectionRun], line_len: usize) -> bool {
+    if line_len == 0 {
+        return runs.is_empty();
+    }
+    let mut pos = 0;
+    for run in runs {
+        if run.start != pos {
+            return false;
+        }
+        pos = run.end;
+    }
+    pos == line_len
+}
+
+fn zip_line_alignment(minus_len: usize, plus_len: usize) -> Vec<(Option<usize>, Option<usize>)> {
+    let mut alignment = Vec::with_capacity(minus_len.max(plus_len));
+    let paired = minus_len.min(plus_len);
+    for i in 0..paired {
+        alignment.push((Some(i), Some(i)));
+    }
+    if minus_len > plus_len {
+        for i in paired..minus_len {
+            alignment.push((Some(i), None));
+        }
+    } else {
+        for i in paired..plus_len {
+            alignment.push((None, Some(i)));
+        }
+    }
+    alignment
 }
 
 #[cfg(test)]
@@ -869,6 +1271,82 @@ mod tests {
                 ]],
             ),
         );
+    }
+
+    #[test]
+    fn test_rewrapped_line_emphasizes_changed_words_only() {
+        let minus_lines = vec![
+            "public reports. Its only runtime dependency is its own PostgreSQL. Node 24, npm\n",
+            "workspaces, CommonJS, TypeScript with `strict`, `noUncheckedIndexedAccess`, and\n",
+            "`exactOptionalPropertyTypes`.\n",
+        ];
+        let plus_lines = vec![
+            "public reports. Runtime dependencies and egress preconditions are in\n",
+            "`deploy/dev/README.md`. Node 24, npm workspaces, CommonJS, TypeScript with\n",
+            "`strict`, `noUncheckedIndexedAccess`, and `exactOptionalPropertyTypes`.\n",
+        ];
+        let (minus_annotated, plus_annotated, _) = infer_edits(
+            minus_lines.clone(),
+            plus_lines.clone(),
+            vec![MinusNoop; minus_lines.len()],
+            Deletion,
+            vec![PlusNoop; plus_lines.len()],
+            Insertion,
+            &DEFAULT_TOKENIZATION_REGEXP,
+            0.6,
+            0.0,
+        );
+        assert_eq!(
+            op_for_word(&minus_annotated, "PostgreSQL"),
+            Some(Deletion),
+            "rewritten middle should be emphasized, got {minus_annotated:?}"
+        );
+        assert_eq!(
+            op_for_word(&plus_annotated, "deploy"),
+            Some(Insertion),
+            "added wording should be emphasized, got {plus_annotated:?}"
+        );
+        for word in [
+            "public",
+            "strict",
+            "noUncheckedIndexedAccess",
+            "Node",
+            "npm",
+        ] {
+            assert_eq!(
+                op_for_word(&minus_annotated, word),
+                Some(MinusNoop),
+                "{word} moved or stayed, so it must not be a deletion: {minus_annotated:?}"
+            );
+            assert_eq!(
+                op_for_word(&plus_annotated, word),
+                Some(PlusNoop),
+                "{word} moved or stayed, so it must not be an insertion: {plus_annotated:?}"
+            );
+        }
+        assert!(
+            minus_annotated[0]
+                .iter()
+                .any(|(op, text)| *op == MinusNoop && text.contains("public")),
+            "unchanged prefix must stay on the rewritten line: {:?}",
+            minus_annotated
+        );
+    }
+
+    fn op_for_word<'a>(
+        annotated: &[Vec<(EditOperation, &'a str)>],
+        word: &str,
+    ) -> Option<EditOperation> {
+        for line in annotated {
+            for (op, text) in line {
+                for found in DEFAULT_TOKENIZATION_REGEXP.find_iter(text) {
+                    if found.as_str() == word {
+                        return Some(*op);
+                    }
+                }
+            }
+        }
+        None
     }
 
     #[test]
