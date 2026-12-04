@@ -7,7 +7,7 @@ use std::{backtrace::Backtrace, env, panic};
 
 use ::gitu::cli::Args;
 use ::gitu::config::{
-    self, ColorMode, Config, EnabledFeatures, RendererGitConfig, RendererOptions,
+    self, ColorMode, Config, EnabledFeatures, MarkdownRenderer, RendererGitConfig, RendererOptions,
     RendererSideBySide,
 };
 use ::gitu::{error::Error, term, Res};
@@ -184,6 +184,74 @@ fn tell_gitu_about_delta(config: &mut Config, opt: &crate::cli::Opt) {
         };
         draws_side_by_side(&env, GitConfig::try_create(&env))
     });
+    // Read the user's config again on each render, so that markdown follows a change to it made
+    // during the session, such as switching between light and dark.
+    config.general.markdown_renderer =
+        MarkdownRenderer::new(|dir, features, input, width, file_path| {
+            let Some(dir) = dir else {
+                return Err("markdown was rendered before gitu resolved its config".to_owned());
+            };
+            let env = options_env(dir, features);
+            render_markdown(
+                input,
+                width,
+                file_path,
+                &delta_options(&env, GitConfig::try_create(&env)),
+            )
+        });
+}
+
+/// Render raw markdown in-process using `pulldown-cmark-mdcat` with OSC 1717 V1 source-line
+/// metadata, with the syntax set, syntax theme, and light/dark mode of delta's options `opt`.
+fn render_markdown(
+    input: &str,
+    width: usize,
+    file_path: &str,
+    opt: &crate::cli::Opt,
+) -> Result<String, String> {
+    use pulldown_cmark::{Options, Parser};
+    use pulldown_cmark_mdcat::resources::NoopResourceHandler;
+    use pulldown_cmark_mdcat::terminal::{TerminalProgram, TerminalSize};
+    use pulldown_cmark_mdcat::{CodeBlockWidth, Environment, HeadingRules, Settings, Theme};
+
+    let options = Options::ENABLE_TASKLISTS
+        | Options::ENABLE_STRIKETHROUGH
+        | Options::ENABLE_TABLES
+        | Options::ENABLE_YAML_STYLE_METADATA_BLOCKS;
+    let parser = Parser::new_ext(input, options);
+    let settings = Settings {
+        terminal_capabilities: TerminalProgram::Ansi.capabilities(),
+        terminal_size: TerminalSize {
+            columns: std::convert::TryFrom::try_from(width).unwrap_or(u16::MAX),
+            ..TerminalSize::default()
+        },
+        syntax_set: &opt.computed.syntax_set,
+        syntax_theme: opt.computed.syntax_theme.clone().unwrap_or_default(),
+        theme: if matches!(color_mode(opt), ColorMode::Light) {
+            Theme::light()
+        } else {
+            Theme::dark()
+        },
+        heading_rules: HeadingRules::default(),
+        code_block_width: CodeBlockWidth::Variable,
+        tab_width: 8,
+        hard_breaks: true,
+    };
+    let base_dir = env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+    let md_env = Environment::for_local_directory(&base_dir)
+        .map_err(|e| format!("markdown renderer environment error: {e}"))?;
+    let mut out = Vec::new();
+    pulldown_cmark_mdcat::push_tty_with_line_metadata(
+        &settings,
+        &md_env,
+        &NoopResourceHandler,
+        &mut out,
+        input,
+        file_path,
+        parser.into_offset_iter(),
+    )
+    .map_err(|e| format!("markdown renderer error: {e}"))?;
+    String::from_utf8(out).map_err(|e| format!("markdown renderer UTF-8 error: {e}"))
 }
 
 /// Whether delta draws side by side in `env`, whose `COLUMNS` is the width it draws at: a
@@ -905,6 +973,25 @@ mod tests {
             vec![Some("#388bfd box".to_owned())]
         );
         fs::remove_file(dark_path).unwrap();
+    }
+
+    #[test]
+    fn in_process_markdown_renderer_emits_osc1717_and_respects_light_and_dark() {
+        let md = "# Heading\n\n```rust\nfn main() {}\n```\n";
+
+        let light_opt = options_with("[delta]\n    light = true\n");
+        let light = render_markdown(md, 80, "notes.md", &light_opt).unwrap();
+        assert!(light.starts_with("\x1b]1717;1\x1b\\\n"), "{:?}", light);
+        assert!(
+            light.contains("\x1b]1717;1;c;1;;notes.md\x1b\\"),
+            "{:?}",
+            light
+        );
+        assert!(light.contains("48;5;254"), "{:?}", light);
+
+        let dark_opt = options_with("[delta]\n    dark = true\n");
+        let dark = render_markdown(md, 80, "notes.md", &dark_opt).unwrap();
+        assert!(dark.contains("48;5;235"), "{:?}", dark);
     }
 
     fn configure(toml: &str) -> Config {

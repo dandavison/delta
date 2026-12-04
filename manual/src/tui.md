@@ -370,26 +370,11 @@ export GH_PAGER='delta tui'
 
 ## Markdown rendering
 
-To render markdown files in the file view (`.`), new markdown files in diffs (`#`), PR descriptions, and review comments, install [`dandavison/mdcat`](https://github.com/dandavison/mdcat) (which writes the OSC 1717 line metadata the TUI needs; `glow` and upstream `mdcat` do not):
-
-```sh
-cargo install --git https://github.com/dandavison/mdcat
-```
-
-Then configure delta in `~/.gitconfig` (one argument per item; the TUI adds `--columns <width>` and `--file-name <path>`). Putting the base command in a feature lets `[delta "dark"]` and `[delta "light"]` append `--dark` / `--light` automatically:
+The TUI renders markdown files in the file view (`.`), PR descriptions, and review comments. It also renders new markdown files in diffs while the `render-markdown` feature is enabled. Press `#` to toggle it, or enable it in git config:
 
 ```gitconfig
 [delta]
-    features = mdcat
-[delta "mdcat"]
-    markdown-renderer-command = mdcat
-    markdown-renderer-command = --paging=never
-    markdown-renderer-command = --ansi
-    markdown-renderer-command = --hard-breaks
-[delta "dark"]
-    markdown-renderer-command = --dark
-[delta "light"]
-    markdown-renderer-command = --light
+    features = render-markdown
 ```
 
 ## TUI config
