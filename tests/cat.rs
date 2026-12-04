@@ -431,3 +431,81 @@ fn cat_exits_zero_on_broken_pipe() {
         stderr
     );
 }
+
+#[test]
+fn cat_activates_cat_feature_from_gitconfig() {
+    let dir = TempDir::new();
+    let file = dir.path().join("hello.txt");
+    std::fs::write(&file, "first line\nsecond line\n").unwrap();
+
+    let gitconfig = dir.path().join("gitconfig");
+    std::fs::write(
+        &gitconfig,
+        r#"[delta]
+    features = base
+[delta "base"]
+    file-style = bold blue
+[delta "cat"]
+    file-style = omit
+    cat-highlight-line-style = syntax #223344
+"#,
+    )
+    .unwrap();
+
+    // `[delta "cat"]` overrides `[delta "base"]`: omits header and applies highlight style.
+    let out = delta()
+        .args([
+            "--no-gitconfig",
+            "--config",
+            gitconfig.to_str().unwrap(),
+            "--paging=never",
+            "cat",
+            "-H",
+            "1",
+            file.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        !stdout.contains("hello.txt"),
+        "expected [delta \"cat\"] file-style = omit to hide header:\n{}",
+        stdout
+    );
+    // #223344 -> RGB 34, 51, 68 -> ANSI 48;2;34;51;68
+    assert!(
+        stdout.contains("48;2;34;51;68"),
+        "expected [delta \"cat\"] cat-highlight-line-style to apply:\n{}",
+        stdout
+    );
+
+    // Explicit CLI flag still overrides `[delta "cat"]`.
+    let with_cli = delta()
+        .args([
+            "--no-gitconfig",
+            "--config",
+            gitconfig.to_str().unwrap(),
+            "--paging=never",
+            "--file-style=bold blue",
+            "cat",
+            file.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        with_cli.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&with_cli.stderr)
+    );
+    let with_cli_out = String::from_utf8_lossy(&with_cli.stdout);
+    assert!(
+        with_cli_out.contains("hello.txt"),
+        "expected CLI --file-style to override [delta \"cat\"]:\n{}",
+        with_cli_out
+    );
+}
