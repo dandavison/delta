@@ -766,11 +766,8 @@ pub fn get_syntax_style_sections_for_lines<'a>(
                             .unwrap(),
                     );
                 } else {
-                    let line_syntax = ansi::truncate_str_short(line, config.max_syntax_length);
-                    // Re-split to get references into `line` with correct lifetimes.
-                    // SAFETY: slicing the string is safe because `truncate_str_short` always
-                    // returns a prefix of the input and only cuts at grapheme borders.
-                    let (with_syntax, plain) = line.split_at(line_syntax.len());
+                    let with_syntax = ansi::truncate_str_short(line, config.max_syntax_length);
+                    let plain = &line[with_syntax.len()..];
                     // Note: splitting a line and only feeding one half to the highlighter may
                     // result in wrong highlighting until it is reset the next hunk.
                     //
