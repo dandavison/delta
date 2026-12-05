@@ -243,6 +243,11 @@ pub fn set_options(
             file_style,
             grep_context_line_style,
             cat_highlight_line_style,
+            rgi_preview_window,
+            rgi_editor,
+            rgi_alt_editor,
+            rgi_fzf_opts,
+            rgi_preview_raw,
             grep_file_style,
             grep_header_decoration_style,
             grep_header_file_style,
@@ -547,7 +552,7 @@ pub fn is_switch_feature(feature: &str) -> bool {
 
 /// Whether `feature` is an automatically activated mode section (`cat`, `dark`, `light`, etc.).
 pub fn is_mode_feature(feature: &str) -> bool {
-    matches!(feature, "cat" | "dark" | "light")
+    matches!(feature, "cat" | "dark" | "light" | "rgi")
 }
 
 /// What the command line decides about features, whatever git config says, made once before
@@ -694,6 +699,17 @@ fn gather_features(
             if opt.computed.is_cat && git_config.has_feature("cat") {
                 gather_features_recursively(
                     "cat",
+                    Origin::User,
+                    &mut features,
+                    &mut named,
+                    builtin_features,
+                    opt,
+                    Some(git_config),
+                );
+            }
+            if opt.computed.is_rgi && git_config.has_feature("rgi") {
+                gather_features_recursively(
+                    "rgi",
                     Origin::User,
                     &mut features,
                     &mut named,
