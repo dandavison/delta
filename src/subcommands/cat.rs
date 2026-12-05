@@ -369,6 +369,9 @@ fn render_code_reader<R: BufRead>(
         write_file_header(name, abs_path, config, md, writer)?;
     }
 
+    let mut first_line = String::new();
+    let has_first_line = reader.read_line(&mut first_line)? > 0;
+
     let mut painter = Painter::new(writer, config);
     if let Some(lang) = args.language.as_deref() {
         if let Some(syntax) = config.syntax_set.find_syntax_by_token(lang) {
@@ -377,20 +380,32 @@ fn render_code_reader<R: BufRead>(
             painter.set_syntax(Some(&format!("file.{lang}")));
         }
     } else {
-        painter.set_syntax(display_name);
+        painter.set_syntax_with_first_line(
+            display_name,
+            has_first_line.then_some(first_line.as_str()),
+        );
     }
     painter.set_highlighter();
+
+    if !has_first_line {
+        return Ok(());
+    }
 
     let osc_file = display_name.unwrap_or("");
     let stop_after = max_end(&args.lines);
     let mut lineno = 0usize;
-    let mut raw_line = String::new();
+    let mut raw_line = first_line;
+    let mut have_line = true;
 
     loop {
-        raw_line.clear();
-        let n = reader.read_line(&mut raw_line)?;
-        if n == 0 {
-            break;
+        if have_line {
+            have_line = false;
+        } else {
+            raw_line.clear();
+            let n = reader.read_line(&mut raw_line)?;
+            if n == 0 {
+                break;
+            }
         }
         lineno += 1;
         if let Some(end) = stop_after {

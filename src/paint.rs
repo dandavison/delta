@@ -4,6 +4,8 @@ use std::io::Write;
 
 use ansi_term::ANSIString;
 use itertools::Itertools;
+use lazy_static::lazy_static;
+use regex::Regex;
 use syntect::easy::HighlightLines;
 use syntect::highlighting::Style as SyntectStyle;
 use syntect::parsing::{SyntaxReference, SyntaxSet};
@@ -82,9 +84,28 @@ pub enum StyleSectionSpecifier<'l> {
     StyleSections(LineSections<'l, Style>),
 }
 
+lazy_static! {
+    // Fallback shebang rules not yet in bat's bundled syntaxes.bin (bat 0.26.1).
+    static ref EXTRA_FIRST_LINE_SYNTAXES: Vec<(Regex, &'static str)> = vec![
+        // `#!/usr/bin/env -S uv run --script` and `#!/path/to/uv run ...`
+        (Regex::new(r"^#!\s*/.*\buv\s+run\b").unwrap(), "py"),
+    ];
+}
+
+fn find_syntax_by_extra_first_line<'a>(
+    syntax_set: &'a SyntaxSet,
+    line: &str,
+) -> Option<&'a SyntaxReference> {
+    EXTRA_FIRST_LINE_SYNTAXES
+        .iter()
+        .find(|(re, _)| re.is_match(line))
+        .and_then(|(_, ext)| syntax_set.find_syntax_by_extension(ext))
+}
+
 impl<'p> Painter<'p> {
     pub fn new(writer: &'p mut dyn Write, config: &'p config::Config) -> Self {
-        let default_syntax = Self::get_syntax(&config.syntax_set, None, &config.default_language);
+        let default_syntax =
+            Self::get_syntax(&config.syntax_set, None, None, &config.default_language);
         let panel_width_fix = ansifill::UseFullPanelWidth::new(config);
 
         let line_numbers_data = if config.line_numbers {
@@ -125,9 +146,14 @@ impl<'p> Painter<'p> {
     }
 
     pub fn set_syntax(&mut self, filename: Option<&str>) {
+        self.set_syntax_with_first_line(filename, None);
+    }
+
+    pub fn set_syntax_with_first_line(&mut self, filename: Option<&str>, first_line: Option<&str>) {
         self.syntax = Painter::get_syntax(
             &self.config.syntax_set,
             filename,
+            first_line,
             &self.config.default_language,
         );
     }
@@ -135,6 +161,7 @@ impl<'p> Painter<'p> {
     fn get_syntax<'a>(
         syntax_set: &'a SyntaxSet,
         filename: Option<&str>,
+        first_line: Option<&str>,
         fallback: &str,
     ) -> &'a SyntaxReference {
         if let Some(filename) = filename {
@@ -155,6 +182,19 @@ impl<'p> Painter<'p> {
                 {
                     return syntax;
                 }
+            }
+        }
+
+        if let Some(first_line) = first_line {
+            let line = first_line
+                .strip_prefix('\u{feff}')
+                .unwrap_or(first_line)
+                .trim_end_matches(['\r', '\n']);
+            if let Some(syntax) = syntax_set
+                .find_syntax_by_first_line(line)
+                .or_else(|| find_syntax_by_extra_first_line(syntax_set, line))
+            {
+                return syntax;
             }
         }
 

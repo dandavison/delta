@@ -558,3 +558,201 @@ fn cat_feature_overrides_top_level_delta_and_builtin_feature_sections() {
         stdout
     );
 }
+
+#[test]
+fn cat_detects_python_from_uv_run_shebang() {
+    let dir = TempDir::new();
+    let script = concat!(
+        "#!/usr/bin/env -S uv run --script\n",
+        "#\n",
+        "# /// script\n",
+        "# requires-python = \">=3.12\"\n",
+        "# dependencies = []\n",
+        "# ///\n",
+        "\n",
+        "def greet(name: str) -> str:\n",
+        "    return f\"hello {name}\"\n",
+    );
+    let file = dir.path().join("my-script");
+    std::fs::write(&file, script).unwrap();
+
+    let detected = delta()
+        .args([
+            "--no-gitconfig",
+            "--paging=never",
+            "--file-style=omit",
+            "cat",
+            file.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        detected.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&detected.stderr)
+    );
+
+    let explicit = delta()
+        .args([
+            "--no-gitconfig",
+            "--paging=never",
+            "--file-style=omit",
+            "cat",
+            "--language=py",
+            file.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(explicit.status.success());
+
+    let detected_out = String::from_utf8_lossy(&detected.stdout);
+    let explicit_out = String::from_utf8_lossy(&explicit.stdout);
+    assert_eq!(
+        detected_out, explicit_out,
+        "uv run shebang should highlight identically to --language=py"
+    );
+
+    // Also verify stdin without a filename detects Python from the first line.
+    let mut child = delta()
+        .args([
+            "--no-gitconfig",
+            "--paging=never",
+            "--file-style=omit",
+            "cat",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(script.as_bytes())
+        .unwrap();
+    let stdin_out = child.wait_with_output().unwrap();
+    assert!(stdin_out.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&stdin_out.stdout),
+        explicit_out,
+        "stdin uv run shebang should highlight identically to --language=py"
+    );
+}
+
+#[test]
+fn cat_detects_syntax_from_standard_shebang() {
+    let dir = TempDir::new();
+    let script = "#!/bin/bash\nif [ -n \"$HOME\" ]; then\n    echo \"hi\"\nfi\n";
+    let file = dir.path().join("run-tool");
+    std::fs::write(&file, script).unwrap();
+
+    let detected = delta()
+        .args([
+            "--no-gitconfig",
+            "--paging=never",
+            "--file-style=omit",
+            "cat",
+            file.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(detected.status.success());
+
+    let explicit = delta()
+        .args([
+            "--no-gitconfig",
+            "--paging=never",
+            "--file-style=omit",
+            "cat",
+            "--language=bash",
+            file.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(explicit.status.success());
+
+    assert_eq!(
+        String::from_utf8_lossy(&detected.stdout),
+        String::from_utf8_lossy(&explicit.stdout),
+        "#!/bin/bash should highlight identically to --language=bash"
+    );
+}
+
+#[test]
+fn cat_detects_shebang_with_utf8_bom() {
+    let dir = TempDir::new();
+    let script = "\u{feff}#!/usr/bin/env -S uv run --script\ndef f():\n    return 1\n";
+    let file = dir.path().join("bom-script");
+    std::fs::write(&file, script).unwrap();
+
+    let detected = delta()
+        .args([
+            "--no-gitconfig",
+            "--paging=never",
+            "--file-style=omit",
+            "cat",
+            file.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(detected.status.success());
+
+    let explicit = delta()
+        .args([
+            "--no-gitconfig",
+            "--paging=never",
+            "--file-style=omit",
+            "cat",
+            "--language=py",
+            file.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(explicit.status.success());
+
+    assert_eq!(
+        String::from_utf8_lossy(&detected.stdout),
+        String::from_utf8_lossy(&explicit.stdout),
+        "UTF-8 BOM before uv run shebang should still highlight as Python"
+    );
+}
+
+#[test]
+fn cat_extension_and_language_flag_take_precedence_over_shebang() {
+    let dir = TempDir::new();
+    let script = "#!/usr/bin/env -S uv run --script\ndef f():\n    return 1\n";
+    let txt_file = dir.path().join("notes.txt");
+    std::fs::write(&txt_file, script).unwrap();
+
+    let txt_out = delta()
+        .args([
+            "--no-gitconfig",
+            "--paging=never",
+            "--file-style=omit",
+            "cat",
+            txt_file.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(txt_out.status.success());
+
+    let plain_out = delta()
+        .args([
+            "--no-gitconfig",
+            "--paging=never",
+            "--file-style=omit",
+            "cat",
+            "--language=txt",
+            txt_file.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(plain_out.status.success());
+
+    assert_eq!(
+        String::from_utf8_lossy(&txt_out.stdout),
+        String::from_utf8_lossy(&plain_out.stdout),
+        "known .txt extension should take precedence over shebang"
+    );
+}
