@@ -565,9 +565,9 @@ dependencies = [
 
 [[package]]
 name = "delta-gitu"
-version = "0.1.32"
+version = "0.1.33"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c08234712de16938fbea1d2cfd1936d4b3cc75bde56338e7b0dbd56c5b2d6248"
+checksum = "a48f56dbe4afe8d494b08db27138d2306c232d3b443c66dd77bcacdf07a5597d"
 dependencies = [
  "anstyle-parse",
  "arboard",
@@ -1032,6 +1032,7 @@ dependencies = [
  "pretty_assertions",
  "pulldown-cmark",
  "regex",
+ "rgi",
  "rstest",
  "serde",
  "serde_json",
@@ -2061,6 +2062,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "05aaa8004b64fd573fc9d002f4e632d51ad4f026c2b5ba95fcb6c2f32c2c47d8"
 dependencies = [
  "bytemuck",
+]
+
+[[package]]
+name = "rgi"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "aa065d325c130ed4dd407f421a5558c5c8850d091707d99c4621164d518da877"
+dependencies = [
+ "serde",
+ "serde_json",
+ "shell-words",
 ]
 
 [[package]]

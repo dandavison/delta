@@ -70,6 +70,13 @@ fn main() -> std::io::Result<()> {
         eprintln!("{message}");
         process::exit(2);
     }
+    #[cfg(feature = "rgi")]
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| subcommands::rgi::is_rgi(&arg))
+    {
+        process::exit(subcommands::rgi::main(std::env::args_os().skip(2)));
+    }
 
     // Do this first because both parsing all the input in `run_app()` and
     // listing all processes takes about 50ms on Linux.
