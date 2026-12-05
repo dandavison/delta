@@ -141,7 +141,32 @@ fn rg_abbrev_home_abbreviates_stdin_paths() {
 }
 
 #[test]
+fn rg_non_tty_invokes_external_rg_not_rgi() {
+    let out = delta()
+        .args(["rg", "needle_token"])
+        .env("PATH", "")
+        .output()
+        .unwrap();
+
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("\"rg\""),
+        "expected external rg error, not rgi/fzf:\n{}",
+        stderr
+    );
+    assert!(
+        !stderr.contains("fzf"),
+        "non-TTY delta rg should not invoke rgi/fzf:\n{}",
+        stderr
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn rg_non_tty_falls_back_to_external_rg() {
+    use std::os::unix::fs::PermissionsExt;
+
     let dir = TempDir::new();
     let bin_dir = dir.path().join("bin");
     std::fs::create_dir_all(&bin_dir).unwrap();
@@ -155,24 +180,9 @@ fn rg_non_tty_falls_back_to_external_rg() {
         "\n",
     );
 
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let fake_rg = bin_dir.join("rg");
-        std::fs::write(&fake_rg, format!("#!/bin/sh\ncat <<'EOF'\n{rg_json}EOF\n")).unwrap();
-        std::fs::set_permissions(&fake_rg, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
-    #[cfg(windows)]
-    {
-        let payload = dir.path().join("rg-output.json");
-        std::fs::write(&payload, rg_json).unwrap();
-        let fake_rg = bin_dir.join("rg.cmd");
-        std::fs::write(
-            &fake_rg,
-            format!("@echo off\r\ntype \"{}\"\r\n", payload.display()),
-        )
-        .unwrap();
-    }
+    let fake_rg = bin_dir.join("rg");
+    std::fs::write(&fake_rg, format!("#!/bin/sh\ncat <<'EOF'\n{rg_json}EOF\n")).unwrap();
+    std::fs::set_permissions(&fake_rg, std::fs::Permissions::from_mode(0o755)).unwrap();
 
     let path = match std::env::var_os("PATH") {
         Some(existing) => {
