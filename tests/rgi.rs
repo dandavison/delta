@@ -143,11 +143,49 @@ fn rg_abbrev_home_abbreviates_stdin_paths() {
 #[test]
 fn rg_non_tty_falls_back_to_external_rg() {
     let dir = TempDir::new();
-    let file = dir.path().join("haystack.txt");
-    std::fs::write(&file, "alpha\nneedle_token\nomega\n").unwrap();
+    let bin_dir = dir.path().join("bin");
+    std::fs::create_dir_all(&bin_dir).unwrap();
+
+    let rg_json = concat!(
+        r#"{"type":"begin","data":{"path":{"text":"haystack.txt"}}}"#,
+        "\n",
+        r#"{"type":"match","data":{"path":{"text":"haystack.txt"},"lines":{"text":"needle_token\n"},"line_number":2,"absolute_offset":6,"submatches":[{"match":{"text":"needle_token"},"start":0,"end":12}]}}"#,
+        "\n",
+        r#"{"type":"end","data":{"path":{"text":"haystack.txt"},"binary_offset":null,"stats":{"elapsed":{"secs":0,"nanos":1,"human":"0.000001s"},"searches":1,"searches_with_match":1,"bytes_searched":25,"bytes_printed":25,"matched_lines":1,"matches":1}}}"#,
+        "\n",
+    );
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let fake_rg = bin_dir.join("rg");
+        std::fs::write(&fake_rg, format!("#!/bin/sh\ncat <<'EOF'\n{rg_json}EOF\n")).unwrap();
+        std::fs::set_permissions(&fake_rg, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    #[cfg(windows)]
+    {
+        let payload = dir.path().join("rg-output.json");
+        std::fs::write(&payload, rg_json).unwrap();
+        let fake_rg = bin_dir.join("rg.cmd");
+        std::fs::write(
+            &fake_rg,
+            format!("@echo off\r\ntype \"{}\"\r\n", payload.display()),
+        )
+        .unwrap();
+    }
+
+    let path = match std::env::var_os("PATH") {
+        Some(existing) => {
+            let mut paths = vec![bin_dir];
+            paths.extend(std::env::split_paths(&existing));
+            std::env::join_paths(paths).unwrap()
+        }
+        None => bin_dir.into_os_string(),
+    };
 
     let out = delta()
-        .args(["rg", "needle_token", dir.path().to_str().unwrap()])
+        .args(["rg", "needle_token"])
+        .env("PATH", path)
         .output()
         .unwrap();
 
