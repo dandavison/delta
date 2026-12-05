@@ -71,11 +71,11 @@ fn main() -> std::io::Result<()> {
         process::exit(2);
     }
     #[cfg(feature = "rgi")]
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| subcommands::rgi::is_rgi(&arg))
     {
-        let args: Vec<OsString> = std::env::args_os().collect();
-        if subcommands::rgi::should_handle_rg(&args) {
-            process::exit(subcommands::rgi::main(args.into_iter().skip(2)));
-        }
+        process::exit(subcommands::rgi::main(std::env::args_os().skip(2)));
     }
 
     // Do this first because both parsing all the input in `run_app()` and

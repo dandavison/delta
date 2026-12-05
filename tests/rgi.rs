@@ -38,13 +38,13 @@ fn delta() -> Command {
 }
 
 #[test]
-fn rg_preview_renders_code_file_via_delta_cat() {
+fn rgi_preview_renders_code_file_via_delta_cat() {
     let dir = TempDir::new();
     let file = dir.path().join("sample.rs");
     std::fs::write(&file, "fn main() {\n    let x = 42;\n}\n").unwrap();
 
     let out = delta()
-        .args(["rg", "_preview", file.to_str().unwrap(), "2"])
+        .args(["rgi", "_preview", file.to_str().unwrap(), "2"])
         .env("FZF_PREVIEW_LINES", "20")
         .env("FZF_PREVIEW_COLUMNS", "80")
         .output()
@@ -66,13 +66,13 @@ fn rg_preview_renders_code_file_via_delta_cat() {
 }
 
 #[test]
-fn rg_preview_renders_markdown_and_respects_raw_env() {
+fn rgi_preview_renders_markdown_and_respects_raw_env() {
     let dir = TempDir::new();
     let file = dir.path().join("README.md");
     std::fs::write(&file, "# Heading\n\nSome **bold** text.\n").unwrap();
 
     let rendered = delta()
-        .args(["rg", "_preview", file.to_str().unwrap(), "1"])
+        .args(["rgi", "_preview", file.to_str().unwrap(), "1"])
         .env("FZF_PREVIEW_LINES", "20")
         .env("FZF_PREVIEW_COLUMNS", "80")
         .env_remove("RGI_PREVIEW_RAW")
@@ -91,7 +91,7 @@ fn rg_preview_renders_markdown_and_respects_raw_env() {
     );
 
     let raw = delta()
-        .args(["rg", "_preview", file.to_str().unwrap(), "1"])
+        .args(["rgi", "_preview", file.to_str().unwrap(), "1"])
         .env("FZF_PREVIEW_LINES", "20")
         .env("FZF_PREVIEW_COLUMNS", "80")
         .env("RGI_PREVIEW_RAW", "1")
@@ -111,9 +111,9 @@ fn rg_preview_renders_markdown_and_respects_raw_env() {
 }
 
 #[test]
-fn rg_abbrev_home_abbreviates_stdin_paths() {
+fn rgi_abbrev_home_abbreviates_stdin_paths() {
     let mut child = delta()
-        .args(["rg", "_abbrev-home"])
+        .args(["rgi", "_abbrev-home"])
         .env("HOME", "/Users/tester")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
