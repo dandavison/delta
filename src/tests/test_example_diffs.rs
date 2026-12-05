@@ -2324,6 +2324,31 @@ src/align.rs:71: impl<'a> Alignment<'a> { │
     }
 
     #[test]
+    fn test_non_utf8_line_longer_than_max_syntax_length_followed_by_ansi_sequence() {
+        // https://github.com/dandavison/delta/issues/2316
+        // Delta does not strip ANSI sequences from a line that is not valid UTF-8, and decodes
+        // each invalid byte as the 3-byte U+FFFD.
+        let mut input = b"diff --git a/file.txt b/file.txt\n\
+                          --- a/file.txt\n\
+                          +++ b/file.txt\n\
+                          @@ -1 +1,2 @@\n "
+            .to_vec();
+        input.extend([0xa4; 20]);
+        input.extend(b"\x1b[K\n+new line\n");
+        let config =
+            integration_test_utils::make_config_from_args(&["--max-syntax-highlighting-length=10"]);
+        let mut writer: Vec<u8> = Vec::new();
+        crate::delta::delta(
+            bytelines::ByteLines::new(std::io::BufReader::new(input.as_slice())),
+            &mut writer,
+            &config,
+        )
+        .unwrap();
+        let output = strip_ansi_codes(&String::from_utf8(writer).unwrap());
+        assert!(output.contains(&"\u{FFFD}".repeat(20)), "{}", output);
+    }
+
+    #[test]
     fn test_color_only_diff_filter_zero_style_bg() {
         let result =
             DeltaTest::with_args(&["--color-only", r##"--zero-style='syntax "#1d1f21" dim'"##])

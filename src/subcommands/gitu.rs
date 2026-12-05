@@ -171,6 +171,13 @@ fn tell_gitu_about_delta(config: &mut Config, opt: &crate::cli::Opt) {
         };
         enabled_features(&env, GitConfig::try_create(&env))
     });
+    renderer.cat_enabled_features = EnabledFeatures::new(|dir| {
+        let env = crate::env::DeltaEnv {
+            current_dir: Some(dir.to_path_buf()),
+            ..crate::env::DeltaEnv::init()
+        };
+        cat_enabled_features(&env, GitConfig::try_create(&env))
+    });
     renderer.git_config = RendererGitConfig::new(|dir| crate::git_config::open(Some(dir)).1);
     renderer.options = RendererOptions::new(
         |dir, features, names| {
@@ -285,13 +292,29 @@ fn options_env(dir: &std::path::Path, features: Option<&str>) -> crate::env::Del
 /// enabled with a minimum width, such as side-by-side = 140, counts whatever the
 /// terminal's width: the user's rule decides whether it is in effect.
 fn enabled_features(env: &crate::env::DeltaEnv, git_config: Option<GitConfig>) -> Vec<String> {
+    enabled_features_for_mode(env, git_config, false)
+}
+
+fn cat_enabled_features(env: &crate::env::DeltaEnv, git_config: Option<GitConfig>) -> Vec<String> {
+    enabled_features_for_mode(env, git_config, true)
+}
+
+fn enabled_features_for_mode(
+    env: &crate::env::DeltaEnv,
+    git_config: Option<GitConfig>,
+    is_cat: bool,
+) -> Vec<String> {
     let env = crate::env::DeltaEnv {
         // Wider than any minimum width a config gives, so that every one is met. delta only
         // settles its options here; nothing is rendered at this width.
         columns: Some(u32::MAX.to_string()),
         ..env.clone()
     };
-    let opt = crate::cli::Opt::from_iter_and_git_config(&env, ["delta"], git_config);
+    let opt = if is_cat {
+        crate::cli::Opt::from_iter_and_git_config_for_cat(&env, ["delta"], git_config)
+    } else {
+        crate::cli::Opt::from_iter_and_git_config(&env, ["delta"], git_config)
+    };
     // What a builtin feature brings in as a default, such as side-by-side's line numbers, is not
     // enabled by the user's config.
     opt.features
@@ -997,6 +1020,49 @@ mod tests {
         let dark_opt = options_with("[delta]\n    dark = true\n");
         let dark = render_markdown(md, 80, "notes.md", &dark_opt).unwrap();
         assert!(dark.contains("48;5;235"), "{:?}", dark);
+    }
+
+    #[test]
+    fn tell_gitu_about_delta_sets_cat_enabled_features() {
+        let mut config = configure("");
+        let opt = options_with("");
+        tell_gitu_about_delta(&mut config, &opt);
+        assert!(config.general.diff_renderer.cat_enabled_features.is_set());
+    }
+
+    #[test]
+    fn cat_enabled_features_respects_cat_mode_section() {
+        let path = config_file(
+            "[delta]\n\tfeatures = navigate line-numbers\n[delta \"cat\"]\n\tline-numbers = false\n",
+        );
+        let env = crate::env::DeltaEnv::default();
+        let open = || Some(GitConfig::from_path(&env, &path, false));
+
+        let diff_enabled = enabled_features(&env, open());
+        assert!(
+            diff_enabled.contains(&"line-numbers".to_owned()),
+            "{:?}",
+            diff_enabled
+        );
+        assert!(
+            diff_enabled.contains(&"navigate".to_owned()),
+            "{:?}",
+            diff_enabled
+        );
+
+        let cat_enabled = cat_enabled_features(&env, open());
+        assert!(
+            cat_enabled.contains(&"navigate".to_owned()),
+            "{:?}",
+            cat_enabled
+        );
+        assert!(
+            !cat_enabled.contains(&"line-numbers".to_owned()),
+            "{:?}",
+            cat_enabled
+        );
+
+        fs::remove_file(path).unwrap();
     }
 
     fn configure(toml: &str) -> Config {
