@@ -22,6 +22,9 @@ pub struct AnsiElementIterator<'a> {
 
     // Byte offset of most rightward byte processed so far
     pos: usize,
+
+    // True from an ESC byte until the escape sequence it starts ends.
+    in_sequence: bool,
 }
 
 #[derive(Default)]
@@ -67,12 +70,30 @@ impl<'a> AnsiElementIterator<'a> {
             text_length: 0,
             start: 0,
             pos: 0,
+            in_sequence: false,
         }
     }
 
     fn advance_vte(&mut self, byte: u8) {
         let mut performer = Performer::default();
         self.machine.advance(&mut performer, byte);
+        if performer.element.is_some() {
+            self.in_sequence = false;
+        }
+        if byte == 0x1b {
+            self.in_sequence = true;
+        }
+        if self.in_sequence {
+            // Control bytes executed inside an escape sequence, like a NUL after ESC, are part
+            // of the sequence. Counting them as text would put the text range in the wrong
+            // place, possibly inside a multi-byte character.
+            performer.text_length = 0;
+            // CAN and SUB abort the sequence.
+            if matches!(byte, 0x18 | 0x1a) {
+                performer.element = Some(Element::Esc(0, 0));
+                self.in_sequence = false;
+            }
+        }
         self.element = performer.element;
         self.text_length += performer.text_length;
         self.pos += 1;
@@ -485,5 +506,41 @@ mod tests {
                 Element::Text(91, 92),
             ]
         );
+    }
+
+    #[test]
+    fn test_iterator_control_bytes_inside_escape_sequence() {
+        // From a binary file shown as text: ESC, a replacement character, two NULs, then the
+        // final byte of the sequence.
+        let s = "\x1b\u{FFFD}\0\0Nab";
+        let actual_elements: Vec<Element> = AnsiElementIterator::new(s).collect();
+        assert_eq!(
+            actual_elements,
+            vec![Element::Esc(0, 7), Element::Text(7, 9)]
+        );
+        assert_eq!(crate::ansi::strip_ansi_codes(s), "ab");
+    }
+
+    #[test]
+    fn test_iterator_escape_sequence_aborted_by_can() {
+        let s = "\x1b\x18ab\x1b[1mc";
+        let actual_elements: Vec<Element> = AnsiElementIterator::new(s).collect();
+        assert_eq!(
+            actual_elements,
+            vec![
+                Element::Esc(0, 2),
+                Element::Text(2, 4),
+                Element::Sgr(
+                    ansi_term::Style {
+                        is_bold: true,
+                        ..ansi_term::Style::default()
+                    },
+                    4,
+                    8
+                ),
+                Element::Text(8, 9),
+            ]
+        );
+        assert_eq!(crate::ansi::strip_ansi_codes(s), "abc");
     }
 }

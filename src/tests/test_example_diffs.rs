@@ -2370,6 +2370,15 @@ src/align.rs:71: impl<'a> Alignment<'a> { │
     }
 
     #[test]
+    fn test_non_utf8_line_with_control_bytes_inside_escape_sequence() {
+        // Binary content shown as text: ESC, an invalid byte, two NULs and the final byte `N` of
+        // the escape sequence, then `ab`.
+        DeltaTest::with_args(&[])
+            .with_input_bytes(&diff_with_context_line(b"\x1b\xbc\0\0Nab"))
+            .expect_contains("\nab\nnew line\n");
+    }
+
+    #[test]
     fn test_color_only_diff_filter_zero_style_bg() {
         let result =
             DeltaTest::with_args(&["--color-only", r##"--zero-style='syntax "#1d1f21" dim'"##])
