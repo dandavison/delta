@@ -238,7 +238,7 @@ fn rgi_reads_delta_rgi_config_section_overriding_delta() {
     std::fs::write(&fake_rg, "#!/bin/sh\nexit 0\n").unwrap();
     std::fs::set_permissions(&fake_rg, std::fs::Permissions::from_mode(0o755)).unwrap();
 
-    let gitconfig = dir.path().join("gitconfig");
+    let gitconfig = dir.path().join(".gitconfig");
     std::fs::write(
         &gitconfig,
         r#"[delta]
@@ -268,6 +268,8 @@ fn rgi_reads_delta_rgi_config_section_overriding_delta() {
 
     let out = delta()
         .args(["rgi"])
+        .current_dir(dir.path())
+        .env("HOME", dir.path())
         .env("GIT_CONFIG_GLOBAL", &gitconfig)
         .env("PATH", path)
         .env_remove("RGI_EDITOR")

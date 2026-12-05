@@ -372,6 +372,26 @@ pub struct Opt {
     /// See STYLES section.
     pub cat_highlight_line_style: Option<String>,
 
+    #[arg(long = "rgi-preview-window", value_name = "SPEC")]
+    /// `fzf --preview-window` specification for `delta rgi`.
+    pub rgi_preview_window: Option<String>,
+
+    #[arg(long = "rgi-editor", value_name = "EDITOR")]
+    /// Editor opened on Enter in `delta rgi`.
+    pub rgi_editor: Option<String>,
+
+    #[arg(long = "rgi-alt-editor", value_name = "EDITOR")]
+    /// Editor opened on Alt+Enter in `delta rgi`.
+    pub rgi_alt_editor: Option<String>,
+
+    #[arg(long = "rgi-fzf-opts", value_name = "OPTS")]
+    /// Extra `fzf` options appended after `rgi`'s defaults in `delta rgi`.
+    pub rgi_fzf_opts: Option<String>,
+
+    #[arg(long = "rgi-preview-raw")]
+    /// Show raw syntax-highlighted markdown in `delta rgi` previews instead of rendering it.
+    pub rgi_preview_raw: bool,
+
     #[arg(long = "grep-match-line-style", value_name = "STYLE")]
     /// Style string for matching lines of grep output.
     ///
@@ -1290,6 +1310,7 @@ pub struct ComputedValues {
     /// The terminal's background, if this delta asked the terminal.
     pub terminal_color_mode: Option<ColorMode>,
     pub is_cat: bool,
+    pub is_rgi: bool,
     pub paging_mode: PagingMode,
     pub side_by_side: bool,
     /// Features that are not gathered from anywhere: those the command line turns off, and the
@@ -1516,6 +1537,20 @@ impl Opt {
             assets,
             false,
         )
+    }
+
+    #[cfg(feature = "rgi")]
+    pub fn for_rgi(env: &DeltaEnv) -> Self {
+        let arg_matches = Self::command().get_matches_from(["delta"]);
+        let mut opt = Opt::from_arg_matches(&arg_matches)
+            .unwrap_or_else(|_| delta_unreachable("Opt::from_arg_matches failed"));
+        opt.env = env.clone();
+        opt.computed.is_rgi = true;
+        let mut git_config = GitConfig::try_create(env);
+        let assets = utils::bat::assets::load_highlighting_assets();
+        options::set::set_options(&mut opt, &mut git_config, &arg_matches, assets);
+        opt.git_config = git_config;
+        opt
     }
 
     fn from_clap_and_git_config(
