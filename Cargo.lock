@@ -565,9 +565,9 @@ dependencies = [
 
 [[package]]
 name = "delta-gitu"
-version = "0.1.33"
+version = "0.1.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a48f56dbe4afe8d494b08db27138d2306c232d3b443c66dd77bcacdf07a5597d"
+checksum = "87212103085d398cb1395ba70a0e5a1250dffe08b63a8ea6dab91321635fe70c"
 dependencies = [
  "anstyle-parse",
  "arboard",
@@ -2066,9 +2066,9 @@ dependencies = [
 
 [[package]]
 name = "rgi"
-version = "0.1.0"
+version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "aa065d325c130ed4dd407f421a5558c5c8850d091707d99c4621164d518da877"
+checksum = "e6c8368eafcc88e3d327424b953784317d25fea645ad2c575436cf8ac808e240"
 dependencies = [
  "serde",
  "serde_json",
