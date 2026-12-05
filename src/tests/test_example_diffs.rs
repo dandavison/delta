@@ -2343,6 +2343,39 @@ src/align.rs:71: impl<'a> Alignment<'a> { │
         "###);
     }
 
+    #[test]
+    fn test_colored_non_utf8_line_is_handled_like_other_lines() {
+        // As piped by `git show --color`, with an ISO-8859-1 byte (0xE9) in the added line.
+        let mut input = b"\x1b[1mdiff --git a/a.c b/a.c\x1b[m
+\x1b[1mindex d6d47b5..e1af6e1 100644\x1b[m
+\x1b[1m--- a/a.c\x1b[m
+\x1b[1m+++ b/a.c\x1b[m
+\x1b[36m@@ -1 +1,2 @@\x1b[m
+ \x1b[mint x;\x1b[m
+"
+        .to_vec();
+        input.extend_from_slice(b"\x1b[32m+\x1b[m\x1b[32m// caf\xe9\x1b[m\n");
+
+        let config = integration_test_utils::make_config_from_args(&[]);
+        let mut writer: Vec<u8> = Vec::new();
+        crate::delta::delta(
+            bytelines::ByteLines::new(std::io::BufReader::new(input.as_slice())),
+            &mut writer,
+            &config,
+        )
+        .unwrap();
+        let output = String::from_utf8(writer).unwrap();
+
+        // The added line is painted by delta, not passed through with git's own colors.
+        assert!(!output.contains("\x1b[32m+\x1b[m"), "{:?}", output);
+        let added_line = strip_ansi_codes(&output)
+            .lines()
+            .find(|line| line.contains("// caf"))
+            .unwrap()
+            .to_string();
+        assert_eq!(added_line, "// caf\u{FFFD}");
+    }
+
     const GIT_DIFF_OF_WIDTH_81: &str = r#"
 --- a.rs
 +++ b.rs
