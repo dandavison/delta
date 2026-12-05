@@ -317,3 +317,52 @@ fn rgi_reads_delta_rgi_config_section_overriding_delta() {
         stdout
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn rgi_defaults_editor_to_delta_even_when_editor_env_is_set() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = TempDir::new();
+    let bin_dir = dir.path().join("bin");
+    std::fs::create_dir_all(&bin_dir).unwrap();
+
+    let fake_fzf = bin_dir.join("fzf");
+    std::fs::write(
+        &fake_fzf,
+        "#!/bin/sh\nprintf 'EDITOR=%s\\n' \"$RGI_EDITOR\"\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&fake_fzf, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let fake_rg = bin_dir.join("rg");
+    std::fs::write(&fake_rg, "#!/bin/sh\nexit 0\n").unwrap();
+    std::fs::set_permissions(&fake_rg, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let path = match std::env::var_os("PATH") {
+        Some(existing) => {
+            let mut paths = vec![bin_dir];
+            paths.extend(std::env::split_paths(&existing));
+            std::env::join_paths(paths).unwrap()
+        }
+        None => bin_dir.into_os_string(),
+    };
+
+    let out = delta()
+        .args(["rgi"])
+        .current_dir(dir.path())
+        .env("HOME", dir.path())
+        .env("PATH", path)
+        .env("EDITOR", "vim")
+        .env_remove("RGI_EDITOR")
+        .output()
+        .unwrap();
+
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(stdout, "EDITOR=delta\n");
+}
