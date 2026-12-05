@@ -1,11 +1,11 @@
-use std::path::Path;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
 
 use crate::config::{self};
 
 use crate::utils::git::retrieve_git_version;
 
 use crate::subcommands::{SubCmdKind, SubCommand};
-use std::ffi::OsString;
 
 /// Build `git diff` command for the files provided on the command line. Fall back to
 /// `diff` if the supplied "files" use process substitution.
@@ -34,43 +34,16 @@ pub fn build_diff_cmd(
         diff_args[0] = format!("-{}", diff_args[0])
     }
 
-    let via_process_substitution =
-        |f: &Path| f.starts_with("/proc/self/fd/") || f.starts_with("/dev/fd/");
-    let resolve_symlink_to_regular_file = |file: &Path| {
-        if via_process_substitution(file) {
-            return (file.as_os_str().to_owned(), false);
-        }
+    let resolved_minus = resolve_symlink(minus_file, config)?;
+    let resolved_plus = resolve_symlink(plus_file, config)?;
 
-        let is_symlink_to_regular_file = match std::fs::symlink_metadata(file) {
-            Ok(metadata) if metadata.file_type().is_symlink() => std::fs::metadata(file)
-                .map(|metadata| metadata.file_type().is_file())
-                .unwrap_or(false),
-            _ => false,
-        };
-
-        if is_symlink_to_regular_file {
-            file.canonicalize()
-                .map(|path| (path.into_os_string(), true))
-                .unwrap_or_else(|_| (file.as_os_str().to_owned(), false))
-        } else {
-            (file.as_os_str().to_owned(), false)
-        }
-    };
-    let (minus_file_resolved, minus_file_was_resolved) =
-        resolve_symlink_to_regular_file(minus_file);
-    let (plus_file_resolved, plus_file_was_resolved) = resolve_symlink_to_regular_file(plus_file);
-    let symlink_was_resolved = minus_file_was_resolved || plus_file_was_resolved;
-    let preserve_labels = symlink_was_resolved
-        && !via_process_substitution(minus_file)
-        && !via_process_substitution(plus_file);
     // https://stackoverflow.com/questions/22706714/why-does-git-diff-not-work-with-process-substitution
     // git <2.42 does not support process substitution
-    let (differ, diff_cmd) = match retrieve_git_version() {
+    let (differ, mut diff_cmd) = match retrieve_git_version() {
         Some(version)
-            if !preserve_labels
-                && (version >= (2, 42)
-                    || !(via_process_substitution(minus_file)
-                        || via_process_substitution(plus_file))) =>
+            if version >= (2, 42)
+                || !(via_process_substitution(&resolved_minus)
+                    || via_process_substitution(&resolved_plus)) =>
         {
             (
                 SubCmdKind::GitDiff,
@@ -87,25 +60,66 @@ pub fn build_diff_cmd(
         ),
     };
 
-    let mut diff_cmd = diff_cmd.iter().map(OsString::from).collect::<Vec<_>>();
-    if preserve_labels {
-        // `git diff --no-index` has no label override; `diff -L` preserves the
-        // original CLI names while comparing the resolved regular files.
-        diff_cmd.push(OsString::from("-L"));
-        diff_cmd.push(minus_file.as_os_str().to_owned());
-        diff_cmd.push(OsString::from("-L"));
-        diff_cmd.push(plus_file.as_os_str().to_owned());
-    }
     diff_cmd.extend(
         diff_args
             .iter()
             .filter(|s| !s.is_empty())
-            .map(OsString::from),
+            .map(String::as_str),
     );
-    diff_cmd.push(OsString::from("--"));
-    diff_cmd.push(minus_file_resolved);
-    diff_cmd.push(plus_file_resolved);
+    diff_cmd.push("--");
+    let mut diff_cmd = diff_cmd.iter().map(OsString::from).collect::<Vec<_>>();
+    diff_cmd.push(resolved_minus.into());
+    diff_cmd.push(resolved_plus.into());
     Ok(SubCommand::new(differ, diff_cmd))
+}
+
+fn via_process_substitution(f: &Path) -> bool {
+    f.starts_with("/proc/self/fd/") || f.starts_with("/dev/fd/")
+}
+
+/// If `path` is a symlink (and not a process-substitution fd), resolve it to its target so
+/// `git diff --no-index` diffs the target's contents instead of the symlink path string.
+fn resolve_symlink(path: &Path, config: &config::Config) -> Result<PathBuf, i32> {
+    if via_process_substitution(path) {
+        return Ok(path.to_path_buf());
+    }
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_symlink() => {
+            let resolved = std::fs::canonicalize(path).map_err(|err| {
+                eprintln!("error: Could not access '{}': {err}", path.display());
+                config.error_exit_code
+            })?;
+            let resolved = strip_verbatim_prefix(resolved);
+            if !path.is_absolute() {
+                if let Ok(cwd) = std::env::current_dir().and_then(std::fs::canonicalize) {
+                    let cwd = strip_verbatim_prefix(cwd);
+                    if let Ok(rel) = resolved.strip_prefix(&cwd) {
+                        return Ok(rel.to_path_buf());
+                    }
+                }
+            }
+            Ok(resolved)
+        }
+        _ => Ok(path.to_path_buf()),
+    }
+}
+
+#[cfg(windows)]
+fn strip_verbatim_prefix(path: PathBuf) -> PathBuf {
+    if let Some(s) = path.to_str() {
+        if let Some(unc) = s.strip_prefix(r"\\?\UNC\") {
+            return PathBuf::from(format!(r"\\{unc}"));
+        }
+        if let Some(rest) = s.strip_prefix(r"\\?\") {
+            return PathBuf::from(rest);
+        }
+    }
+    path
+}
+
+#[cfg(not(windows))]
+fn strip_verbatim_prefix(path: PathBuf) -> PathBuf {
+    path
 }
 
 /// Do the user-supplied `diff` args set the unified context?
@@ -134,9 +148,6 @@ where
 mod main_tests {
     use std::ffi::OsString;
     use std::io::Cursor;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    static TEMP_FILE_ID: AtomicUsize = AtomicUsize::new(0);
 
     use super::diff_args_set_unified_context;
 
@@ -198,64 +209,134 @@ mod main_tests {
         );
     }
 
-    #[cfg(not(target_os = "windows"))]
-    #[test]
-    fn test_diff_same_content_regular_file_and_symlink() {
-        let id = TEMP_FILE_ID.fetch_add(1, Ordering::Relaxed);
-        let base =
-            std::env::temp_dir().join(format!("delta-diff-symlink-{}-{id}", std::process::id()));
-        let mut writer = Cursor::new(vec![]);
-        let regular_file = base.with_extension("regular");
-        let symlink_file = base.with_extension("symlink");
-        std::fs::write(&regular_file, "same content\n").unwrap();
-        std::os::unix::fs::symlink(&regular_file, &symlink_file).unwrap();
+    #[cfg(unix)]
+    mod symlink_tests {
+        use std::ffi::OsString;
+        use std::fs;
+        use std::io::Cursor;
+        use std::os::unix::fs::symlink;
+        use std::path::PathBuf;
+        use std::sync::atomic::{AtomicUsize, Ordering};
 
-        let exit_code = crate::run_app(
-            vec![
-                regular_file.clone().into_os_string(),
-                symlink_file.clone().into_os_string(),
-            ],
-            Some(&mut writer),
-        );
+        use crate::ansi::strip_ansi_codes;
 
-        std::fs::remove_file(&symlink_file).unwrap();
-        std::fs::remove_file(&regular_file).unwrap();
+        static COUNTER: AtomicUsize = AtomicUsize::new(0);
 
-        assert_eq!(exit_code.unwrap(), 0);
-        assert!(writer.get_ref().is_empty());
-    }
-    #[cfg(not(target_os = "windows"))]
-    #[test]
-    fn test_diff_different_content_regular_file_and_symlink() {
-        let id = TEMP_FILE_ID.fetch_add(1, Ordering::Relaxed);
-        let base = std::env::temp_dir().join(format!(
-            "delta-diff-symlink-different-{}-{id}",
-            std::process::id()
-        ));
-        let mut writer = Cursor::new(vec![]);
-        let regular_file = base.with_extension("regular");
-        let target_file = base.with_extension("target");
-        let symlink_file = base.with_extension("symlink");
-        std::fs::write(&regular_file, "regular content\n").unwrap();
-        std::fs::write(&target_file, "different content\n").unwrap();
-        std::os::unix::fs::symlink(&target_file, &symlink_file).unwrap();
+        struct TempDir(PathBuf);
 
-        let exit_code = crate::run_app(
-            vec![
-                regular_file.clone().into_os_string(),
-                symlink_file.clone().into_os_string(),
-            ],
-            Some(&mut writer),
-        );
+        impl TempDir {
+            fn new() -> Self {
+                let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+                let path = std::env::temp_dir().join(format!(
+                    "delta-diff-symlink-test-{}-{n}",
+                    std::process::id()
+                ));
+                let _ = fs::remove_dir_all(&path);
+                fs::create_dir_all(&path).unwrap();
+                Self(path)
+            }
+        }
 
-        std::fs::remove_file(&symlink_file).unwrap();
-        std::fs::remove_file(&target_file).unwrap();
-        std::fs::remove_file(&regular_file).unwrap();
+        impl Drop for TempDir {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
 
-        assert_eq!(exit_code.unwrap(), 1);
-        assert!(!writer.get_ref().is_empty());
-        let output = std::str::from_utf8(writer.get_ref()).unwrap();
-        assert!(output.contains(regular_file.to_string_lossy().as_ref()));
-        assert!(output.contains(symlink_file.to_string_lossy().as_ref()));
+        fn run_delta_diff(a: &std::path::Path, b: &std::path::Path) -> (i32, String) {
+            let mut writer = Cursor::new(vec![]);
+            let runargs = vec![
+                OsString::from("--no-gitconfig"),
+                a.as_os_str().to_os_string(),
+                b.as_os_str().to_os_string(),
+            ];
+            let exit_code = crate::run_app(runargs, Some(&mut writer)).unwrap();
+            let output = strip_ansi_codes(std::str::from_utf8(writer.get_ref()).unwrap());
+            (exit_code, output)
+        }
+
+        #[test]
+        fn test_diff_symlink_to_same_file() {
+            let dir = TempDir::new();
+            let foo = dir.0.join("foo");
+            let bar = dir.0.join("bar");
+            fs::write(&foo, "hello\n").unwrap();
+            symlink(&foo, &bar).unwrap();
+
+            let (exit_code, output) = run_delta_diff(&foo, &bar);
+            assert_eq!(exit_code, 0);
+            assert_eq!(output, "");
+        }
+
+        #[test]
+        fn test_diff_symlink_to_different_file() {
+            let dir = TempDir::new();
+            let foo = dir.0.join("foo");
+            let target = dir.0.join("target");
+            let bar = dir.0.join("bar");
+            fs::write(&foo, "hello\n").unwrap();
+            fs::write(&target, "world\n").unwrap();
+            symlink(&target, &bar).unwrap();
+
+            let (exit_code, output) = run_delta_diff(&foo, &bar);
+            assert_eq!(exit_code, 1);
+            assert!(output.contains("hello"), "output: {}", output);
+            assert!(output.contains("world"), "output: {}", output);
+            assert!(!output.contains("removed:"), "output: {}", output);
+            assert!(!output.contains("added:"), "output: {}", output);
+        }
+
+        #[test]
+        fn test_diff_both_symlinks_and_chained_symlink() {
+            let dir = TempDir::new();
+            let a = dir.0.join("a.txt");
+            let b = dir.0.join("b.txt");
+            let link_a = dir.0.join("link_a");
+            let link_b1 = dir.0.join("link_b1");
+            let link_b2 = dir.0.join("link_b2");
+            fs::write(&a, "alpha\n").unwrap();
+            fs::write(&b, "beta\n").unwrap();
+            symlink(&a, &link_a).unwrap();
+            symlink(&b, &link_b1).unwrap();
+            symlink(&link_b1, &link_b2).unwrap();
+
+            let (exit_code, output) = run_delta_diff(&link_a, &link_b2);
+            assert_eq!(exit_code, 1);
+            assert!(output.contains("alpha"), "output: {}", output);
+            assert!(output.contains("beta"), "output: {}", output);
+        }
+
+        #[test]
+        fn test_diff_symlink_to_directory() {
+            let dir = TempDir::new();
+            let dir1 = dir.0.join("dir1");
+            let dir2 = dir.0.join("dir2");
+            let link_dir2 = dir.0.join("link_dir2");
+            fs::create_dir(&dir1).unwrap();
+            fs::create_dir(&dir2).unwrap();
+            fs::write(dir1.join("f.txt"), "one\n").unwrap();
+            fs::write(dir2.join("f.txt"), "two\n").unwrap();
+            symlink(&dir2, &link_dir2).unwrap();
+
+            let (exit_code, output) = run_delta_diff(&dir1, &link_dir2);
+            assert_eq!(exit_code, 1);
+            assert!(output.contains("one"), "output: {}", output);
+            assert!(output.contains("two"), "output: {}", output);
+            assert!(!output.contains("removed:"), "output: {}", output);
+            assert!(!output.contains("added:"), "output: {}", output);
+        }
+
+        #[test]
+        fn test_diff_broken_symlink_errors() {
+            let dir = TempDir::new();
+            let foo = dir.0.join("foo");
+            let broken = dir.0.join("broken");
+            fs::write(&foo, "hello\n").unwrap();
+            symlink(dir.0.join("does-not-exist"), &broken).unwrap();
+
+            let (exit_code, output) = run_delta_diff(&foo, &broken);
+            assert_eq!(exit_code, 2);
+            assert_eq!(output, "");
+        }
     }
 }
