@@ -216,3 +216,102 @@ fn rg_non_tty_falls_back_to_external_rg() {
         stdout
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn rgi_reads_delta_rgi_config_section_overriding_delta() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = TempDir::new();
+    let bin_dir = dir.path().join("bin");
+    std::fs::create_dir_all(&bin_dir).unwrap();
+
+    let fake_fzf = bin_dir.join("fzf");
+    std::fs::write(
+        &fake_fzf,
+        "#!/bin/sh\nprintf 'EDITOR=%s\\nRAW=%s\\n' \"$RGI_EDITOR\" \"$RGI_PREVIEW_RAW\"\nfor a in \"$@\"; do printf 'ARG:%s\\n' \"$a\"; done\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&fake_fzf, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let fake_rg = bin_dir.join("rg");
+    std::fs::write(&fake_rg, "#!/bin/sh\nexit 0\n").unwrap();
+    std::fs::set_permissions(&fake_rg, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let gitconfig = dir.path().join("gitconfig");
+    std::fs::write(
+        &gitconfig,
+        r#"[delta]
+    features = base
+    rgi-preview-window = down,40%
+    rgi-editor = vim
+[delta "base"]
+    rgi-preview-window = left,30%
+[delta "rgi"]
+    rgi-preview-window = right,55%,~3
+    rgi-editor = zed
+    rgi-alt-editor = helix
+    rgi-fzf-opts = --border=rounded
+    rgi-preview-raw = true
+"#,
+    )
+    .unwrap();
+
+    let path = match std::env::var_os("PATH") {
+        Some(existing) => {
+            let mut paths = vec![bin_dir];
+            paths.extend(std::env::split_paths(&existing));
+            std::env::join_paths(paths).unwrap()
+        }
+        None => bin_dir.into_os_string(),
+    };
+
+    let out = delta()
+        .args(["rgi"])
+        .env("GIT_CONFIG_GLOBAL", &gitconfig)
+        .env("PATH", path)
+        .env_remove("RGI_EDITOR")
+        .env_remove("RGI_ALT_EDITOR")
+        .env_remove("RGI_PREVIEW_WINDOW")
+        .env_remove("RGI_PREVIEW_RAW")
+        .env_remove("RGI_FZF_OPTS")
+        .output()
+        .unwrap();
+
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        stdout.contains("ARG:right,55%,~3\n"),
+        "expected [delta \"rgi\"] rgi-preview-window to override [delta] and [delta \"base\"]:\n{}",
+        stdout
+    );
+    assert!(
+        stdout.contains("EDITOR=zed\n"),
+        "expected [delta \"rgi\"] rgi-editor to set RGI_EDITOR:\n{}",
+        stdout
+    );
+    assert!(
+        stdout.contains("RAW=1\n"),
+        "expected [delta \"rgi\"] rgi-preview-raw to set RGI_PREVIEW_RAW=1:\n{}",
+        stdout
+    );
+    assert!(
+        stdout.contains("ARG:--border=rounded\n"),
+        "expected [delta \"rgi\"] rgi-fzf-opts to be appended to fzf args:\n{}",
+        stdout
+    );
+    assert!(
+        stdout.contains("_open {1} {2} helix"),
+        "expected [delta \"rgi\"] rgi-alt-editor in alt-enter binding:\n{}",
+        stdout
+    );
+    assert!(
+        stdout.contains("DELTA_FEATURES=+rgi"),
+        "expected DELTA_FEATURES=+rgi on delta grep formatter:\n{}",
+        stdout
+    );
+}
