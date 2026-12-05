@@ -1539,6 +1539,25 @@ impl Opt {
         )
     }
 
+    pub fn from_iter_and_git_config_for_cat<I>(
+        env: &DeltaEnv,
+        iter: I,
+        git_config: Option<GitConfig>,
+    ) -> Self
+    where
+        I: IntoIterator,
+        I::Item: Into<OsString> + Clone,
+    {
+        let assets = utils::bat::assets::load_highlighting_assets();
+        Self::from_clap_and_git_config(
+            env,
+            Self::command().get_matches_from(iter),
+            git_config,
+            assets,
+            true,
+        )
+    }
+
     #[cfg(feature = "rgi")]
     pub fn for_rgi(env: &DeltaEnv) -> Self {
         let arg_matches = Self::command().get_matches_from(["delta"]);
