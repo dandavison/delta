@@ -999,6 +999,14 @@ mod tests {
         assert!(dark.contains("48;5;235"), "{:?}", dark);
     }
 
+    #[test]
+    fn tell_gitu_about_delta_sets_cat_enabled_features() {
+        let mut config = configure("");
+        let opt = options_with("");
+        tell_gitu_about_delta(&mut config, &opt);
+        assert!(config.general.diff_renderer.cat_enabled_features.is_set());
+    }
+
     fn configure(toml: &str) -> Config {
         let path = config_file(toml);
         let mut config = config::init_config(Some(path.clone())).unwrap();
