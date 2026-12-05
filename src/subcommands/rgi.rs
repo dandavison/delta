@@ -26,9 +26,14 @@ pub fn main(args: impl IntoIterator<Item = OsString>) -> i32 {
             .git_config
             .as_ref()
             .is_some_and(|gc| gc.has_feature("rgi"));
+        let editor = opt
+            .rgi_editor
+            .filter(|s| !s.is_empty())
+            .or_else(|| std::env::var("RGI_EDITOR").ok().filter(|s| !s.is_empty()))
+            .or_else(|| Some("delta".to_string()));
         let options = rgi::Options {
             preview_window: opt.rgi_preview_window,
-            editor: opt.rgi_editor,
+            editor,
             alt_editor: opt.rgi_alt_editor,
             fzf_opts: opt.rgi_fzf_opts,
             preview_raw: if opt.rgi_preview_raw {
