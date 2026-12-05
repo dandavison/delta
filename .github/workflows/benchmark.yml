@@ -1,0 +1,194 @@
+# Times released versions of delta on Linux, macOS and Windows: run directly, through cmd and
+# git on Windows, and as lazygit's diff renderer. Each job writes its results to the run's
+# summary. Run it from the Actions tab, or with:
+#   gh workflow run benchmark.yml -f delta-versions="0.20.1 0.23.0"
+name: Benchmark
+
+on:
+  workflow_dispatch:
+    inputs:
+      delta-versions:
+        description: Released delta versions to compare, separated by spaces
+        default: 0.19.2 0.20.1 0.21.1 0.23.0
+      lazygit-version:
+        description: Released lazygit version to drive
+        default: v0.66.3
+  pull_request:
+    paths:
+      - .github/workflows/benchmark.yml
+      - .github/benchmark/**
+
+env:
+  DELTA_VERSIONS: ${{ inputs.delta-versions || '0.19.2 0.20.1 0.21.1 0.23.0' }}
+  LAZYGIT_VERSION: ${{ inputs.lazygit-version || 'v0.66.3' }}
+  HYPERFINE_VERSION: v1.19.0
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  direct:
+    name: delta run directly (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            hyperfine: x86_64-unknown-linux-gnu.tar.gz
+          - os: macos-latest
+            hyperfine: aarch64-apple-darwin.tar.gz
+          - os: windows-latest
+            hyperfine: x86_64-pc-windows-msvc.zip
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Install hyperfine
+        run: |
+          cd "$RUNNER_TEMP"
+          name="hyperfine-$HYPERFINE_VERSION-${{ matrix.hyperfine }}"
+          gh release download "$HYPERFINE_VERSION" -R sharkdp/hyperfine -p "$name"
+          case "$name" in *.zip) unzip -q "$name" ;; *) tar xzf "$name" ;; esac
+          dir="${name%.tar.gz}"
+          echo "$RUNNER_TEMP/${dir%.zip}" >> "$GITHUB_PATH"
+      - name: Download delta
+        run: .github/benchmark/download-delta "$RUNNER_TEMP/delta" $DELTA_VERSIONS
+      - name: Benchmark
+        run: |
+          # hyperfine -N splits commands like a shell, so Windows paths need forward slashes.
+          T=$(cygpath -m "$RUNNER_TEMP" 2> /dev/null || echo "$RUNNER_TEMP")
+          git show 487512e5 > "$T/small.diff"
+          git diff 0.20.1 0.21.1 -- src > "$T/large.diff"
+          bench() {
+            title="$1" input="$2"
+            shift 2
+            cmds=()
+            for v in $DELTA_VERSIONS; do cmds+=(-n "$v" "$T/delta/$v/delta $*"); done
+            hyperfine -N --warmup 3 --runs 20 --input "$input" --export-markdown md.tmp "${cmds[@]}"
+            { echo "### $title"; cat md.tmp; } >> "$GITHUB_STEP_SUMMARY"
+          }
+          bench "delta --version" "$T/small.diff" --version
+          bench "a 140-line diff" "$T/small.diff" --paging=never
+          bench "a 140-line diff, --dark" "$T/small.diff" --paging=never --dark
+          bench "a 7000-line diff, --dark" "$T/large.diff" --paging=never --dark
+
+  windows-cmd:
+    name: delta run through cmd, git and a pseudo console (windows-latest)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@v6
+      - name: Install hyperfine
+        run: |
+          cd "$RUNNER_TEMP"
+          name="hyperfine-$HYPERFINE_VERSION-x86_64-pc-windows-msvc"
+          gh release download "$HYPERFINE_VERSION" -R sharkdp/hyperfine -p "$name.zip"
+          unzip -q "$name.zip"
+          echo "$RUNNER_TEMP/$name" >> "$GITHUB_PATH"
+      - name: Download delta
+        run: .github/benchmark/download-delta "$RUNNER_TEMP/delta" $DELTA_VERSIONS
+      - name: Write cmd scripts
+        run: |
+          T=$(cygpath -w "$RUNNER_TEMP")
+          W=$(cygpath -w "$GITHUB_WORKSPACE")
+          git show 487512e5 > "$RUNNER_TEMP/small.diff"
+          mkdir -p "$RUNNER_TEMP/cmds"
+          for v in $DELTA_VERSIONS; do
+            d="$T\\delta\\$v\\delta.exe"
+            c="$RUNNER_TEMP/cmds/$v"
+            printf '@cd /d %s\r\n@%s --version\r\n' "$W" "$d" > "$c-version.cmd"
+            printf '@cd /d %s\r\n@type %s\\small.diff | %s --paging=never\r\n' "$W" "$T" "$d" > "$c-type.cmd"
+            printf '@cd /d %s\r\n@git diff --color=always 487512e5~ 487512e5 | %s --paging=never\r\n' "$W" "$d" > "$c-gitdiff.cmd"
+            printf '@cd /d %s\r\n@git diff --color=always 487512e5~ 487512e5 | %s --dark --paging=never\r\n' "$W" "$d" > "$c-gitdiff-dark.cmd"
+            printf '@cd /d %s\r\n@git -c "core.pager=%s --paging=never" -p show 487512e5\r\n' "$W" "${d//\\//}" > "$c-gitpager.cmd"
+          done
+          # Check that the scripts run delta.
+          for f in "$RUNNER_TEMP"/cmds/*.cmd; do
+            out=$(cmd //c "$(cygpath -w "$f")" 2>&1)
+            if [ -z "$out" ] || echo "$out" | grep -q "not recognized"; then
+              echo "$f failed: $out" >&2
+              exit 1
+            fi
+          done
+      - name: Benchmark through cmd and git
+        run: |
+          C=$(cygpath -m "$RUNNER_TEMP/cmds")
+          first="${DELTA_VERSIONS%% *}"
+          for case in version type gitdiff gitdiff-dark gitpager; do
+            cmds=()
+            for v in $DELTA_VERSIONS; do cmds+=(-n "$v" "cmd.exe /c $C/$v-$case.cmd"); done
+            hyperfine -N --warmup 3 --runs 15 --export-markdown md.tmp "${cmds[@]}"
+            { echo "### cmd: $(sed -n 2p "$C/$first-$case.cmd" | tr -d '@\r')"; cat md.tmp; } >> "$GITHUB_STEP_SUMMARY"
+          done
+      - name: Benchmark in a pseudo console
+        run: |
+          C=$(cygpath -m "$RUNNER_TEMP/cmds")
+          args=()
+          for v in $DELTA_VERSIONS; do
+            for case in version type gitdiff gitdiff-dark gitpager; do
+              args+=("$v $case=cmd.exe /c $C/$v-$case.cmd")
+            done
+          done
+          echo "### The cmd scripts above, in a pseudo console" >> "$GITHUB_STEP_SUMMARY"
+          uv run --script .github/benchmark/time-in-pty 10 "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  lazygit:
+    name: delta as lazygit's diff renderer (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            lazygit: linux_x86_64.tar.gz
+          - os: macos-latest
+            lazygit: darwin_arm64.tar.gz
+          - os: windows-latest
+            lazygit: windows_x86_64.zip
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Download lazygit
+        run: |
+          mkdir -p "$RUNNER_TEMP/lazygit"
+          cd "$RUNNER_TEMP/lazygit"
+          name="lazygit_${LAZYGIT_VERSION#v}_${{ matrix.lazygit }}"
+          gh release download "$LAZYGIT_VERSION" -R jesseduffield/lazygit -p "$name"
+          case "$name" in *.zip) unzip -q "$name" ;; *) tar xzf "$name" ;; esac
+      - name: Download delta
+        run: .github/benchmark/download-delta "$RUNNER_TEMP/delta" $DELTA_VERSIONS
+      - name: Benchmark
+        run: |
+          # git runs the diff renderer with sh, so Windows paths need forward slashes.
+          T=$(cygpath -m "$RUNNER_TEMP" 2> /dev/null || echo "$RUNNER_TEMP")
+          lazygit="$T/lazygit/lazygit"
+          if [ -e "$lazygit.exe" ]; then lazygit="$lazygit.exe"; fi
+          drive() { uv run --script .github/benchmark/drive-lazygit --lazygit "$lazygit" "$@"; }
+          for panel in files commits; do
+            case $panel in
+            files) what="8 modified files, whose diffs come from git diff" ;;
+            commits) what="8 commits, whose diffs come from git show and so have a commit (C) record" ;;
+            esac
+            {
+              echo "### lazygit $LAZYGIT_VERSION, $panel panel: time until a diff is drawn"
+              echo "Moving through $what, with j and k. Times in ms."
+              echo
+              echo "| diff renderer | first diff | mean | median | max |"
+              echo "|:---|---:|---:|---:|---:|"
+            } >> "$GITHUB_STEP_SUMMARY"
+            drive --panel $panel --renderer raw --label "lazygit's own" | tee -a "$GITHUB_STEP_SUMMARY"
+            for v in $DELTA_VERSIONS; do
+              drive --panel $panel --renderer "$T/delta/$v/delta --paging=never" --label "delta $v" | tee -a "$GITHUB_STEP_SUMMARY"
+              drive --panel $panel --renderer "$T/delta/$v/delta --dark --paging=never" --label "delta $v --dark" | tee -a "$GITHUB_STEP_SUMMARY"
+            done
+          done
