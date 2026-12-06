@@ -619,4 +619,111 @@ __path__:  some matching line
             }
         }
     }
+
+    #[test]
+    fn test_github_issue_and_pr_hyperlinks_in_commit_message() {
+        let mut config = make_config_from_args(&["--hyperlinks"]);
+        config.git_config = GitConfig::for_testing();
+
+        let input = "\
+commit a589ff9debaefdd
+Author: Dan Davison <dandavison7@gmail.com>
+Date:   Sat Dec 6 10:00:00 2026 -0500
+
+    delta rgi (#2397)
+
+    Fixes #42, #99 and rust-lang/rust#12345.
+    Ignore #0 #000 #123abc &#123; ##123 https://example.com/page#123 https://example.com/#123 https://github.com/a/b#123.
+
+diff --git a/src/foo.rs b/src/foo.rs
+index 1111111..2222222 100644
+--- a/src/foo.rs
++++ b/src/foo.rs
+@@ -1 +1 @@
+-let x = 1;
++let x = 2; // Fixes #999
+Submodule sub 1111111..2222222:
+  > Submodule fix (#888)
+";
+        let output = integration_test_utils::run_delta(input, &config);
+
+        assert!(output.contains(&format_osc8_hyperlink(
+            "https://github.com/dandavison/delta/issues/2397",
+            "#2397"
+        )));
+        assert!(output.contains(&format_osc8_hyperlink(
+            "https://github.com/dandavison/delta/issues/42",
+            "#42"
+        )));
+        assert!(output.contains(&format_osc8_hyperlink(
+            "https://github.com/dandavison/delta/issues/99",
+            "#99"
+        )));
+        assert!(output.contains(&format_osc8_hyperlink(
+            "https://github.com/rust-lang/rust/issues/12345",
+            "rust-lang/rust#12345"
+        )));
+        // False positives and non-commit-message lines must not be linked.
+        assert!(!output.contains("/issues/0"));
+        assert!(!output.contains("/issues/000"));
+        assert!(!output.contains("/issues/123"));
+        assert!(!output.contains("/issues/999"));
+        assert!(!output.contains("/issues/888"));
+    }
+
+    #[test]
+    fn test_github_issue_and_pr_hyperlinks_in_oneline_log() {
+        let mut config = make_config_from_args(&["--hyperlinks"]);
+        config.git_config = GitConfig::for_testing();
+
+        let input = "\
+2d54add3 delta rgi (#2397)
+\x1b[33m#42\x1b[0m leading colored issue
+Already \x1b]8;;https://example.com\x1b\\#77\x1b]8;;\x1b\\ linked
+";
+        let output = integration_test_utils::run_delta(input, &config);
+
+        assert!(output.contains(&format_osc8_hyperlink(
+            "https://github.com/dandavison/delta/commit/2d54add3",
+            "2d54add3"
+        )));
+        assert!(output.contains(&format_osc8_hyperlink(
+            "https://github.com/dandavison/delta/issues/2397",
+            "#2397"
+        )));
+        assert!(output.contains(&format!(
+            "\x1b[33m{}\x1b[0m leading colored issue",
+            format_osc8_hyperlink("https://github.com/dandavison/delta/issues/42", "#42")
+        )));
+        assert!(!output.contains("/issues/77"));
+    }
+
+    #[test]
+    fn test_github_issue_and_pr_hyperlinks_in_styled_commit_header() {
+        let mut config = make_config_from_args(&["--hyperlinks", "--commit-style", "blue"]);
+        config.git_config = GitConfig::for_testing();
+
+        let input = "commit a589ff9debaefdd Fix bug (#2397)\n";
+        let output = integration_test_utils::run_delta(input, &config);
+
+        assert!(output.contains(&format_osc8_hyperlink(
+            "https://github.com/dandavison/delta/commit/a589ff9debaefdd",
+            "a589ff9debaefdd"
+        )));
+        assert!(output.contains(&format_osc8_hyperlink(
+            "https://github.com/dandavison/delta/issues/2397",
+            "#2397"
+        )));
+    }
+
+    #[test]
+    fn test_no_github_issue_hyperlinks_when_hyperlinks_disabled() {
+        let mut config = make_config_from_args(&[]);
+        config.git_config = GitConfig::for_testing();
+
+        let input = "2d54add3 delta rgi (#2397)\n";
+        let output = integration_test_utils::run_delta(input, &config);
+
+        assert!(!output.contains("\x1b]8;"));
+    }
 }
