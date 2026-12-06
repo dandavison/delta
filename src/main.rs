@@ -189,6 +189,21 @@ pub fn run_app(
     let color_mode = opt.computed.color_mode;
     let config = config::Config::from(opt);
 
+    // Build the diff command before spawning the pager so errors (e.g. broken symlinks or
+    // invalid --diff-args) exit immediately without opening an empty pager.
+    let action = match call {
+        Call::Cat(_, cat_args) => Err(cat_args),
+        Call::DeltaDiff(_, minus, plus) => {
+            match subcommands::diff::build_diff_cmd(&minus, &plus, &config) {
+                Err(code) => return Ok(code),
+                Ok(val) => Ok(val),
+            }
+        }
+        Call::SubCommand(_, subcmd) => Ok(subcmd),
+        Call::Delta(_) => Ok(SubCommand::none()),
+        Call::Help(_) | Call::Version(_) => delta_unreachable("handled earlier"),
+    };
+
     // The following block structure is because of `writer` and related lifetimes:
     let pager_cfg = (&config).into();
     let paging_mode = if capture_output.is_some() {
@@ -204,33 +219,24 @@ pub fn run_app(
         output_type.handle().unwrap()
     };
 
-    if let Call::Cat(_, cat_args) = call {
-        return match subcommands::cat::run(
-            &cat_args,
-            &config,
-            render_markdown_enabled,
-            color_mode,
-            writer,
-        ) {
-            Ok(code) => Ok(code),
-            Err(error) if error.kind() == ErrorKind::BrokenPipe => Ok(0),
-            Err(error) => {
-                eprintln!("{error}");
-                Ok(config.error_exit_code)
-            }
-        };
-    }
-
-    let subcmd = match call {
-        Call::DeltaDiff(_, minus, plus) => {
-            match subcommands::diff::build_diff_cmd(&minus, &plus, &config) {
-                Err(code) => return Ok(code),
-                Ok(val) => val,
-            }
+    let subcmd = match action {
+        Err(cat_args) => {
+            return match subcommands::cat::run(
+                &cat_args,
+                &config,
+                render_markdown_enabled,
+                color_mode,
+                writer,
+            ) {
+                Ok(code) => Ok(code),
+                Err(error) if error.kind() == ErrorKind::BrokenPipe => Ok(0),
+                Err(error) => {
+                    eprintln!("{error}");
+                    Ok(config.error_exit_code)
+                }
+            };
         }
-        Call::SubCommand(_, subcmd) => subcmd,
-        Call::Delta(_) => SubCommand::none(),
-        Call::Cat(_, _) | Call::Help(_) | Call::Version(_) => delta_unreachable("handled earlier"),
+        Ok(subcmd) => subcmd,
     };
 
     if subcmd.is_none() {
