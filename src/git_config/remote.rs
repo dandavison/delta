@@ -32,6 +32,30 @@ impl GitRemoteRepo {
         }
     }
 
+    pub fn supports_issue_urls(&self) -> bool {
+        !matches!(self, Self::SourceHut { .. })
+    }
+
+    /// Format an issue/PR URL for this remote (or `repo_slug` for cross-repo references on the
+    /// same host). GitHub and Codeberg redirect `/issues/{number}` to pull requests automatically.
+    pub fn format_issue_url(&self, repo_slug: Option<&str>, number: &str) -> Option<String> {
+        match self {
+            Self::GitHub { slug } => Some(format!(
+                "https://github.com/{}/issues/{number}",
+                repo_slug.unwrap_or(slug)
+            )),
+            Self::GitLab { slug } => Some(format!(
+                "https://gitlab.com/{}/-/issues/{number}",
+                repo_slug.unwrap_or(slug)
+            )),
+            Self::Codeberg { slug } => Some(format!(
+                "https://codeberg.org/{}/issues/{number}",
+                repo_slug.unwrap_or(slug)
+            )),
+            Self::SourceHut { .. } => None,
+        }
+    }
+
     #[cfg(test)]
     pub fn for_testing() -> Option<GitRemoteRepo> {
         Some(GitRemoteRepo::GitHub {
@@ -291,5 +315,48 @@ mod tests {
             repo.format_commit_url(commit_hash),
             format!("https://codeberg.org/dnkl/foot/commit/{commit_hash}")
         )
+    }
+
+    #[test]
+    fn test_format_issue_urls() {
+        let github = GitRemoteRepo::GitHub {
+            slug: "dandavison/delta".to_string(),
+        };
+        assert_eq!(
+            github.format_issue_url(None, "2397").as_deref(),
+            Some("https://github.com/dandavison/delta/issues/2397")
+        );
+        assert_eq!(
+            github
+                .format_issue_url(Some("rust-lang/rust"), "12345")
+                .as_deref(),
+            Some("https://github.com/rust-lang/rust/issues/12345")
+        );
+
+        let gitlab = GitRemoteRepo::GitLab {
+            slug: "proj/grp/repo".to_string(),
+        };
+        assert_eq!(
+            gitlab.format_issue_url(None, "42").as_deref(),
+            Some("https://gitlab.com/proj/grp/repo/-/issues/42")
+        );
+        assert_eq!(
+            gitlab.format_issue_url(Some("other/repo"), "7").as_deref(),
+            Some("https://gitlab.com/other/repo/-/issues/7")
+        );
+
+        let codeberg = GitRemoteRepo::Codeberg {
+            slug: "dnkl/foot".to_string(),
+        };
+        assert_eq!(
+            codeberg.format_issue_url(None, "99").as_deref(),
+            Some("https://codeberg.org/dnkl/foot/issues/99")
+        );
+
+        let sourcehut = GitRemoteRepo::SourceHut {
+            slug: "~someuser/somerepo".to_string(),
+        };
+        assert!(!sourcehut.supports_issue_urls());
+        assert_eq!(sourcehut.format_issue_url(None, "1"), None);
     }
 }

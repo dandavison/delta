@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 use std::collections::{HashMap, VecDeque};
-use std::io::{self, BufRead, IsTerminal, Write};
+use std::io::{BufRead, Write};
 
 use bytelines::ByteLines;
 
@@ -299,11 +299,12 @@ impl<'a> StateMachine<'a> {
             self.write_color_only_header_row(row.as_bytes())?;
             return Ok(true);
         }
-        writeln!(
-            self.painter.writer,
-            "{}",
+        let formatted = if matches!(self.state, State::CommitMeta | State::Unknown) {
+            format_commit_message_line(&self.raw_line, self.config)
+        } else {
             format_raw_line(&self.raw_line, self.config)
-        )?;
+        };
+        writeln!(self.painter.writer, "{}", formatted)?;
         let handled_line = true;
         Ok(handled_line)
     }
@@ -373,11 +374,19 @@ where
     has_minus && has_plus
 }
 
-/// If output is going to a tty, emit hyperlinks if requested.
-// Although raw output should basically be emitted unaltered, we do this.
+/// Emit commit hyperlinks on raw/unhandled lines if requested.
 pub fn format_raw_line<'a>(line: &'a str, config: &Config) -> Cow<'a, str> {
-    if config.hyperlinks && io::stdout().is_terminal() {
+    if config.hyperlinks {
         features::hyperlinks::format_commit_line_with_osc8_commit_hyperlink(line, config)
+    } else {
+        Cow::from(line)
+    }
+}
+
+/// Emit commit and issue/PR hyperlinks on commit message and log lines if requested.
+fn format_commit_message_line<'a>(line: &'a str, config: &Config) -> Cow<'a, str> {
+    if config.hyperlinks {
+        features::hyperlinks::format_commit_message_line_with_osc8_hyperlinks(line, config)
     } else {
         Cow::from(line)
     }

@@ -8,7 +8,7 @@ use itertools::Itertools;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
-use iterator::{AnsiElementIterator, Element};
+pub(crate) use iterator::{AnsiElementIterator, Element};
 
 pub const ANSI_CSI_CLEAR_TO_EOL: &str = "\x1b[0K";
 pub const ANSI_CSI_CLEAR_TO_BOL: &str = "\x1b[1K";
@@ -17,6 +17,16 @@ pub const ANSI_SGR_RESET: &str = "\x1b[0m";
 pub const ANSI_SGR_REVERSE: &str = "\x1b[7m";
 pub const ANSI_SGR_UNDERLINE: &str = "\x1b[4m";
 pub const OSC8_HYPERLINK_END: &str = "\x1b]8;;\x1b\\";
+
+/// If `osc_sequence` is an OSC 8 hyperlink sequence (`\x1b]8;params;uri...`), return its URI
+/// (empty string for a hyperlink close sequence).
+pub(crate) fn osc8_hyperlink_uri(osc_sequence: &str) -> Option<&str> {
+    let params_and_uri = osc_sequence
+        .strip_prefix("\x1b]8;")?
+        .trim_end_matches(['\x1b', '\x07']);
+    let (_, uri) = params_and_uri.split_once(';')?;
+    Some(uri)
+}
 
 pub fn strip_ansi_codes(s: &str) -> String {
     strip_ansi_codes_from_strings_iterator(ansi_strings_iterator(s))
@@ -155,13 +165,15 @@ pub fn wrap_str(s: &str, display_width: usize) -> Vec<String> {
             }
             Element::Osc(i, j) => {
                 let sequence = &s[i..j];
-                if let Some(params_and_uri) = sequence.strip_prefix("\x1b]8;") {
-                    let params_and_uri = params_and_uri.trim_end_matches(['\x1b', '\x07']);
-                    match params_and_uri.split_once(';') {
-                        Some((_, uri)) if !uri.is_empty() => {
-                            active_hyperlink = format!("\x1b]8;{params_and_uri}\x1b\\");
-                        }
-                        _ => active_hyperlink.clear(),
+                if let Some(uri) = osc8_hyperlink_uri(sequence) {
+                    if !uri.is_empty() {
+                        let params_and_uri = sequence
+                            .strip_prefix("\x1b]8;")
+                            .unwrap()
+                            .trim_end_matches(['\x1b', '\x07']);
+                        active_hyperlink = format!("\x1b]8;{params_and_uri}\x1b\\");
+                    } else {
+                        active_hyperlink.clear();
                     }
                 }
                 line.push_str(sequence);

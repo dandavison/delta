@@ -4,6 +4,7 @@ use std::path::Path;
 use lazy_static::lazy_static;
 use regex::{Match, Matches, Regex};
 
+use crate::ansi::{osc8_hyperlink_uri, AnsiElementIterator, Element};
 use crate::config::Config;
 use crate::features::OptionValueFunction;
 
@@ -81,6 +82,202 @@ pub fn format_commit_line_with_osc8_commit_hyperlink<'a>(
         }
     }
     Cow::from(line)
+}
+
+/// Format commit hashes and `#123` / `owner/repo#123` issue and PR references as OSC 8 hyperlinks.
+pub fn format_commit_message_line_with_osc8_hyperlinks<'a>(
+    line: &'a str,
+    config: &Config,
+) -> Cow<'a, str> {
+    let line = format_commit_line_with_osc8_commit_hyperlink(line, config);
+    match line {
+        Cow::Borrowed(s) => format_issue_hyperlinks(s, config),
+        Cow::Owned(s) => match format_issue_hyperlinks(&s, config) {
+            Cow::Borrowed(_) => Cow::Owned(s),
+            Cow::Owned(linked) => Cow::Owned(linked),
+        },
+    }
+}
+
+const MAX_ISSUE_HYPERLINKS_PER_LINE: usize = 32;
+
+/// Link `#123` and `owner/repo#123` references using the configured remote's issue URL format.
+/// Skips ANSI escape sequences and existing OSC 8 hyperlinks.
+fn format_issue_hyperlinks<'a>(line: &'a str, config: &Config) -> Cow<'a, str> {
+    let Some(repo) = config
+        .git_config()
+        .and_then(|gc| gc.get_remote_url().as_ref())
+    else {
+        return Cow::Borrowed(line);
+    };
+    if !repo.supports_issue_urls() || !line.contains('#') {
+        return Cow::Borrowed(line);
+    }
+
+    let mut in_osc8_link = false;
+    let mut prev_visible_char: Option<char> = None;
+    let mut result: Option<String> = None;
+    let mut copied_up_to = 0;
+    let mut matches_found = 0;
+
+    for element in AnsiElementIterator::new(line) {
+        match element {
+            Element::Osc(start, end) => {
+                if let Some(uri) = osc8_hyperlink_uri(&line[start..end]) {
+                    in_osc8_link = !uri.is_empty();
+                }
+            }
+            Element::Text(seg_start, seg_end) => {
+                let seg = &line[seg_start..seg_end];
+                if !in_osc8_link
+                    && matches_found < MAX_ISSUE_HYPERLINKS_PER_LINE
+                    && seg.contains('#')
+                {
+                    let mut search_from = 0;
+                    let mut min_prefix_start = 0;
+                    while matches_found < MAX_ISSUE_HYPERLINKS_PER_LINE {
+                        let Some(rel_hash) = seg[search_from..].find('#') else {
+                            break;
+                        };
+                        let hash_idx = search_from + rel_hash;
+                        let num_len = parse_positive_issue_number_len(&seg[hash_idx + 1..]);
+                        if num_len == 0 {
+                            search_from = hash_idx + 1;
+                            continue;
+                        }
+                        let num_end = hash_idx + 1 + num_len;
+                        let number = &seg[hash_idx + 1..num_end];
+
+                        let (match_start, cross_slug) = if let Some((owner_start, slug)) =
+                            find_cross_repo_prefix(seg, hash_idx, min_prefix_start, prev_visible_char)
+                        {
+                            (owner_start, Some(slug))
+                        } else {
+                            let prev_char =
+                                seg[..hash_idx].chars().next_back().or(prev_visible_char);
+                            if !is_valid_bare_issue_boundary(prev_char) {
+                                search_from = num_end;
+                                continue;
+                            }
+                            (hash_idx, None)
+                        };
+
+                        if let Some(url) = repo.format_issue_url(cross_slug, number) {
+                            let abs_start = seg_start + match_start;
+                            let abs_end = seg_start + num_end;
+                            let out =
+                                result.get_or_insert_with(|| String::with_capacity(line.len() + 64));
+                            out.push_str(&line[copied_up_to..abs_start]);
+                            out.push_str(&format_osc8_hyperlink(&url, &line[abs_start..abs_end]));
+                            copied_up_to = abs_end;
+                            matches_found += 1;
+                        }
+                        search_from = num_end;
+                        min_prefix_start = num_end;
+                    }
+                }
+                if let Some(last_ch) = seg.chars().next_back() {
+                    prev_visible_char = Some(last_ch);
+                }
+            }
+            Element::Sgr(..) | Element::Csi(..) | Element::Esc(..) => {}
+        }
+    }
+
+    match result {
+        Some(mut out) => {
+            out.push_str(&line[copied_up_to..]);
+            Cow::Owned(out)
+        }
+        None => Cow::Borrowed(line),
+    }
+}
+
+fn parse_positive_issue_number_len(s: &str) -> usize {
+    let bytes = s.as_bytes();
+    if bytes.is_empty() || !matches!(bytes[0], b'1'..=b'9') {
+        return 0;
+    }
+    let mut n = 1;
+    while n < bytes.len() && bytes[n].is_ascii_digit() {
+        n += 1;
+    }
+    if let Some(next_ch) = s[n..].chars().next() {
+        if next_ch.is_alphanumeric() || next_ch == '_' {
+            return 0;
+        }
+    }
+    n
+}
+
+fn is_valid_bare_issue_boundary(prev: Option<char>) -> bool {
+    match prev {
+        None => true,
+        Some(c) => !c.is_alphanumeric() && !matches!(c, '_' | '#' | '&' | '/'),
+    }
+}
+
+fn is_valid_cross_repo_boundary(prev: Option<char>) -> bool {
+    match prev {
+        None => true,
+        Some(c) => {
+            !c.is_alphanumeric() && !matches!(c, '_' | '/' | ':' | '.' | '-' | '#' | '&')
+        }
+    }
+}
+
+/// If `seg[min_start..hash_idx]` ends with a valid GitHub `owner/repo` at a clean boundary,
+/// return `(owner_start, "owner/repo")`.
+fn find_cross_repo_prefix<'a>(
+    seg: &'a str,
+    hash_idx: usize,
+    min_start: usize,
+    prev_visible_char: Option<char>,
+) -> Option<(usize, &'a str)> {
+    let bytes = seg.as_bytes();
+    let mut repo_start = hash_idx;
+    while repo_start > min_start
+        && (bytes[repo_start - 1].is_ascii_alphanumeric()
+            || matches!(bytes[repo_start - 1], b'.' | b'_' | b'-'))
+    {
+        repo_start -= 1;
+    }
+    let repo = &seg[repo_start..hash_idx];
+    if repo.is_empty()
+        || repo == "."
+        || repo == ".."
+        || !repo.bytes().any(|b| b.is_ascii_alphanumeric())
+    {
+        return None;
+    }
+    if repo_start <= min_start || bytes[repo_start - 1] != b'/' {
+        return None;
+    }
+    let slash_idx = repo_start - 1;
+    let mut owner_start = slash_idx;
+    while owner_start > min_start
+        && (bytes[owner_start - 1].is_ascii_alphanumeric() || bytes[owner_start - 1] == b'-')
+    {
+        owner_start -= 1;
+    }
+    let owner = &seg[owner_start..slash_idx];
+    if owner.is_empty()
+        || owner.len() > 39
+        || !owner.as_bytes()[0].is_ascii_alphanumeric()
+        || !owner.as_bytes()[owner.len() - 1].is_ascii_alphanumeric()
+        || owner.contains("--")
+    {
+        return None;
+    }
+    let prev_char = if owner_start > 0 {
+        seg[..owner_start].chars().next_back()
+    } else {
+        prev_visible_char
+    };
+    if !is_valid_cross_repo_boundary(prev_char) {
+        return None;
+    }
+    Some((owner_start, &seg[owner_start..hash_idx]))
 }
 
 /// Create a file hyperlink, displaying `text`.
@@ -664,11 +861,11 @@ Submodule sub 1111111..2222222:
             "rust-lang/rust#12345"
         )));
         // False positives and non-commit-message lines must not be linked.
-        assert!(!output.contains("/issues/0"));
-        assert!(!output.contains("/issues/000"));
-        assert!(!output.contains("/issues/123"));
-        assert!(!output.contains("/issues/999"));
-        assert!(!output.contains("/issues/888"));
+        assert!(!output.contains("/issues/0\x1b"));
+        assert!(!output.contains("/issues/000\x1b"));
+        assert!(!output.contains("/issues/123\x1b"));
+        assert!(!output.contains("/issues/999\x1b"));
+        assert!(!output.contains("/issues/888\x1b"));
     }
 
     #[test]
