@@ -421,18 +421,25 @@ fn parse_diff_header_line(line: &str, git_diff_name: bool) -> (String, FileEvent
             let file = _parse_file_path(&line[offset..], git_diff_name);
             (file, FileEvent::Change)
         }
-        line if line.starts_with("rename from ") => {
-            (line[12..].to_string(), FileEvent::Rename) // "rename from ".len()
-        }
-        line if line.starts_with("rename to ") => {
-            (line[10..].to_string(), FileEvent::Rename) // "rename to ".len()
-        }
-        line if line.starts_with("copy from ") => {
-            (line[10..].to_string(), FileEvent::Copy) // "copy from ".len()
-        }
-        line if line.starts_with("copy to ") => {
-            (line[8..].to_string(), FileEvent::Copy) // "copy to ".len()
-        }
+        // Git quotes these paths like the ones in `---`/`+++` lines, so remove the
+        // quotes here too: otherwise the paths don't match and the file header is
+        // printed twice.
+        line if line.starts_with("rename from ") => (
+            remove_surrounding_quotes(&line[12..]).to_string(), // "rename from ".len()
+            FileEvent::Rename,
+        ),
+        line if line.starts_with("rename to ") => (
+            remove_surrounding_quotes(&line[10..]).to_string(), // "rename to ".len()
+            FileEvent::Rename,
+        ),
+        line if line.starts_with("copy from ") => (
+            remove_surrounding_quotes(&line[10..]).to_string(), // "copy from ".len()
+            FileEvent::Copy,
+        ),
+        line if line.starts_with("copy to ") => (
+            remove_surrounding_quotes(&line[8..]).to_string(), // "copy to ".len()
+            FileEvent::Copy,
+        ),
         line if line.starts_with("new file mode ") => {
             (line[14..].to_string(), FileEvent::Added) // "new file mode ".len()
         }
@@ -709,6 +716,26 @@ mod tests {
         assert_eq!(
             parse_diff_header_line("rename from with space/file1.el", true),
             ("with space/file1.el".to_string(), FileEvent::Rename)
+        );
+    }
+
+    #[test]
+    fn test_get_file_path_from_git_diff_header_line_rename_quoted() {
+        assert_eq!(
+            parse_diff_header_line("rename from \"\\303\\274.txt\"", true),
+            ("\\303\\274.txt".to_string(), FileEvent::Rename)
+        );
+        assert_eq!(
+            parse_diff_header_line("rename to \"a\\\"b.txt\"", true),
+            ("a\\\"b.txt".to_string(), FileEvent::Rename)
+        );
+        assert_eq!(
+            parse_diff_header_line("copy from \"\\303\\274.txt\"", true),
+            ("\\303\\274.txt".to_string(), FileEvent::Copy)
+        );
+        assert_eq!(
+            parse_diff_header_line("copy to \"\\303\\266.txt\"", true),
+            ("\\303\\266.txt".to_string(), FileEvent::Copy)
         );
     }
 
