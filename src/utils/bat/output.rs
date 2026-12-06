@@ -260,3 +260,30 @@ delta is not an appropriate value for $PAGER \
         None
     }
 }
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_pager_args_are_appended_to_pager_command() {
+        let out = std::env::temp_dir().join(format!("delta-pager-args-{}", std::process::id()));
+        // `sh -c SCRIPT ARG0 ARG1`: the extra args arrive after the pager command's own args.
+        let config = PagerCfg {
+            pager_args: Some(format!("'{}' extra", out.display())),
+            ..Default::default()
+        };
+        let env = DeltaEnv::default();
+        let pager = Some(r#"sh -c 'cat > "$0"; echo "$1" >> "$0"'"#.to_string());
+        let mut output_type =
+            OutputType::from_mode(&env, PagingMode::Always, pager, &config).unwrap();
+        writeln!(output_type.handle().unwrap(), "data").unwrap();
+        if let OutputType::Pager(ref mut child) = output_type {
+            drop(child.stdin.take());
+        }
+        drop(output_type);
+        let result = std::fs::read_to_string(&out).unwrap();
+        std::fs::remove_file(&out).unwrap();
+        assert_eq!(result, "data\nextra\n");
+    }
+}
