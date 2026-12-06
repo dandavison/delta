@@ -86,7 +86,7 @@ fn resolve_symlink(path: &Path, config: &config::Config) -> Result<PathBuf, i32>
     match std::fs::symlink_metadata(path) {
         Ok(metadata) if metadata.file_type().is_symlink() => {
             let resolved = std::fs::canonicalize(path).map_err(|err| {
-                eprintln!("error: Could not access '{}': {err}", path.display());
+                eprintln!("delta: {}: {err}", path.display());
                 config.error_exit_code
             })?;
             let resolved = strip_verbatim_prefix(resolved);
