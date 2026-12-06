@@ -18,6 +18,7 @@ pub struct PagerCfg {
     pub navigate: bool,
     pub show_themes: bool,
     pub navigate_regex: Option<String>,
+    pub pager_args: Option<String>,
 }
 
 impl From<&config::Config> for PagerCfg {
@@ -26,6 +27,7 @@ impl From<&config::Config> for PagerCfg {
             navigate: cfg.navigate,
             show_themes: cfg.show_themes,
             navigate_regex: cfg.navigate_regex.clone(),
+            pager_args: cfg.pager_args.clone(),
         }
     }
 }
@@ -124,6 +126,9 @@ impl OutputType {
         )
         .context("Could not parse pager command.")?;
 
+        let extra_args = shell_words::split(config.pager_args.as_deref().unwrap_or_default())
+            .context("Could not parse pager-args.")?;
+
         Ok(match pager_cmd.split_first() {
             Some((pager_path, args)) => {
                 let pager_path = PathBuf::from(pager_path);
@@ -143,6 +148,7 @@ impl OutputType {
                 };
                 if let Some(mut process) = process {
                     process
+                        .args(extra_args)
                         .stdin(Stdio::piped())
                         .spawn()
                         .map(OutputType::Pager)
