@@ -2323,29 +2323,50 @@ src/align.rs:71: impl<'a> Alignment<'a> { │
         "###);
     }
 
-    #[test]
-    fn test_non_utf8_line_longer_than_max_syntax_length_followed_by_ansi_sequence() {
-        // https://github.com/dandavison/delta/issues/2316
-        // Delta does not strip ANSI sequences from a line that is not valid UTF-8, and decodes
-        // each invalid byte as the 3-byte U+FFFD.
+    /// A diff whose context line is `context_line`, which need not be valid UTF-8, followed by an
+    /// added line "new line".
+    fn diff_with_context_line(context_line: &[u8]) -> Vec<u8> {
         let mut input = b"diff --git a/file.txt b/file.txt\n\
                           --- a/file.txt\n\
                           +++ b/file.txt\n\
                           @@ -1 +1,2 @@\n "
             .to_vec();
-        input.extend([0xa4; 20]);
-        input.extend(b"\x1b[K\n+new line\n");
-        let config =
-            integration_test_utils::make_config_from_args(&["--max-syntax-highlighting-length=10"]);
-        let mut writer: Vec<u8> = Vec::new();
-        crate::delta::delta(
-            bytelines::ByteLines::new(std::io::BufReader::new(input.as_slice())),
-            &mut writer,
-            &config,
-        )
-        .unwrap();
-        let output = strip_ansi_codes(&String::from_utf8(writer).unwrap());
-        assert!(output.contains(&"\u{FFFD}".repeat(20)), "{}", output);
+        input.extend(context_line);
+        input.extend(b"\n+new line\n");
+        input
+    }
+
+    #[test]
+    fn test_non_utf8_line_longer_than_max_syntax_length_followed_by_ansi_sequence() {
+        // https://github.com/dandavison/delta/issues/2316
+        let mut context_line = vec![0xa4; 20];
+        context_line.extend(b"\x1b[K");
+        let result = DeltaTest::with_args(&["--max-syntax-highlighting-length=10"])
+            .with_input_bytes(&diff_with_context_line(&context_line));
+        // As with valid UTF-8 lines, escape sequences in the input line are not passed through.
+        assert!(!result.raw_output.contains("\x1b[K"));
+        // Each invalid byte is shown as U+FFFD.
+        result.expect_contains(&format!("\n{}\nnew line\n", "\u{FFFD}".repeat(20)));
+    }
+
+    #[test]
+    fn test_non_utf8_line_with_no_max_line_length() {
+        DeltaTest::with_args(&["--max-line-length=0"])
+            .with_input_bytes(&diff_with_context_line(b"\xa4\xa4abc"))
+            .expect_contains("\n\u{FFFD}\u{FFFD}abc\nnew line\n");
+    }
+
+    #[test]
+    fn test_replacement_character_followed_by_ascii() {
+        // `\u{FFFD}J` once made delta's ANSI parser panic
+        // (https://github.com/dandavison/delta/pull/1117). The context line is not valid UTF-8 and
+        // becomes `\u{FFFD}J` when its invalid byte is replaced; the added line contains
+        // `\u{FFFD}J` itself.
+        let mut input = diff_with_context_line(b"\xffJ");
+        input.extend("+\u{FFFD}J\n".as_bytes());
+        DeltaTest::with_args(&[])
+            .with_input_bytes(&input)
+            .expect_contains("\n\u{FFFD}J\nnew line\n\u{FFFD}J\n");
     }
 
     #[test]

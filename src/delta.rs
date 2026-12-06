@@ -15,7 +15,6 @@ use crate::handlers::hunk_header::{AmbiguousDiffMinusCounter, ParsedHunkHeader};
 use crate::handlers::{self, merge_conflict};
 use crate::paint::Painter;
 use crate::style::DecorationStyle;
-use crate::utils;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum State {
@@ -255,22 +254,7 @@ impl<'a> StateMachine<'a> {
     }
 
     fn ingest_line(&mut self, raw_line_bytes: &[u8]) {
-        match String::from_utf8(raw_line_bytes.to_vec()) {
-            Ok(utf8) => self.ingest_line_utf8(utf8),
-            Err(_) => {
-                let raw_line = String::from_utf8_lossy(raw_line_bytes);
-                let truncated_len = utils::round_char_boundary::floor_char_boundary(
-                    &raw_line,
-                    self.config.max_line_length,
-                );
-                self.raw_line = raw_line[..truncated_len].to_string();
-                self.line.clone_from(&self.raw_line);
-            }
-        }
-    }
-
-    fn ingest_line_utf8(&mut self, raw_line: String) {
-        self.raw_line = raw_line;
+        self.raw_line = String::from_utf8_lossy(raw_line_bytes).into_owned();
         // When a file has \r\n line endings, git sometimes adds ANSI escape sequences between the
         // \r and \n, in which case byte_lines does not remove the \r. Remove it now. [EndCRLF]
         // TODO: Limit the number of characters we examine when looking for the \r?
