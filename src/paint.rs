@@ -1303,6 +1303,30 @@ mod superimpose_style_sections {
         }
 
         #[test]
+        fn test_superimpose_style_sections_strips_trailing_newline_and_handles_utf8() {
+            let sections_1 = vec![(*SYNTAX_STYLE, "バー\n")];
+            let sections_2 = vec![
+                (*SYNTAX_HIGHLIGHTED_STYLE, "バ"),
+                (*NON_SYNTAX_HIGHLIGHTED_STYLE, "ー\n"),
+            ];
+            assert_eq!(
+                superimpose_style_sections(&sections_1, &sections_2, true, SyntectStyle::default()),
+                vec![
+                    (*SUPERIMPOSED_STYLE, Cow::Borrowed("バ")),
+                    (*NON_SYNTAX_HIGHLIGHTED_STYLE, Cow::Borrowed("ー")),
+                ]
+            );
+        }
+
+        #[test]
+        #[should_panic(expected = "String mismatch encountered while superimposing style sections")]
+        fn test_superimpose_style_sections_mismatch_panics() {
+            let sections_1 = vec![(*SYNTAX_STYLE, "ab")];
+            let sections_2 = vec![(*SYNTAX_HIGHLIGHTED_STYLE, "ac")];
+            superimpose_style_sections(&sections_1, &sections_2, true, SyntectStyle::default());
+        }
+
+        #[test]
         fn test_explode() {
             let arbitrary = 0;
             assert_eq!(

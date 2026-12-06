@@ -216,7 +216,7 @@ pub fn parse_first_style(s: &str) -> Option<ansi_term::Style> {
 }
 
 pub fn string_starts_with_ansi_style_sequence(s: &str) -> bool {
-    if !s.as_bytes().starts_with(b"\x1b[") {
+    if !matches!(s.as_bytes().first(), Some(0x1b | 0x7f)) {
         return false;
     }
     AnsiElementIterator::new(s)
@@ -328,6 +328,8 @@ mod tests {
             assert_eq!(strip_ansi_codes(s), *s);
         }
         assert_eq!(strip_ansi_codes("\x1b[31mバー\x1b[0m"), "バー");
+        assert_eq!(strip_ansi_codes("a\x7fb"), "a\x7fb");
+        assert_eq!(strip_ansi_codes("a\x00b\tc\nd"), "a\x00b\tc\nd");
     }
 
     #[test]

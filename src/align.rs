@@ -393,6 +393,33 @@ mod tests {
     }
 
     #[test]
+    fn test_workspace_reuse_matches_fresh() {
+        let pairs = [
+            (vec!["", "a", "b", "c"], vec!["", "a", "x", "c"]),
+            (vec!["", "a", "b"], vec!["", "b", "a"]),
+            (
+                vec!["", "k", "i", "t", "t", "e", "n"],
+                vec!["", "s", "i", "t", "t", "i", "n", "g"],
+            ),
+            (vec![""], vec!["", "a", "b"]),
+            (vec!["", "a", "b"], vec![""]),
+        ];
+        let mut ws = AlignWorkspace::new();
+        for (x, y) in &pairs {
+            assert_eq!(
+                ws.coalesced_operations_bounded(x, y, "", MAX_TABLE_CELLS),
+                coalesced_operations(x, y, MAX_TABLE_CELLS).as_slice(),
+            );
+        }
+        for (x, y) in pairs.iter().rev() {
+            assert_eq!(
+                ws.coalesced_operations_bounded(x, y, "", MAX_TABLE_CELLS),
+                coalesced_operations(x, y, MAX_TABLE_CELLS).as_slice(),
+            );
+        }
+    }
+
+    #[test]
     fn test_coalesced_operations_within_budget_are_the_exact_alignment() {
         let x = vec!["", "a", "p", "q", "r", "z"];
         let y = vec!["", "a", "s", "q", "t", "z"];
