@@ -338,5 +338,28 @@ mod main_tests {
             assert_eq!(exit_code, 2);
             assert_eq!(output, "");
         }
+
+        #[test]
+        fn test_diff_broken_symlink_does_not_spawn_pager() {
+            let dir = TempDir::new();
+            let foo = dir.0.join("foo");
+            let broken = dir.0.join("broken");
+            let marker = dir.0.join("pager-was-spawned");
+            fs::write(&foo, "hello\n").unwrap();
+            symlink(dir.0.join("does-not-exist"), &broken).unwrap();
+
+            let pager = format!("touch {}", marker.display());
+            let runargs = vec![
+                OsString::from("--no-gitconfig"),
+                OsString::from("--paging=always"),
+                OsString::from("--pager"),
+                OsString::from(pager),
+                foo.into_os_string(),
+                broken.into_os_string(),
+            ];
+            let exit_code = crate::run_app(runargs, None).unwrap();
+            assert_eq!(exit_code, 2);
+            assert!(!marker.exists(), "pager should not be spawned on error");
+        }
     }
 }
