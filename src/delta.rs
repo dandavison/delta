@@ -255,7 +255,7 @@ impl<'a> StateMachine<'a> {
     }
 
     fn ingest_line(&mut self, raw_line_bytes: &[u8]) {
-        match String::from_utf8(raw_line_bytes.to_vec()) {
+        match std::str::from_utf8(raw_line_bytes) {
             Ok(utf8) => self.ingest_line_utf8(utf8),
             Err(_) => {
                 let raw_line = String::from_utf8_lossy(raw_line_bytes);
@@ -269,8 +269,15 @@ impl<'a> StateMachine<'a> {
         }
     }
 
-    fn ingest_line_utf8(&mut self, raw_line: String) {
-        self.raw_line = raw_line;
+    fn ingest_line_utf8(&mut self, raw_line: &str) {
+        // Reuse buffers for normal lines without retaining capacity from unusually long lines.
+        const MAX_REUSABLE_CAPACITY: usize = 4 * 1024;
+        if self.raw_line.capacity().max(raw_line.len()) <= MAX_REUSABLE_CAPACITY {
+            self.raw_line.clear();
+            self.raw_line.push_str(raw_line);
+        } else {
+            self.raw_line = raw_line.to_owned();
+        }
         // When a file has \r\n line endings, git sometimes adds ANSI escape sequences between the
         // \r and \n, in which case byte_lines does not remove the \r. Remove it now. [EndCRLF]
         // TODO: Limit the number of characters we examine when looking for the \r?
@@ -421,5 +428,26 @@ fn detect_source(line: &str) -> Source {
         Source::DiffUnified
     } else {
         Source::Unknown
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::StateMachine;
+    use crate::tests::integration_test_utils::make_config_from_args;
+
+    #[test]
+    fn raw_line_buffer_does_not_retain_long_lines() {
+        let config = make_config_from_args(&["--max-line-length", "0"]);
+        let mut writer = Vec::new();
+        let mut machine = StateMachine::new(&mut writer, &config);
+        let long_line = "x".repeat(64 * 1024);
+
+        machine.ingest_line(long_line.as_bytes());
+        assert_eq!(machine.raw_line, long_line);
+
+        machine.ingest_line(b"short");
+        assert_eq!(machine.raw_line, "short");
+        assert!(machine.raw_line.capacity() < long_line.len());
     }
 }
