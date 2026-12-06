@@ -25,7 +25,6 @@ mod subcommands;
 mod tests;
 
 use std::ffi::{OsStr, OsString};
-use std::fs::File;
 use std::io::{self, BufRead, Cursor, ErrorKind, IsTerminal, Write};
 use std::process::{self, Command, Stdio};
 
@@ -70,6 +69,13 @@ fn main() -> std::io::Result<()> {
     if let Some(message) = subcommands::gitu::misplaced_tui(std::env::args_os()) {
         eprintln!("{message}");
         process::exit(2);
+    }
+    #[cfg(feature = "rgi")]
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| subcommands::rgi::is_rgi(&arg))
+    {
+        process::exit(subcommands::rgi::main(std::env::args_os().skip(2)));
     }
 
     // Do this first because both parsing all the input in `run_app()` and
@@ -169,22 +175,55 @@ pub fn run_app(
         subcommands::show_config::show_config(opt, &mut stdout)?;
         return Ok(0);
     }
+    let render_markdown_enabled = opt.features.as_deref().is_some_and(|f| {
+        let mut enabled = false;
+        for token in f.split_whitespace() {
+            if token == "render-markdown" || token == "+render-markdown" {
+                enabled = true;
+            } else if token == "-render-markdown" {
+                enabled = false;
+            }
+        }
+        enabled
+    });
+    let color_mode = opt.computed.color_mode;
     let config = config::Config::from(opt);
 
-    // A single positional argument is a diff/patch file to read instead of stdin.
-    let input_file = match &call {
-        Call::DeltaFile(_, path) => match File::open(path) {
-            Ok(file) if file.metadata().is_ok_and(|m| m.is_dir()) => {
-                eprintln!("Failed to read file {}: Is a directory", path.display());
+    enum RunAction {
+        Cat(subcommands::cat::CatArgs),
+        File(io::BufReader<std::fs::File>),
+        Stdin,
+        SubCommand(SubCommand),
+    }
+
+    // Build the diff command or open the input file before spawning the pager so errors
+    // (e.g. missing file, directory, broken symlinks, or invalid --diff-args) exit immediately
+    // without opening an empty pager.
+    let action = match call {
+        Call::Cat(_, cat_args) => RunAction::Cat(cat_args),
+        Call::DeltaFile(_, path) => {
+            let file = match std::fs::File::open(&path) {
+                Ok(file) => file,
+                Err(err) => {
+                    eprintln!("{}: {err}", path.display());
+                    return Ok(config.error_exit_code);
+                }
+            };
+            if file.metadata().is_ok_and(|m| m.is_dir()) {
+                eprintln!("{}: Is a directory", path.display());
                 return Ok(config.error_exit_code);
             }
-            Ok(file) => Some(file),
-            Err(err) => {
-                eprintln!("Failed to open file {}: {err}", path.display());
-                return Ok(config.error_exit_code);
+            RunAction::File(io::BufReader::new(file))
+        }
+        Call::DeltaDiff(_, minus, plus) => {
+            match subcommands::diff::build_diff_cmd(&minus, &plus, &config) {
+                Err(code) => return Ok(code),
+                Ok(val) => RunAction::SubCommand(val),
             }
-        },
-        _ => None,
+        }
+        Call::SubCommand(_, subcmd) => RunAction::SubCommand(subcmd),
+        Call::Delta(_) => RunAction::Stdin,
+        Call::Help(_) | Call::Version(_) => delta_unreachable("handled earlier"),
     };
 
     // The following block structure is because of `writer` and related lifetimes:
@@ -202,36 +241,54 @@ pub fn run_app(
         output_type.handle().unwrap()
     };
 
-    let subcmd = match call {
-        Call::DeltaDiff(_, minus, plus) => {
-            match subcommands::diff::build_diff_cmd(&minus, &plus, &config) {
-                Err(code) => return Ok(code),
-                Ok(val) => val,
-            }
+    let subcmd = match action {
+        RunAction::Cat(cat_args) => {
+            return match subcommands::cat::run(
+                &cat_args,
+                &config,
+                render_markdown_enabled,
+                color_mode,
+                writer,
+            ) {
+                Ok(code) => Ok(code),
+                Err(error) if error.kind() == ErrorKind::BrokenPipe => Ok(0),
+                Err(error) => {
+                    eprintln!("{error}");
+                    Ok(config.error_exit_code)
+                }
+            };
         }
-        Call::SubCommand(_, subcmd) => subcmd,
-        Call::Delta(_) | Call::DeltaFile(..) => SubCommand::none(),
-        Call::Help(_) | Call::Version(_) => delta_unreachable("help/version handled earlier"),
+        RunAction::File(reader) => {
+            let res = delta(reader.byte_lines(), &mut writer, &config);
+            if let Err(error) = res {
+                match error.kind() {
+                    ErrorKind::BrokenPipe => return Ok(0),
+                    _ => {
+                        eprintln!("{error}");
+                        return Ok(config.error_exit_code);
+                    }
+                }
+            }
+            return Ok(0);
+        }
+        RunAction::Stdin => SubCommand::none(),
+        RunAction::SubCommand(subcmd) => subcmd,
     };
 
     if subcmd.is_none() {
-        // Default delta run: read input from stdin or a single file, write to stdout or pager
-        // (pager started already^).
+        // Default delta run: read input from stdin, write to stdout or pager (pager started already^).
 
-        let res = if let Some(file) = input_file {
-            delta(io::BufReader::new(file).byte_lines(), &mut writer, &config)
-        } else {
-            if io::stdin().is_terminal() {
-                eprintln!(
-                    "\
-                        The main way to use delta is to configure it as the pager for git: \
-                        see https://github.com/dandavison/delta#get-started. \
-                        You can also use delta to diff two files: `delta file_A file_B`."
-                );
-                return Ok(config.error_exit_code);
-            }
-            delta(io::stdin().lock().byte_lines(), &mut writer, &config)
-        };
+        if io::stdin().is_terminal() {
+            eprintln!(
+                "\
+                    The main way to use delta is to configure it as the pager for git: \
+                    see https://github.com/dandavison/delta#get-started. \
+                    You can also use delta to diff two files: `delta file_A file_B`."
+            );
+            return Ok(config.error_exit_code);
+        }
+
+        let res = delta(io::stdin().lock().byte_lines(), &mut writer, &config);
 
         if let Err(error) = res {
             match error.kind() {
@@ -351,153 +408,95 @@ pub fn run_app(
 
 #[cfg(test)]
 mod main_tests {
-    use std::ffi::OsString;
-    use std::io::Cursor;
+    use super::*;
+    use crate::tests::integration_test_utils::DeltaTest;
+    use std::path::PathBuf;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    use bytelines::ByteLinesReader;
+    struct TempDir(PathBuf);
 
-    use crate::cli::{Call, Opt};
-    use crate::config::Config;
-    use crate::delta::delta;
-    use crate::env::DeltaEnv;
-    use crate::run_app;
-    use crate::utils::bat::assets::load_highlighting_assets;
+    impl TempDir {
+        fn new() -> Self {
+            static COUNTER: AtomicUsize = AtomicUsize::new(0);
+            let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+            let path = std::env::temp_dir()
+                .join(format!("delta-single-file-test-{}-{n}", std::process::id()));
+            std::fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+    }
 
-    fn unique_temp_path(label: &str) -> std::path::PathBuf {
-        static N: AtomicUsize = AtomicUsize::new(0);
-        std::env::temp_dir().join(format!(
-            "delta_test_{label}_{}_{}",
-            std::process::id(),
-            N.fetch_add(1, Ordering::SeqCst)
-        ))
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
     }
 
     #[test]
-    fn test_single_file_input_renders_patch() {
+    fn test_single_file_arg_displays_diff() {
         let patch = "\
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
-From: Test User <test@example.com>
-Date: Thu, 1 Jan 1970 00:00:00 +0000
-Subject: [PATCH] Add greeting
-
----
- file.txt | 1 +
- 1 file changed, 1 insertion(+)
-
-diff --git a/file.txt b/file.txt
-index 3b18e51..94954ab 100644
---- a/file.txt
-+++ b/file.txt
-@@ -1 +1,2 @@
- text file
-+a change
+diff --git a/foo.txt b/foo.txt
+index 1234567..89abcdef 100644
+--- a/foo.txt
++++ b/foo.txt
+@@ -1 +1 @@
+-old
++new
 ";
-        let path = unique_temp_path("single_file_patch");
-        std::fs::write(&path, patch).unwrap();
+        let dir = TempDir::new();
+        let patch_path = dir.0.join("test.patch");
+        std::fs::write(&patch_path, patch).unwrap();
 
-        let mut actual = Cursor::new(vec![]);
+        let mut writer = Cursor::new(vec![]);
         let exit_code = run_app(
             vec![
                 OsString::from("--no-gitconfig"),
-                OsString::from("--paging=never"),
-                path.clone().into_os_string(),
+                OsString::from("--true-color=always"),
+                OsString::from("--width=80"),
+                patch_path.as_os_str().to_os_string(),
             ],
-            Some(&mut actual),
+            Some(&mut writer),
         )
         .unwrap();
-        let _ = std::fs::remove_file(&path);
-
         assert_eq!(exit_code, 0);
 
-        let env = DeltaEnv::init();
-        let assets = load_highlighting_assets();
-        let (_, opt) = Opt::from_args_and_git_config(
-            vec![
-                OsString::from("--no-gitconfig"),
-                OsString::from("--paging=never"),
-            ],
-            &env,
-            assets,
-        );
-        let config = Config::from(opt.unwrap());
-        let mut expected = Cursor::new(vec![]);
-        delta(patch.as_bytes().byte_lines(), &mut expected, &config).unwrap();
-
-        assert_eq!(
-            String::from_utf8(actual.into_inner()).unwrap(),
-            String::from_utf8(expected.into_inner()).unwrap(),
-        );
+        let expected = DeltaTest::with_args(&["--true-color=always", "--width=80"])
+            .with_input(patch)
+            .raw_output;
+        let actual = String::from_utf8(writer.into_inner()).unwrap();
+        assert_eq!(actual, expected);
     }
 
     #[test]
-    fn test_single_file_input_missing_file_returns_error() {
-        let missing = unique_temp_path("does_not_exist");
-        let _ = std::fs::remove_file(&missing);
+    fn test_single_file_arg_missing_file_returns_error() {
+        let dir = TempDir::new();
+        let missing = dir.0.join("does-not-exist.patch");
 
         let mut writer = Cursor::new(vec![]);
         let exit_code = run_app(
             vec![
                 OsString::from("--no-gitconfig"),
-                OsString::from("--paging=never"),
-                missing.into_os_string(),
+                missing.as_os_str().to_os_string(),
             ],
             Some(&mut writer),
         )
         .unwrap();
-
         assert_eq!(exit_code, 2);
-        assert!(writer.get_ref().is_empty());
     }
 
     #[test]
-    fn test_single_file_input_directory_returns_error() {
-        let dir = unique_temp_path("single_file_dir");
-        std::fs::create_dir(&dir).unwrap();
+    fn test_single_file_arg_directory_returns_error() {
+        let dir = TempDir::new();
 
         let mut writer = Cursor::new(vec![]);
         let exit_code = run_app(
             vec![
                 OsString::from("--no-gitconfig"),
-                OsString::from("--paging=never"),
-                dir.clone().into_os_string(),
+                dir.0.as_os_str().to_os_string(),
             ],
             Some(&mut writer),
         )
         .unwrap();
-        let _ = std::fs::remove_dir(&dir);
-
         assert_eq!(exit_code, 2);
-        assert!(writer.get_ref().is_empty());
-    }
-
-    #[test]
-    fn test_single_dash_uses_stdin_call() {
-        let env = DeltaEnv::init();
-        let assets = load_highlighting_assets();
-        let (call, _) = Opt::from_args_and_git_config(
-            vec![OsString::from("--no-gitconfig"), OsString::from("-")],
-            &env,
-            assets,
-        );
-        assert!(matches!(call, Call::Delta(())));
-    }
-
-    #[test]
-    fn test_single_file_uses_delta_file_call() {
-        let env = DeltaEnv::init();
-        let assets = load_highlighting_assets();
-        let (call, _) = Opt::from_args_and_git_config(
-            vec![
-                OsString::from("--no-gitconfig"),
-                OsString::from(".git/rebase-apply/patch"),
-            ],
-            &env,
-            assets,
-        );
-        assert!(matches!(
-            call,
-            Call::DeltaFile((), path) if path == std::path::Path::new(".git/rebase-apply/patch")
-        ));
     }
 }

@@ -26,8 +26,8 @@ use crate::tests::TESTING;
 
 /// Decide the mode delta renders in, light or dark: from `--light`, `--dark` or git config, else
 /// from the terminal's background, else from the syntax theme, else dark. It is decided before
-/// `dark-features` or `light-features` are added, so that those cannot change the mode that
-/// selects them.
+/// `[delta "dark"]` or `[delta "light"]` is added, so that neither can change the mode that
+/// selects it.
 pub fn set_color_mode(opt: &mut cli::Opt) {
     let terminal_color_mode = if !opt.light && !opt.dark && should_detect_color_mode(opt) {
         detect_color_mode()
@@ -109,9 +109,9 @@ fn get_color_mode(opt: &cli::Opt, terminal_color_mode: Option<ColorMode>) -> Opt
         Some(Dark)
     } else if should_detect_color_mode(opt) {
         terminal_color_mode
-    } else if opt.detect_dark_light == DetectDarkLight::Auto {
-        // Output that is not the terminal, as under `delta tui`, which asks the
-        // terminal before it takes it over and says what it found.
+    } else if opt.detect_dark_light != DetectDarkLight::Never {
+        // Output that is not the terminal, or in-process TUI helpers while gitu owns the terminal:
+        // `delta tui` asked the terminal before taking it over and recorded what it found.
         match opt.env.terminal_color_mode.as_deref() {
             Some("dark") => Some(Dark),
             Some("light") => Some(Light),
@@ -124,6 +124,9 @@ fn get_color_mode(opt: &cli::Opt, terminal_color_mode: Option<ColorMode>) -> Opt
 
 /// See [`cli::Opt::detect_dark_light`] for a detailed explanation.
 fn should_detect_color_mode(opt: &cli::Opt) -> bool {
+    if opt.env.terminal_color_mode.is_some() {
+        return false;
+    }
     match opt.detect_dark_light {
         // Tests do not ask the terminal (see `detect_color_mode`), so they behave as if stdout
         // were not a terminal, wherever they are run.

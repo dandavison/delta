@@ -368,6 +368,15 @@ Other programs that page a diff can use the TUI too, e.g. for `gh pr diff`:
 export GH_PAGER='delta tui'
 ```
 
+## Markdown rendering
+
+The TUI renders markdown files in the file view (`.`), PR descriptions, and review comments. It also renders new markdown files in diffs while the `render-markdown` feature is enabled. Press `#` to toggle it, or enable it in git config:
+
+```gitconfig
+[delta]
+    features = render-markdown
+```
+
 ## TUI config
 
 Besides git config, the TUI reads a TOML file, `~/.config/gitu/config.toml` (or `--config <file>`); where both set something, git config wins. The diff renderer is always delta, whatever either says. See the [default config](https://github.com/dandavison/gitu/blob/main/src/default_config.toml) for every setting and binding.
@@ -444,6 +453,7 @@ Values below are the defaults except where marked as an example.
     confirm-discard = line
     # Read at most this much of git's output; the rest is dropped.
     max-input-bytes = 2000000
+    # External markdown renderer: see "Markdown rendering" above.
     mouse-support = false
     mouse-scroll-lines = 3
     confirm-quit-enabled = false
