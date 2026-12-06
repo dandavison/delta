@@ -189,18 +189,40 @@ pub fn run_app(
     let color_mode = opt.computed.color_mode;
     let config = config::Config::from(opt);
 
-    // Build the diff command before spawning the pager so errors (e.g. broken symlinks or
-    // invalid --diff-args) exit immediately without opening an empty pager.
+    enum RunAction {
+        Cat(subcommands::cat::CatArgs),
+        File(io::BufReader<std::fs::File>),
+        Stdin,
+        SubCommand(SubCommand),
+    }
+
+    // Build the diff command or open the input file before spawning the pager so errors
+    // (e.g. missing file, directory, broken symlinks, or invalid --diff-args) exit immediately
+    // without opening an empty pager.
     let action = match call {
-        Call::Cat(_, cat_args) => Err(cat_args),
+        Call::Cat(_, cat_args) => RunAction::Cat(cat_args),
+        Call::DeltaFile(_, path) => {
+            let file = match std::fs::File::open(&path) {
+                Ok(file) => file,
+                Err(err) => {
+                    eprintln!("{}: {err}", path.display());
+                    return Ok(config.error_exit_code);
+                }
+            };
+            if file.metadata().is_ok_and(|m| m.is_dir()) {
+                eprintln!("{}: Is a directory", path.display());
+                return Ok(config.error_exit_code);
+            }
+            RunAction::File(io::BufReader::new(file))
+        }
         Call::DeltaDiff(_, minus, plus) => {
             match subcommands::diff::build_diff_cmd(&minus, &plus, &config) {
                 Err(code) => return Ok(code),
-                Ok(val) => Ok(val),
+                Ok(val) => RunAction::SubCommand(val),
             }
         }
-        Call::SubCommand(_, subcmd) => Ok(subcmd),
-        Call::Delta(_) => Ok(SubCommand::none()),
+        Call::SubCommand(_, subcmd) => RunAction::SubCommand(subcmd),
+        Call::Delta(_) => RunAction::Stdin,
         Call::Help(_) | Call::Version(_) => delta_unreachable("handled earlier"),
     };
 
@@ -220,7 +242,7 @@ pub fn run_app(
     };
 
     let subcmd = match action {
-        Err(cat_args) => {
+        RunAction::Cat(cat_args) => {
             return match subcommands::cat::run(
                 &cat_args,
                 &config,
@@ -236,7 +258,21 @@ pub fn run_app(
                 }
             };
         }
-        Ok(subcmd) => subcmd,
+        RunAction::File(reader) => {
+            let res = delta(reader.byte_lines(), &mut writer, &config);
+            if let Err(error) = res {
+                match error.kind() {
+                    ErrorKind::BrokenPipe => return Ok(0),
+                    _ => {
+                        eprintln!("{error}");
+                        return Ok(config.error_exit_code);
+                    }
+                }
+            }
+            return Ok(0);
+        }
+        RunAction::Stdin => SubCommand::none(),
+        RunAction::SubCommand(subcmd) => subcmd,
     };
 
     if subcmd.is_none() {
@@ -368,4 +404,99 @@ pub fn run_app(
     }
 
     // `output_type` drop impl runs here
+}
+
+#[cfg(test)]
+mod main_tests {
+    use super::*;
+    use crate::tests::integration_test_utils::DeltaTest;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new() -> Self {
+            static COUNTER: AtomicUsize = AtomicUsize::new(0);
+            let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+            let path = std::env::temp_dir()
+                .join(format!("delta-single-file-test-{}-{n}", std::process::id()));
+            std::fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn test_single_file_arg_displays_diff() {
+        let patch = "\
+diff --git a/foo.txt b/foo.txt
+index 1234567..89abcdef 100644
+--- a/foo.txt
++++ b/foo.txt
+@@ -1 +1 @@
+-old
++new
+";
+        let dir = TempDir::new();
+        let patch_path = dir.0.join("test.patch");
+        std::fs::write(&patch_path, patch).unwrap();
+
+        let mut writer = Cursor::new(vec![]);
+        let exit_code = run_app(
+            vec![
+                OsString::from("--no-gitconfig"),
+                OsString::from("--true-color=always"),
+                OsString::from("--width=80"),
+                patch_path.as_os_str().to_os_string(),
+            ],
+            Some(&mut writer),
+        )
+        .unwrap();
+        assert_eq!(exit_code, 0);
+
+        let expected = DeltaTest::with_args(&["--true-color=always", "--width=80"])
+            .with_input(patch)
+            .raw_output;
+        let actual = String::from_utf8(writer.into_inner()).unwrap();
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_single_file_arg_missing_file_returns_error() {
+        let dir = TempDir::new();
+        let missing = dir.0.join("does-not-exist.patch");
+
+        let mut writer = Cursor::new(vec![]);
+        let exit_code = run_app(
+            vec![
+                OsString::from("--no-gitconfig"),
+                missing.as_os_str().to_os_string(),
+            ],
+            Some(&mut writer),
+        )
+        .unwrap();
+        assert_eq!(exit_code, 2);
+    }
+
+    #[test]
+    fn test_single_file_arg_directory_returns_error() {
+        let dir = TempDir::new();
+
+        let mut writer = Cursor::new(vec![]);
+        let exit_code = run_app(
+            vec![
+                OsString::from("--no-gitconfig"),
+                dir.0.as_os_str().to_os_string(),
+            ],
+            Some(&mut writer),
+        )
+        .unwrap();
+        assert_eq!(exit_code, 2);
+    }
 }

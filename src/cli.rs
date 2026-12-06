@@ -1101,8 +1101,10 @@ pub struct Opt {
     /// Deprecated: use --true-color.
     pub _24_bit_color: Option<String>,
 
-    /// First file to be compared when delta is being used to diff two files.
+    /// File to display when passed as a single argument, or the first file to be compared when
+    /// delta is being used to diff two files.
     ///
+    /// `delta file.patch` displays a diff/patch file (use `-` to read from stdin).
     /// `delta file1 file2` is equivalent to `diff -u file1 file2 | delta`.
     pub minus_file: Option<PathBuf>,
 
@@ -1386,6 +1388,7 @@ pub enum DetectDarkLight {
 #[derive(Debug)]
 pub enum Call<T> {
     Delta(T),
+    DeltaFile(T, PathBuf),
     DeltaDiff(T, PathBuf, PathBuf),
     Cat(T, subcommands::cat::CatArgs),
     SubCommand(T, subcommands::SubCommand),
@@ -1475,6 +1478,7 @@ impl Opt {
                     (Some(minus_file), Some(plus_file)) => {
                         Call::DeltaDiff(matches, minus_file, plus_file)
                     }
+                    (Some(file), None) if file != Path::new("-") => Call::DeltaFile(matches, file),
                     _ => Call::Delta(matches),
                 }
             }
@@ -1495,6 +1499,7 @@ impl Opt {
         };
         let (matches, call) = match Self::handle_help_and_version(&args) {
             Call::Delta(t) => (t, Call::Delta(())),
+            Call::DeltaFile(t, path) => (t, Call::DeltaFile((), path)),
             Call::DeltaDiff(t, a, b) => (t, Call::DeltaDiff((), a, b)),
             Call::Cat(t, cat_args) => (t, Call::Cat((), cat_args)),
             Call::SubCommand(t, cmd) => (t, Call::SubCommand((), cmd)),
@@ -1662,6 +1667,24 @@ mod tests {
         assert!(matches!(
             Opt::handle_help_and_version(&args(&["delta", "--", "rg", "other"])),
             Call::DeltaDiff(_, _, _)
+        ));
+    }
+
+    #[test]
+    fn single_file_arg_selects_delta_file_except_dash() {
+        let args = |s: &[&str]| s.iter().map(OsString::from).collect::<Vec<_>>();
+
+        assert!(matches!(
+            Opt::handle_help_and_version(&args(&["delta", "patch.diff"])),
+            Call::DeltaFile(_, path) if path == Path::new("patch.diff")
+        ));
+        assert!(matches!(
+            Opt::handle_help_and_version(&args(&["delta", "-"])),
+            Call::Delta(_)
+        ));
+        assert!(matches!(
+            Opt::handle_help_and_version(&args(&["delta", "--", "rg"])),
+            Call::DeltaFile(_, path) if path == Path::new("rg")
         ));
     }
 }
