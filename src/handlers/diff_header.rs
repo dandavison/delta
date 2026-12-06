@@ -461,19 +461,15 @@ pub fn get_repeated_file_path_from_diff_line(line: &str) -> Option<String> {
 }
 
 fn remove_surrounding_quotes(path: &str) -> &str {
-    if path.starts_with('"') && path.ends_with('"') {
-        // Indexing into the UTF-8 string is safe because of the previous test
-        &path[1..path.len() - 1]
-    } else {
-        path
-    }
+    path.strip_prefix('"')
+        .and_then(|path| path.strip_suffix('"'))
+        .unwrap_or(path)
 }
 
 fn _parse_file_path(path: &str, git_diff_name: bool) -> String {
     // When git config 'core.quotepath = true' (the default), and `path` contains
     // non-ASCII characters, a backslash, or a quote; then it is quoted, so remove
     // these quotes. Characters may also be escaped, but these are left as-is.
-    let path = remove_surrounding_quotes(path);
     // It appears that, if the file name contains a space, git appends a tab
     // character in the diff metadata lines, e.g.
     // $ git diff --no-index "a b" "c d" | cat -A
@@ -481,7 +477,10 @@ fn _parse_file_path(path: &str, git_diff_name: bool) -> String {
     // index·d00491f..0cfbf08·100644␊
     // ---·a/a·b├──┤␊
     // +++·b/c·d├──┤␊
-    match path.strip_suffix('\t').unwrap_or(path) {
+    let path = path.strip_suffix('\t').unwrap_or(path);
+    // Git puts that tab after the closing quote, so strip it first.
+    let path = remove_surrounding_quotes(path);
+    match path {
         "/dev/null" => "/dev/null",
         path if git_diff_name && DIFF_PREFIXES.iter().any(|s| path.starts_with(s)) => &path[2..],
         path if git_diff_name => path,
@@ -720,6 +719,27 @@ mod tests {
         assert_eq!(
             parse_diff_header_line("+++ src/delta.rs", false),
             ("src/delta.rs".to_string(), FileEvent::Change)
+        );
+    }
+
+    #[test]
+    fn test_parse_diff_header_line_quoted_path_with_trailing_tab() {
+        // Git appends a tab after the closing quote when the name contains a space.
+        assert_eq!(
+            parse_diff_header_line("+++ \"b/\\303\\274 x.txt\"\t", true),
+            ("\\303\\274 x.txt".to_string(), FileEvent::Change)
+        );
+        assert_eq!(
+            parse_diff_header_line("--- \"a/\\303\\274 x.txt\"\t", true),
+            ("\\303\\274 x.txt".to_string(), FileEvent::Change)
+        );
+    }
+
+    #[test]
+    fn test_parse_diff_header_line_lone_quote() {
+        assert_eq!(
+            parse_diff_header_line("--- \"", false),
+            ("\"".to_string(), FileEvent::Change)
         );
     }
 
