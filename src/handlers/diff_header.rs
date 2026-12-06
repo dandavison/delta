@@ -449,7 +449,7 @@ pub fn get_repeated_file_path_from_diff_line(line: &str) -> Option<String> {
     if let Some(line) = line.strip_prefix("diff --git ") {
         let line: Vec<&str> = line.graphemes(true).collect();
         let midpoint = line.len() / 2;
-        if line[midpoint] == " " {
+        if line.get(midpoint) == Some(&" ") {
             let first_path = _parse_file_path(&line[..midpoint].join(""), true);
             let second_path = _parse_file_path(&line[midpoint + 1..].join(""), true);
             if first_path == second_path {
@@ -745,6 +745,8 @@ mod tests {
 
     #[test]
     fn test_get_repeated_file_path_from_diff_line() {
+        // A truncated header has nothing after "diff --git ".
+        assert_eq!(get_repeated_file_path_from_diff_line("diff --git "), None);
         assert_eq!(
             get_repeated_file_path_from_diff_line("diff --git a/src/main.rs b/src/main.rs"),
             Some("src/main.rs".to_string())
