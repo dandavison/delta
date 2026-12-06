@@ -194,12 +194,28 @@ impl<'a> StateMachine<'a> {
     fn handle_line(&mut self, raw_line_bytes: &[u8]) -> std::io::Result<()> {
         self.ingest_line(raw_line_bytes);
 
+        if matches!(self.state, State::GitShowFile) {
+            self.handle_git_show_file_line()?;
+            return Ok(());
+        }
+
         if self.source == Source::Unknown {
-            self.source = detect_source(&self.line);
-            // Handle (rare) plain `diff -u file1 file2` header. Done here to avoid having
-            // to introduce and handle a Source::DiffUnifiedAmbiguous variant everywhere.
-            if self.line.starts_with("--- ") {
-                self.minus_line_counter = AmbiguousDiffMinusCounter::prepare_to_count();
+            let detected = detect_source(&self.line);
+            if detected == Source::DiffUnified
+                && matches!(
+                    &*crate::utils::process::calling_process(),
+                    crate::utils::process::CallingProcess::GitShow(_, Some(_))
+                )
+            {
+                // `git show <rev>:<path>` prints a file, not a plain unified diff; lines like
+                // `--- ...` (e.g. Lua comments) must not trigger unified diff parsing.
+            } else {
+                self.source = detected;
+                // Handle (rare) plain `diff -u file1 file2` header. Done here to avoid having
+                // to introduce and handle a Source::DiffUnifiedAmbiguous variant everywhere.
+                if self.source == Source::DiffUnified && self.line.starts_with("--- ") {
+                    self.minus_line_counter = AmbiguousDiffMinusCounter::prepare_to_count();
+                }
             }
         }
 

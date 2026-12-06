@@ -31,3 +31,82 @@ impl StateMachine<'_> {
         Ok(handled_line)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::tests::integration_test_utils::DeltaTest;
+
+    #[test]
+    fn test_git_show_file_starting_with_triple_dash() {
+        let input = "\
+--- Lua doc comment
+local x = 1
+return x
+";
+        let test = DeltaTest::with_args(&[])
+            .with_calling_process("git show HEAD:init.lua")
+            .with_input(input);
+        assert_eq!(test.output, input);
+    }
+
+    #[test]
+    fn test_git_show_file_containing_triple_dash_after_code() {
+        let input = "\
+local x = 1
+--- Lua doc comment
+return x
+";
+        let test = DeltaTest::with_args(&[])
+            .with_calling_process("git show HEAD:init.lua")
+            .with_input(input);
+        assert_eq!(test.output, input);
+    }
+
+    #[test]
+    fn test_git_show_commit_still_parses_diff() {
+        let input = "\
+commit 0123456789abcdef0123456789abcdef01234567
+Author: Test <test@example.com>
+Date:   Mon Jan 1 00:00:00 2024 +0000
+
+    msg
+
+diff --git a/init.lua b/init.lua
+index 1111111..2222222 100644
+--- a/init.lua
++++ b/init.lua
+@@ -1 +1 @@
+-old
++new
+";
+        let test = DeltaTest::with_args(&[])
+            .with_calling_process("git show 0123456")
+            .with_input(input);
+        assert!(test.output.contains("init.lua"));
+        assert!(!test.output.contains("--- a/init.lua"));
+    }
+
+    #[test]
+    fn test_git_show_commit_message_search_still_parses_diff() {
+        let input = "\
+commit 0123456789abcdef0123456789abcdef01234567
+Author: Test <test@example.com>
+Date:   Mon Jan 1 00:00:00 2024 +0000
+
+    msg
+
+diff --git a/init.lua b/init.lua
+index 1111111..2222222 100644
+--- a/init.lua
++++ b/init.lua
+@@ -1 +1 @@
+-old
++new
+";
+        let test = DeltaTest::with_args(&[])
+            .with_calling_process("git show :/msg")
+            .with_input(input);
+        assert!(test.output.contains("init.lua"));
+        assert!(!test.output.contains("--- a/init.lua"));
+    }
+}
