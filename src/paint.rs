@@ -1077,41 +1077,52 @@ mod superimpose_style_sections {
     // within-line edits. The delta styles may assign a foreground color, or
     // they may indicate that the foreground color comes from syntax
     // highlighting (the is_syntax_highlighting attribute on style::Style). This
-    // function sweeps both slice streams in lockstep without per-character
-    // intermediate vectors and outputs coalesced styled sections.
+    // function takes in the two input streams and outputs one stream with a
+    // single style assigned to each section.
     pub fn superimpose_style_sections<'a>(
         syntax_style_sections: &[(SyntectStyle, &'a str)],
         diff_style_sections: &[(Style, &'a str)],
         true_color: bool,
         null_syntect_style: SyntectStyle,
     ) -> Vec<(Style, Cow<'a, str>)> {
-        let mut coalesced: Vec<(Style, Cow<'a, str>)> =
-            Vec::with_capacity(syntax_style_sections.len() + diff_style_sections.len());
+        coalesce(
+            superimpose(syntax_style_sections, diff_style_sections),
+            true_color,
+            null_syntect_style,
+        )
+    }
 
-        let mut si = 0;
-        let mut s_off = 0;
-        let mut di = 0;
-        let mut d_off = 0;
+    struct SuperimposedSections<'a, 'b> {
+        syntax: &'b [(SyntectStyle, &'a str)],
+        diff: &'b [(Style, &'a str)],
+        s_off: usize,
+        d_off: usize,
+    }
 
-        let mut current: Option<((SyntectStyle, Style), Cow<'a, str>)> = None;
+    impl<'a> Iterator for SuperimposedSections<'a, '_> {
+        type Item = ((SyntectStyle, Style), &'a str);
 
-        loop {
-            while si < syntax_style_sections.len() && s_off == syntax_style_sections[si].1.len() {
-                si += 1;
-                s_off = 0;
+        #[inline]
+        fn next(&mut self) -> Option<Self::Item> {
+            while let Some((_, s)) = self.syntax.first() {
+                if self.s_off < s.len() {
+                    break;
+                }
+                self.syntax = &self.syntax[1..];
+                self.s_off = 0;
             }
-            while di < diff_style_sections.len() && d_off == diff_style_sections[di].1.len() {
-                di += 1;
-                d_off = 0;
-            }
-            if si >= syntax_style_sections.len() || di >= diff_style_sections.len() {
-                break;
+            while let Some((_, d)) = self.diff.first() {
+                if self.d_off < d.len() {
+                    break;
+                }
+                self.diff = &self.diff[1..];
+                self.d_off = 0;
             }
 
-            let (syntax_style, s_str) = syntax_style_sections[si];
-            let (diff_style, d_str) = diff_style_sections[di];
-            let s_rem = &s_str[s_off..];
-            let d_rem = &d_str[d_off..];
+            let &(syntax_style, s_str) = self.syntax.first()?;
+            let &(diff_style, d_str) = self.diff.first()?;
+            let s_rem = &s_str[self.s_off..];
+            let d_rem = &d_str[self.d_off..];
             let take = s_rem.len().min(d_rem.len());
 
             if s_rem.as_bytes()[..take] != d_rem.as_bytes()[..take] {
@@ -1126,11 +1137,39 @@ mod superimpose_style_sections {
                 unreachable!();
             }
 
-            let chunk = &s_rem[..take];
-            s_off += take;
-            d_off += take;
+            self.s_off += take;
+            self.d_off += take;
+            Some(((syntax_style, diff_style), &s_rem[..take]))
+        }
 
-            let pair = (syntax_style, diff_style);
+        #[inline]
+        fn size_hint(&self) -> (usize, Option<usize>) {
+            (0, Some(self.syntax.len() + self.diff.len()))
+        }
+    }
+
+    fn superimpose<'a, 'b>(
+        syntax_style_sections: &'b [(SyntectStyle, &'a str)],
+        diff_style_sections: &'b [(Style, &'a str)],
+    ) -> SuperimposedSections<'a, 'b> {
+        SuperimposedSections {
+            syntax: syntax_style_sections,
+            diff: diff_style_sections,
+            s_off: 0,
+            d_off: 0,
+        }
+    }
+
+    fn coalesce<'a>(
+        style_sections: impl Iterator<Item = ((SyntectStyle, Style), &'a str)>,
+        true_color: bool,
+        null_syntect_style: SyntectStyle,
+    ) -> Vec<(Style, Cow<'a, str>)> {
+        let mut coalesced: Vec<(Style, Cow<'a, str>)> =
+            Vec::with_capacity(style_sections.size_hint().1.unwrap_or(0));
+        let mut current: Option<((SyntectStyle, Style), Cow<'a, str>)> = None;
+
+        for (pair, chunk) in style_sections {
             match current {
                 Some((cur_pair, ref mut cur_text)) if cur_pair == pair => {
                     cur_text.to_mut().push_str(chunk);
@@ -1167,38 +1206,6 @@ mod superimpose_style_sections {
         }
 
         coalesced
-    }
-
-    #[cfg(test)]
-    fn explode<T>(style_sections: &[(T, &str)]) -> Vec<(T, char)>
-    where
-        T: Copy,
-    {
-        let mut exploded: Vec<(T, char)> = Vec::new();
-        for (style, s) in style_sections {
-            for c in s.chars() {
-                exploded.push((*style, c));
-            }
-        }
-        exploded
-    }
-
-    #[cfg(test)]
-    #[allow(clippy::type_complexity)]
-    fn superimpose(
-        style_section_pairs: Vec<(&(SyntectStyle, char), (Style, char))>,
-    ) -> Vec<((SyntectStyle, Style), char)> {
-        let mut superimposed: Vec<((SyntectStyle, Style), char)> = Vec::new();
-        for ((syntax_style, char_1), (style, char_2)) in style_section_pairs {
-            if *char_1 != char_2 {
-                panic!(
-                    "String mismatch encountered while superimposing style sections: '{}' vs '{}'",
-                    *char_1, char_2
-                )
-            }
-            superimposed.push(((*syntax_style, style), *char_1));
-        }
-        superimposed
     }
 
     #[cfg(test)]
@@ -1327,21 +1334,19 @@ mod superimpose_style_sections {
         }
 
         #[test]
-        fn test_explode() {
-            let arbitrary = 0;
-            assert_eq!(
-                explode(&[(arbitrary, "ab")]),
-                vec![(arbitrary, 'a'), (arbitrary, 'b')]
-            )
-        }
-
-        #[test]
         fn test_superimpose() {
-            let x = (*SYNTAX_STYLE, 'a');
-            let pairs = vec![(&x, (*SYNTAX_HIGHLIGHTED_STYLE, 'a'))];
+            let syntax_sections = vec![(*SYNTAX_STYLE, "ab")];
+            let diff_sections = vec![
+                (*SYNTAX_HIGHLIGHTED_STYLE, "a"),
+                (*NON_SYNTAX_HIGHLIGHTED_STYLE, "b"),
+            ];
+            let superimposed: Vec<_> = superimpose(&syntax_sections, &diff_sections).collect();
             assert_eq!(
-                superimpose(pairs),
-                vec![((*SYNTAX_STYLE, *SYNTAX_HIGHLIGHTED_STYLE), 'a')]
+                superimposed,
+                vec![
+                    ((*SYNTAX_STYLE, *SYNTAX_HIGHLIGHTED_STYLE), "a"),
+                    ((*SYNTAX_STYLE, *NON_SYNTAX_HIGHLIGHTED_STYLE), "b"),
+                ]
             );
         }
     }
