@@ -216,12 +216,6 @@ impl StateMachine<'_> {
                 } else {
                     &self.plus_file
                 };
-                // A binary file's path was decorated in place for display
-                // (`handle_diff_header_misc_line`); the record carries the
-                // real path.
-                let file = file
-                    .strip_suffix(super::diff_header_misc::BINARY_FILE_SUFFIX)
-                    .unwrap_or(file);
                 if file.is_empty() {
                     String::new()
                 } else {
@@ -264,6 +258,7 @@ impl StateMachine<'_> {
         let line = get_file_change_description_from_file_paths(
             &self.minus_file,
             &self.plus_file,
+            self.binary_file,
             comparing,
             &self.minus_file_event,
             &self.plus_file_event,
@@ -454,7 +449,7 @@ pub fn get_repeated_file_path_from_diff_line(line: &str) -> Option<String> {
     if let Some(line) = line.strip_prefix("diff --git ") {
         let line: Vec<&str> = line.graphemes(true).collect();
         let midpoint = line.len() / 2;
-        if line[midpoint] == " " {
+        if line.get(midpoint) == Some(&" ") {
             let first_path = _parse_file_path(&line[..midpoint].join(""), true);
             let second_path = _parse_file_path(&line[midpoint + 1..].join(""), true);
             if first_path == second_path {
@@ -466,19 +461,15 @@ pub fn get_repeated_file_path_from_diff_line(line: &str) -> Option<String> {
 }
 
 fn remove_surrounding_quotes(path: &str) -> &str {
-    if path.starts_with('"') && path.ends_with('"') {
-        // Indexing into the UTF-8 string is safe because of the previous test
-        &path[1..path.len() - 1]
-    } else {
-        path
-    }
+    path.strip_prefix('"')
+        .and_then(|path| path.strip_suffix('"'))
+        .unwrap_or(path)
 }
 
 fn _parse_file_path(path: &str, git_diff_name: bool) -> String {
     // When git config 'core.quotepath = true' (the default), and `path` contains
     // non-ASCII characters, a backslash, or a quote; then it is quoted, so remove
     // these quotes. Characters may also be escaped, but these are left as-is.
-    let path = remove_surrounding_quotes(path);
     // It appears that, if the file name contains a space, git appends a tab
     // character in the diff metadata lines, e.g.
     // $ git diff --no-index "a b" "c d" | cat -A
@@ -486,7 +477,10 @@ fn _parse_file_path(path: &str, git_diff_name: bool) -> String {
     // index·d00491f..0cfbf08·100644␊
     // ---·a/a·b├──┤␊
     // +++·b/c·d├──┤␊
-    match path.strip_suffix('\t').unwrap_or(path) {
+    let path = path.strip_suffix('\t').unwrap_or(path);
+    // Git puts that tab after the closing quote, so strip it first.
+    let path = remove_surrounding_quotes(path);
+    match path {
         "/dev/null" => "/dev/null",
         path if git_diff_name && DIFF_PREFIXES.iter().any(|s| path.starts_with(s)) => &path[2..],
         path if git_diff_name => path,
@@ -498,6 +492,7 @@ fn _parse_file_path(path: &str, git_diff_name: bool) -> String {
 pub fn get_file_change_description_from_file_paths(
     minus_file: &str,
     plus_file: &str,
+    binary_file: bool,
     comparing: bool,
     minus_file_event: &FileEvent,
     plus_file_event: &FileEvent,
@@ -519,23 +514,26 @@ pub fn get_file_change_description_from_file_paths(
             plus_file
         )
     } else {
-        let format_file = |file| {
+        let format_file_with_hyperlink = |file, hyperlink| {
             let formatted_file = if let Some(regex_replacement) = &config.file_regex_replacement {
                 regex_replacement.execute(file)
             } else {
                 Cow::from(file)
             };
-            match (config.hyperlinks, utils::path::absolute_path(file, config)) {
-                (true, Some(absolute_path)) => features::hyperlinks::format_osc8_file_hyperlink(
-                    absolute_path,
-                    None,
-                    &formatted_file,
-                    config,
-                ),
-                _ => formatted_file,
+            if hyperlink && config.hyperlinks {
+                if let Some(absolute_path) = utils::path::absolute_path(file, config) {
+                    return features::hyperlinks::format_osc8_file_hyperlink(
+                        absolute_path,
+                        None,
+                        &formatted_file,
+                        config,
+                    );
+                }
             }
+            formatted_file
         };
-        match (minus_file, plus_file, minus_file_event, plus_file_event) {
+        let format_file = |file| format_file_with_hyperlink(file, true);
+        let description = match (minus_file, plus_file, minus_file_event, plus_file_event) {
             (minus_file, plus_file, _, _) if minus_file == plus_file => format!(
                 "{}{}",
                 format_label(&config.file_modified_label),
@@ -544,7 +542,9 @@ pub fn get_file_change_description_from_file_paths(
             (minus_file, "/dev/null", _, _) => format!(
                 "{}{}",
                 format_label(&config.file_removed_label),
-                format_file(minus_file)
+                // The removed path no longer exists, so it is not hyperlinked,
+                // exactly like the old path of a rename.
+                format_file_with_hyperlink(minus_file, false)
             ),
             ("/dev/null", plus_file, _, _) => format!(
                 "{}{}",
@@ -559,10 +559,15 @@ pub fn get_file_change_description_from_file_paths(
                     FileEvent::Copy => &config.file_copied_label,
                     _ => &config.file_modified_label,
                 }),
-                format_file(minus_file),
+                format_file_with_hyperlink(minus_file, *file_event != FileEvent::Rename),
                 config.right_arrow,
                 format_file(plus_file)
             ),
+        };
+        if binary_file {
+            format!("{description} (binary file)")
+        } else {
+            description
         }
     }
 }
@@ -720,7 +725,30 @@ mod tests {
     }
 
     #[test]
+    fn test_parse_diff_header_line_quoted_path_with_trailing_tab() {
+        // Git appends a tab after the closing quote when the name contains a space.
+        assert_eq!(
+            parse_diff_header_line("+++ \"b/\\303\\274 x.txt\"\t", true),
+            ("\\303\\274 x.txt".to_string(), FileEvent::Change)
+        );
+        assert_eq!(
+            parse_diff_header_line("--- \"a/\\303\\274 x.txt\"\t", true),
+            ("\\303\\274 x.txt".to_string(), FileEvent::Change)
+        );
+    }
+
+    #[test]
+    fn test_parse_diff_header_line_lone_quote() {
+        assert_eq!(
+            parse_diff_header_line("--- \"", false),
+            ("\"".to_string(), FileEvent::Change)
+        );
+    }
+
+    #[test]
     fn test_get_repeated_file_path_from_diff_line() {
+        // A truncated header has nothing after "diff --git ".
+        assert_eq!(get_repeated_file_path_from_diff_line("diff --git "), None);
         assert_eq!(
             get_repeated_file_path_from_diff_line("diff --git a/src/main.rs b/src/main.rs"),
             Some("src/main.rs".to_string())
@@ -1163,6 +1191,27 @@ Submodule sub/mod a32f27c..2d9f921 (rewind):
     }
 
     #[test]
+    fn test_hunk_header_record_on_submodule_short_row() {
+        // With diff.submodule=short, delta draws the submodule's hunk as one
+        // row of commits. That row stands in for the hunk header, so it must
+        // carry the `h` record: without it a host cannot place the row.
+        let input = "\
+diff --git a/sub b/sub
+index 64a392c..676de96 160000
+--- a/sub
++++ b/sub
+@@ -1 +1 @@
+-Subproject commit 64a392c2ccaeea0acaef893ddb0024f3c939ffd9
++Subproject commit 676de96c0a8aefe32c4195376be47ebcce2b6703-dirty
+";
+        assert_snapshot!(visible_metadata_records(input, &[]), @r"
+        ⟦1;f;;;sub⟧sub
+        ⟦1;f;;;sub⟧───────────────────────────────────────────
+        ⟦1;h;1;;sub⟧64a392c2ccae..676de96c0a8a (dirty)
+        ");
+    }
+
+    #[test]
     fn test_no_file_header_record_on_an_unreadable_submodule_row() {
         // A row that opens with "Submodule " but states no submodule carries no
         // record: an empty path would hand the host a second file identity.
@@ -1205,6 +1254,114 @@ Binary files a/img.png and b/img.png differ
         ⟦1;f;;;img.png⟧img.png (binary file)
         ⟦1;f;;;img.png⟧───────────────────────────────────────────
         ");
+    }
+
+    #[test]
+    fn test_binary_file_hyperlink_targets_the_real_path() {
+        let input = "\
+diff --git a/img.png b/img.png
+index 0000000..a5d0c46 100644
+Binary files a/img.png and b/img.png differ
+";
+        let path = utils::path::fake_delta_cwd_for_tests().join("img.png");
+        DeltaTest::with_args(&[
+            "--hyperlinks",
+            "--hyperlinks-file-link-format",
+            "file://{path}",
+        ])
+        .with_input(input)
+        .expect_raw_contains(&format!(
+            "\x1b]8;;file://{}\x1b\\img.png\x1b]8;;\x1b\\ (binary file)",
+            path.display()
+        ));
+    }
+
+    #[test]
+    fn test_renamed_file_does_not_hyperlink_old_path() {
+        let input = "\
+diff --git a/old.rs b/new.rs
+similarity index 100%
+rename from old.rs
+rename to new.rs
+";
+        let new_path = utils::path::fake_delta_cwd_for_tests().join("new.rs");
+        DeltaTest::with_args(&[
+            "--hyperlinks",
+            "--hyperlinks-file-link-format",
+            "file://{path}",
+        ])
+        .with_input(input)
+        .expect_raw_contains(&format!(
+            "renamed: old.rs ⟶   \x1b]8;;file://{}\x1b\\new.rs\x1b]8;;\x1b\\",
+            new_path.display()
+        ));
+
+        DeltaTest::with_args(&[
+            "--hyperlinks",
+            "--hyperlinks-file-link-format",
+            "file://{path}",
+            "--file-transformation",
+            "s/\\.rs$/.txt/",
+        ])
+        .with_input(input)
+        .expect_raw_contains(&format!(
+            "renamed: old.txt ⟶   \x1b]8;;file://{}\x1b\\new.txt\x1b]8;;\x1b\\",
+            new_path.display()
+        ));
+    }
+
+    #[test]
+    fn test_copied_file_hyperlinks_both_paths() {
+        let input = "\
+diff --git a/old.rs b/new.rs
+similarity index 100%
+copy from old.rs
+copy to new.rs
+";
+        let cwd = utils::path::fake_delta_cwd_for_tests();
+        let old_path = cwd.join("old.rs");
+        let new_path = cwd.join("new.rs");
+        DeltaTest::with_args(&[
+            "--hyperlinks",
+            "--hyperlinks-file-link-format",
+            "file://{path}",
+        ])
+        .with_input(input)
+        .expect_raw_contains(&format!(
+            "copied: \x1b]8;;file://{}\x1b\\old.rs\x1b]8;;\x1b\\ ⟶   \x1b]8;;file://{}\x1b\\new.rs\x1b]8;;\x1b\\",
+            old_path.display(),
+            new_path.display()
+        ));
+    }
+
+    #[test]
+    fn test_removed_file_does_not_hyperlink_path() {
+        let input = "\
+diff --git a/gone.rs b/gone.rs
+deleted file mode 100644
+index 257cc56..0000000
+--- a/gone.rs
++++ /dev/null
+";
+        // The removed path no longer exists, so it must not be hyperlinked,
+        // exactly like the old path of a rename.
+        DeltaTest::with_args(&[
+            "--hyperlinks",
+            "--hyperlinks-file-link-format",
+            "file://{path}",
+        ])
+        .with_input(input)
+        .expect_raw_contains("removed: gone.rs");
+
+        DeltaTest::with_args(&[
+            "--hyperlinks",
+            "--hyperlinks-file-link-format",
+            "file://{path}",
+            "--file-transformation",
+            "s/\\.rs$/.txt/",
+        ])
+        .with_input(input)
+        .expect_raw_contains("removed: gone.txt");
     }
 
     #[test]

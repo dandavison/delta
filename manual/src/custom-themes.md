@@ -22,4 +22,13 @@ Then, add your chosen color theme to your features list, e.g.
     ...
 ```
 
-Note that this terminology differs from [bat](https://github.com/sharkdp/bat): bat does not apply background colors, and uses the term "theme" to refer to what delta calls `syntax-theme`. Delta does not have a setting named "theme": a theme is a "feature", so one uses `features` to select a theme.
+To use different settings or themes on dark and light backgrounds, put them in `[delta "dark"]` and `[delta "light"]` sections:
+
+```gitconfig
+[delta "dark"]
+    features = collared-trogon
+[delta "light"]
+    features = hoopoe
+```
+
+Delta decides whether the background is dark or light from `dark` or `light` in your config or on the command line, else from your terminal's background, else from your `syntax-theme`, else dark. Neither `[delta "dark"]` nor `[delta "light"]` (nor any feature it lists) can change that decision, even if it sets `dark`, `light`, or a `syntax-theme` for the other mode. Options directly in the active mode section rank above `[delta]` and builtin feature sections, and below the command line. `--features`, or `DELTA_FEATURES` without a leading `+`, replaces it, as it replaces `features`. Any delta option or feature can go in these sections, not only a theme.

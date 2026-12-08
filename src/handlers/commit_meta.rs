@@ -44,11 +44,11 @@ impl StateMachine<'_> {
             draw::get_draw_function(self.config.commit_style.decoration_style);
         let (formatted_line, formatted_raw_line) = if self.config.hyperlinks {
             (
-                features::hyperlinks::format_commit_line_with_osc8_commit_hyperlink(
+                features::hyperlinks::format_commit_message_line_with_osc8_hyperlinks(
                     &self.line,
                     self.config,
                 ),
-                features::hyperlinks::format_commit_line_with_osc8_commit_hyperlink(
+                features::hyperlinks::format_commit_message_line_with_osc8_hyperlinks(
                     &self.raw_line,
                     self.config,
                 ),

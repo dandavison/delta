@@ -22,20 +22,33 @@ use terminal_colorsaurus::{color_scheme, QueryOptions};
 
 use crate::cli::{self, DetectDarkLight};
 use crate::color::{ColorMode, ColorMode::*};
+use crate::tests::TESTING;
 
-#[allow(non_snake_case)]
-pub fn set__color_mode__syntax_theme__syntax_set(opt: &mut cli::Opt, assets: HighlightingAssets) {
+/// Decide the mode delta renders in, light or dark: from `--light`, `--dark` or git config, else
+/// from the terminal's background, else from the syntax theme, else dark. It is decided before
+/// `[delta "dark"]` or `[delta "light"]` is added, so that neither can change the mode that
+/// selects it.
+pub fn set_color_mode(opt: &mut cli::Opt) {
     let terminal_color_mode = if !opt.light && !opt.dark && should_detect_color_mode(opt) {
         detect_color_mode()
     } else {
         None
     };
-    let (color_mode, syntax_theme_name) = get_color_mode_and_syntax_theme_name(
+    opt.computed.color_mode = get_color_mode_and_syntax_theme_name(
         opt.syntax_theme.as_ref(),
         get_color_mode(opt, terminal_color_mode),
-    );
-    opt.computed.color_mode = color_mode;
+    )
+    .0;
     opt.computed.terminal_color_mode = terminal_color_mode;
+}
+
+/// Set the syntax theme, and the syntax set, for the mode [`set_color_mode`] decided.
+#[allow(non_snake_case)]
+pub fn set__syntax_theme__syntax_set(opt: &mut cli::Opt, assets: HighlightingAssets) {
+    let (_, syntax_theme_name) = get_color_mode_and_syntax_theme_name(
+        opt.syntax_theme.as_ref(),
+        Some(opt.computed.color_mode),
+    );
 
     opt.computed.syntax_theme = if is_no_syntax_highlighting_syntax_theme_name(&syntax_theme_name) {
         None
@@ -96,9 +109,9 @@ fn get_color_mode(opt: &cli::Opt, terminal_color_mode: Option<ColorMode>) -> Opt
         Some(Dark)
     } else if should_detect_color_mode(opt) {
         terminal_color_mode
-    } else if opt.detect_dark_light == DetectDarkLight::Auto {
-        // Output that is not the terminal, as under `delta --tui`, which asks the
-        // terminal before it takes it over and says what it found.
+    } else if opt.detect_dark_light != DetectDarkLight::Never {
+        // Output that is not the terminal, or in-process TUI helpers while gitu owns the terminal:
+        // `delta tui` asked the terminal before taking it over and recorded what it found.
         match opt.env.terminal_color_mode.as_deref() {
             Some("dark") => Some(Dark),
             Some("light") => Some(Light),
@@ -111,8 +124,13 @@ fn get_color_mode(opt: &cli::Opt, terminal_color_mode: Option<ColorMode>) -> Opt
 
 /// See [`cli::Opt::detect_dark_light`] for a detailed explanation.
 fn should_detect_color_mode(opt: &cli::Opt) -> bool {
+    if opt.env.terminal_color_mode.is_some() {
+        return false;
+    }
     match opt.detect_dark_light {
-        DetectDarkLight::Auto => opt.color_only || stdout().is_terminal(),
+        // Tests do not ask the terminal (see `detect_color_mode`), so they behave as if stdout
+        // were not a terminal, wherever they are run.
+        DetectDarkLight::Auto => opt.color_only || (!TESTING && stdout().is_terminal()),
         DetectDarkLight::Always => true,
         DetectDarkLight::Never => false,
     }
@@ -226,7 +244,7 @@ mod tests {
         }
     }
 
-    /// A delta whose output is not the terminal, as under `delta --tui`, cannot ask
+    /// A delta whose output is not the terminal, as under `delta tui`, cannot ask
     /// the terminal its background, so it takes the background from whoever could.
     #[test]
     fn test_terminal_color_mode_from_env_var_when_stdout_is_not_the_terminal() {
@@ -251,5 +269,29 @@ mod tests {
         );
         assert_eq!(mode("dark", &["--light"]), Light);
         assert_eq!(mode("dark", &["--detect-dark-light", "never"]), Light);
+    }
+
+    /// color-only makes delta ask the terminal its background even when stdout is not the
+    /// terminal. When the command line turns off the color-only that git config turns on, delta
+    /// does not ask, so it takes the background from the env var as it would without color-only.
+    #[test]
+    fn test_color_only_turned_off_on_the_command_line_does_not_ask_the_terminal() {
+        let path = std::env::temp_dir().join(format!(
+            "delta__test_color_only_turned_off_{}.gitconfig",
+            std::process::id()
+        ));
+        let path = path.to_str().unwrap();
+        let opt = integration_test_utils::make_options_from_args_and_git_config_with_custom_env(
+            DeltaEnv {
+                terminal_color_mode: Some("light".into()),
+                ..DeltaEnv::default()
+            },
+            &["--features=-color-only"],
+            Some(b"[delta]\n    color-only = true\n"),
+            Some(path),
+        );
+        std::fs::remove_file(path).unwrap();
+        assert!(!opt.color_only);
+        assert_eq!(opt.computed.color_mode, Light);
     }
 }

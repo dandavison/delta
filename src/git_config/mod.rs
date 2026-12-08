@@ -150,6 +150,24 @@ impl GitConfig {
         self.remote_url.get_or_init(|| self.get_remote_url_impl())
     }
 
+    pub fn has_feature(&self, feature: &str) -> bool {
+        if !self.enabled {
+            return false;
+        }
+        let prefix = format!("delta.{feature}.");
+        if self
+            .config_from_env_var
+            .keys()
+            .any(|k| k.starts_with(&prefix))
+        {
+            return true;
+        }
+        let pattern = format!(r"^delta\.{}\.", regex::escape(feature));
+        self.config
+            .entries(Some(&pattern))
+            .is_ok_and(|mut entries| entries.next().is_some())
+    }
+
     pub fn for_each<F>(&self, regex: &str, mut f: F)
     where
         F: FnMut(&str, Option<&str>),
