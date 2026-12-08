@@ -675,4 +675,33 @@ mod tests {
             self.last_cost
         }
     }
+
+    #[test]
+    fn test_coalesced_operations_bounded_edge_cases() {
+        let mut ws = AlignWorkspace::new();
+
+        // Identical sequences exceeding max_cells (empty middle).
+        let x = [0, 1, 2, 3, 4, 5];
+        assert_eq!(ws.coalesced_operations_bounded(&x, &x, 0, 4), &[(NoOp, 6)]);
+
+        // Pure insertion / deletion in the middle exceeding max_cells.
+        let x_ins = [0, 1, 2, 3];
+        let y_ins = [0, 1, 9, 8, 7, 2, 3];
+        assert_eq!(
+            ws.coalesced_operations_bounded(&x_ins, &y_ins, 0, 10),
+            &[(NoOp, 2), (Insertion, 3), (NoOp, 2)]
+        );
+        assert_eq!(
+            ws.coalesced_operations_bounded(&y_ins, &x_ins, 0, 10),
+            &[(NoOp, 2), (Deletion, 3), (NoOp, 2)]
+        );
+
+        // Still over budget with no common prefix or suffix -> single Del+Ins fallback.
+        let x_disjoint = [10, 11, 12, 13];
+        let y_disjoint = [20, 21, 22, 23];
+        assert_eq!(
+            ws.coalesced_operations_bounded(&x_disjoint, &y_disjoint, 0, 10),
+            &[(Deletion, 4), (Insertion, 4)]
+        );
+    }
 }

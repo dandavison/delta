@@ -1183,4 +1183,117 @@ mod tests {
     fn is_edit(edit: &EditOperation) -> bool {
         *edit == Deletion || *edit == Insertion
     }
+
+    #[test]
+    fn test_exceeds_distance_lower_bound_never_prunes_valid_pair() {
+        let lines = [
+            "",
+            " ",
+            "\t\t",
+            "\n",
+            "\r\n",
+            "a",
+            "b",
+            "a b c",
+            "a b d",
+            "a   b   c",
+            "  a b c  \n",
+            "\ta\tb\tc\t\r\n",
+            "foo bar foo bar",
+            "bar foo",
+            "let x = foo(bar, baz);",
+            "let y = foo(bar, qux);",
+            "fn alpha() -> usize { 1 }",
+            "struct Beta { field: String }",
+            "a\x00b",
+            "a\x0bb",
+            "a\x7fb",
+            "バー foo",
+            "ビ foo",
+        ];
+        let regexes = [
+            Regex::new(r"\w+").unwrap(),
+            // Tokenization regex that can include whitespace inside a matched token
+            Regex::new(r"\w+\s+").unwrap(),
+            // Tokenization regex that matches individual characters
+            Regex::new(r".").unwrap(),
+        ];
+        let thresholds = [-0.1, 0.0, 0.01, 0.25, 0.5, 0.6, 0.75, 0.99, 1.0, 1.5];
+
+        for regex in &regexes {
+            let mut interner = HashMap::new();
+            let mut token_widths = Vec::new();
+            let tokenized: Vec<TokenizedLine<'_>> = lines
+                .iter()
+                .map(|line| tokenize_and_intern(line, regex, &mut interner, &mut token_widths))
+                .collect();
+            let mut ws = align::AlignWorkspace::new();
+
+            for (i, a) in tokenized.iter().enumerate() {
+                for (j, b) in tokenized.iter().enumerate() {
+                    let ops = ws.coalesced_operations_bounded(
+                        &a.ids,
+                        &b.ids,
+                        a.ids[0],
+                        align::MAX_TABLE_CELLS,
+                    );
+                    let (_, _, actual_distance) = annotate(
+                        ops, &a.tokens, &b.tokens, MinusNoop, Deletion, PlusNoop, Insertion,
+                        lines[i], lines[j],
+                    );
+
+                    for &threshold in &thresholds {
+                        if exceeds_distance_lower_bound(a, b, &token_widths, threshold) {
+                            assert!(
+                                actual_distance > threshold,
+                                "lower bound falsely pruned pair ({:?}, {:?}) at threshold {} (actual distance {}, regex {:?})",
+                                lines[i],
+                                lines[j],
+                                threshold,
+                                actual_distance,
+                                regex.as_str()
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_exceeds_distance_lower_bound_prunes_disjoint_and_skips_non_ascii() {
+        let regex = Regex::new(r"\w+").unwrap();
+        let mut interner = HashMap::new();
+        let mut token_widths = Vec::new();
+        let a = tokenize_and_intern("alpha beta gamma", &regex, &mut interner, &mut token_widths);
+        let b = tokenize_and_intern(
+            "delta epsilon zeta",
+            &regex,
+            &mut interner,
+            &mut token_widths,
+        );
+        let c = tokenize_and_intern("バー gamma", &regex, &mut interner, &mut token_widths);
+
+        assert!(exceeds_distance_lower_bound(&a, &b, &token_widths, 0.6));
+        assert!(!exceeds_distance_lower_bound(&a, &b, &token_widths, 1.0));
+        assert!(!exceeds_distance_lower_bound(&a, &c, &token_widths, 0.1));
+    }
+
+    #[test]
+    fn test_push_graphemes_matches_unicode_segmentation() {
+        let cases = [
+            "",
+            "abc 123 !@#",
+            "a\nb\tc",
+            "a\r\nb\rc\n",
+            "e\u{0301}バー",
+            "👨‍👩‍👧‍👦ascii\r\n",
+        ];
+        for s in cases {
+            let mut got = Vec::new();
+            push_graphemes(&mut got, s);
+            let expected: Vec<&str> = s.graphemes(true).collect();
+            assert_eq!(got, expected, "push_graphemes({s:?})");
+        }
+    }
 }

@@ -1349,5 +1349,46 @@ mod superimpose_style_sections {
                 ]
             );
         }
+
+        #[test]
+        fn test_reusable_highlight_lines_matches_fresh_highlight_lines_across_resets() {
+            let assets = crate::utils::bat::assets::load_highlighting_assets();
+            let syntax_set = assets.get_syntax_set().unwrap();
+            let theme = assets.get_theme("Monokai Extended");
+            let rs_syntax = syntax_set.find_syntax_by_extension("rs").unwrap();
+            let md_syntax = syntax_set.find_syntax_by_extension("md").unwrap();
+
+            let mut reusable = super::super::ReusableHighlightLines::new(rs_syntax, theme);
+
+            // Hunk 1: Rust with an unclosed block comment to verify reset() clears parse/highlight state.
+            let rs_unclosed = ["let x = 1;\n", "/* unclosed comment\n", "still comment\n"];
+            let mut fresh_rs = syntect::easy::HighlightLines::new(rs_syntax, theme);
+            for line in rs_unclosed {
+                assert_eq!(
+                    reusable.highlight_line(line, syntax_set).unwrap(),
+                    fresh_rs.highlight_line(line, syntax_set).unwrap()
+                );
+            }
+
+            // Hunk 2: Reset to Markdown.
+            reusable.reset(md_syntax);
+            let mut fresh_md = syntect::easy::HighlightLines::new(md_syntax, theme);
+            for line in ["# Heading\n", "Some `inline` text\n"] {
+                assert_eq!(
+                    reusable.highlight_line(line, syntax_set).unwrap(),
+                    fresh_md.highlight_line(line, syntax_set).unwrap()
+                );
+            }
+
+            // Hunk 3: Reset back to Rust; must not be stuck inside the block comment from Hunk 1.
+            reusable.reset(rs_syntax);
+            let mut fresh_rs_2 = syntect::easy::HighlightLines::new(rs_syntax, theme);
+            for line in ["pub fn main() {\n", "    println!(\"hi\");\n", "}\n"] {
+                assert_eq!(
+                    reusable.highlight_line(line, syntax_set).unwrap(),
+                    fresh_rs_2.highlight_line(line, syntax_set).unwrap()
+                );
+            }
+        }
     }
 }
