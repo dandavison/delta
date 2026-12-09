@@ -34,7 +34,8 @@ fn delta() -> Command {
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("COLORTERM", "truecolor")
         .env_remove("DELTA_FEATURES")
-        .env_remove("OSC1717");
+        .env_remove("OSC1717")
+        .env_remove("NO_COLOR");
     cmd
 }
 
@@ -50,6 +51,7 @@ fn cat_syntax_highlights_file_with_header_and_line_numbers() {
             "--paging=never",
             "--line-numbers",
             "cat",
+            "--color=always",
             file.to_str().unwrap(),
         ])
         .output()
@@ -106,6 +108,7 @@ fn cat_lines_selects_ranges_and_preserves_multiline_syntax() {
             "--line-numbers",
             "--file-style=omit",
             "cat",
+            "--color=always",
             "--lines",
             "2:3",
             "--lines",
@@ -157,6 +160,7 @@ fn cat_highlight_lines_applies_highlight_style() {
             "--file-style=omit",
             "--cat-highlight-line-style=syntax #112233",
             "cat",
+            "--color=always",
             "-H",
             "2",
             file.to_str().unwrap(),
@@ -196,6 +200,7 @@ fn cat_reads_stdin_with_language_and_file_name() {
             "--no-gitconfig",
             "--paging=never",
             "cat",
+            "--color=always",
             "-l",
             "rs",
             "--file-name",
@@ -246,6 +251,7 @@ fn cat_renders_markdown_and_respects_hyperlinks() {
             "--features=+render-markdown",
             "--hyperlinks",
             "cat",
+            "--color=always",
             file.to_str().unwrap(),
         ])
         .output()
@@ -274,6 +280,7 @@ fn cat_renders_markdown_and_respects_hyperlinks() {
             "--paging=never",
             "--features=+render-markdown",
             "cat",
+            "--color=always",
             file.to_str().unwrap(),
         ])
         .output()
@@ -297,6 +304,7 @@ fn cat_renders_markdown_and_respects_hyperlinks() {
             "--paging=never",
             "--features=-render-markdown",
             "cat",
+            "--color=always",
             file.to_str().unwrap(),
         ])
         .output()
@@ -323,7 +331,13 @@ fn cat_emits_osc1717_v1_records_when_requested() {
     let out = delta()
         .current_dir(dir.path())
         .env("OSC1717", "V1")
-        .args(["--no-gitconfig", "--paging=never", "cat", "code.rs"])
+        .args([
+            "--no-gitconfig",
+            "--paging=never",
+            "cat",
+            "--color=always",
+            "code.rs",
+        ])
         .output()
         .unwrap();
     assert!(
@@ -405,6 +419,7 @@ fn cat_exits_zero_on_broken_pipe() {
             "--no-gitconfig",
             "--paging=never",
             "cat",
+            "--color=always",
             file.to_str().unwrap(),
         ])
         .stdout(Stdio::piped())
@@ -460,6 +475,7 @@ fn cat_activates_cat_feature_from_gitconfig() {
             gitconfig.to_str().unwrap(),
             "--paging=never",
             "cat",
+            "--color=always",
             "-H",
             "1",
             file.to_str().unwrap(),
@@ -492,6 +508,7 @@ fn cat_activates_cat_feature_from_gitconfig() {
             "--paging=never",
             "--file-style=bold blue",
             "cat",
+            "--color=always",
             file.to_str().unwrap(),
         ])
         .output()
@@ -537,6 +554,7 @@ fn cat_feature_overrides_top_level_delta_and_builtin_feature_sections() {
             gitconfig.to_str().unwrap(),
             "--paging=never",
             "cat",
+            "--color=always",
             file.to_str().unwrap(),
         ])
         .output()
@@ -582,6 +600,7 @@ fn cat_detects_python_from_uv_run_shebang() {
             "--paging=never",
             "--file-style=omit",
             "cat",
+            "--color=always",
             file.to_str().unwrap(),
         ])
         .output()
@@ -598,6 +617,7 @@ fn cat_detects_python_from_uv_run_shebang() {
             "--paging=never",
             "--file-style=omit",
             "cat",
+            "--color=always",
             "--language=py",
             file.to_str().unwrap(),
         ])
@@ -619,6 +639,7 @@ fn cat_detects_python_from_uv_run_shebang() {
             "--paging=never",
             "--file-style=omit",
             "cat",
+            "--color=always",
         ])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -653,6 +674,7 @@ fn cat_detects_syntax_from_standard_shebang() {
             "--paging=never",
             "--file-style=omit",
             "cat",
+            "--color=always",
             file.to_str().unwrap(),
         ])
         .output()
@@ -665,6 +687,7 @@ fn cat_detects_syntax_from_standard_shebang() {
             "--paging=never",
             "--file-style=omit",
             "cat",
+            "--color=always",
             "--language=bash",
             file.to_str().unwrap(),
         ])
@@ -692,6 +715,7 @@ fn cat_detects_shebang_with_utf8_bom() {
             "--paging=never",
             "--file-style=omit",
             "cat",
+            "--color=always",
             file.to_str().unwrap(),
         ])
         .output()
@@ -704,6 +728,7 @@ fn cat_detects_shebang_with_utf8_bom() {
             "--paging=never",
             "--file-style=omit",
             "cat",
+            "--color=always",
             "--language=py",
             file.to_str().unwrap(),
         ])
@@ -731,6 +756,7 @@ fn cat_extension_and_language_flag_take_precedence_over_shebang() {
             "--paging=never",
             "--file-style=omit",
             "cat",
+            "--color=always",
             txt_file.to_str().unwrap(),
         ])
         .output()
@@ -743,6 +769,7 @@ fn cat_extension_and_language_flag_take_precedence_over_shebang() {
             "--paging=never",
             "--file-style=omit",
             "cat",
+            "--color=always",
             "--language=txt",
             txt_file.to_str().unwrap(),
         ])
@@ -755,4 +782,164 @@ fn cat_extension_and_language_flag_take_precedence_over_shebang() {
         String::from_utf8_lossy(&plain_out.stdout),
         "known .txt extension should take precedence over shebang"
     );
+}
+
+#[test]
+fn cat_outputs_input_bytes_unchanged_when_piped() {
+    let dir = TempDir::new();
+    let content: &[u8] = b"fn main() {\r\n\tlet s = \"\xff\";\n}";
+    let file = dir.path().join("main.rs");
+    std::fs::write(&file, content).unwrap();
+
+    let out = delta()
+        .args([
+            "--no-gitconfig",
+            "--paging=never",
+            "--line-numbers",
+            "cat",
+            file.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(out.stdout, content);
+}
+
+#[test]
+fn cat_outputs_markdown_source_unchanged_when_piped() {
+    let dir = TempDir::new();
+    let content = "# Hello\n\nSome *emphasis* and a [link](https://example.com).\n";
+    let file = dir.path().join("README.md");
+    std::fs::write(&file, content).unwrap();
+
+    let out = delta()
+        .args([
+            "--no-gitconfig",
+            "--paging=never",
+            "cat",
+            file.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    assert_eq!(String::from_utf8_lossy(&out.stdout), content);
+}
+
+#[test]
+fn cat_outputs_stdin_bytes_unchanged_when_piped() {
+    let content: &[u8] = b"def f():\r\n\treturn \"\xff\"\n";
+    let mut child = delta()
+        .args(["--no-gitconfig", "--paging=never", "cat", "-l", "py"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(content).unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success());
+    assert_eq!(out.stdout, content);
+}
+
+#[test]
+fn cat_outputs_selected_lines_unchanged_when_piped() {
+    let dir = TempDir::new();
+    let file = dir.path().join("sample.rs");
+    std::fs::write(&file, "one\r\ntwo\nthree\nfour\nfive").unwrap();
+
+    let out = delta()
+        .args([
+            "--no-gitconfig",
+            "--paging=never",
+            "cat",
+            "--lines",
+            "2:3",
+            "--lines",
+            "5",
+            file.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "two\nthree\nfive");
+}
+
+#[test]
+fn cat_color_never_keeps_header_and_line_numbers_without_escapes() {
+    let dir = TempDir::new();
+    let file = dir.path().join("hello.rs");
+    std::fs::write(&file, "fn main() {\n    println!(\"hi\");\n}\n").unwrap();
+
+    let out = delta()
+        .args([
+            "--no-gitconfig",
+            "--paging=never",
+            "--line-numbers",
+            "cat",
+            "--color=never",
+            file.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(!stdout.contains('\x1b'), "unexpected escape:\n{:?}", stdout);
+    assert!(stdout.contains("hello.rs"), "missing header:\n{}", stdout);
+    assert!(
+        stdout.contains("   2 │     println!(\"hi\");\n"),
+        "missing line-numbered line 2:\n{}",
+        stdout
+    );
+}
+
+#[test]
+fn cat_color_only_colors_without_header_or_line_numbers() {
+    let dir = TempDir::new();
+    let file = dir.path().join("hello.rs");
+    std::fs::write(&file, "fn main() {\n    println!(\"hi\");\n}\n").unwrap();
+
+    let out = delta()
+        .args([
+            "--no-gitconfig",
+            "--paging=never",
+            "--line-numbers",
+            "--color-only",
+            "cat",
+            "--color=always",
+            file.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains('\x1b'), "expected color:\n{:?}", stdout);
+    assert!(
+        !stdout.contains("hello.rs"),
+        "unexpected header:\n{}",
+        stdout
+    );
+    assert!(
+        !stdout.contains('│'),
+        "unexpected line numbers:\n{}",
+        stdout
+    );
+    let plain = strip_sgr(&stdout);
+    assert_eq!(plain, "fn main() {\n    println!(\"hi\");\n}\n");
+}
+
+/// Remove SGR sequences (`ESC [ ... m`).
+fn strip_sgr(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(i) = rest.find("\x1b[") {
+        out.push_str(&rest[..i]);
+        let after = &rest[i + 2..];
+        let end = after.find('m').expect("unterminated SGR sequence");
+        rest = &after[end + 1..];
+    }
+    out.push_str(rest);
+    out
 }
