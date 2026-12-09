@@ -146,7 +146,12 @@ fn run(args: &Args) -> Res<i32> {
 fn use_delta_as_renderer(config: &mut Config, delta: &str) {
     let diff = &mut config.general.diff_renderer;
     diff.command = vec![delta.into()];
-    diff.cat_command = vec![delta.into(), "--paging=never".into(), "cat".into()];
+    diff.cat_command = vec![
+        delta.into(),
+        "--paging=never".into(),
+        "cat".into(),
+        "--color=always".into(),
+    ];
     #[cfg(feature = "rgi")]
     {
         diff.rg_command = vec![delta.into(), "rgi".into()];
