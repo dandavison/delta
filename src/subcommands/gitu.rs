@@ -128,9 +128,8 @@ fn run(args: &Args) -> Res<i32> {
     env::set_var(crate::env::DELTA_TERMINAL_COLOR_MODE, mode);
     let config = Arc::new(config);
 
-    let hook_config = config.clone();
     panic::set_hook(Box::new(move |panic_info| {
-        if let Err(err) = term::backend().reset_term(&hook_config) {
+        if let Err(err) = term::backend().reset_term() {
             eprintln!("Error: {err}");
         }
         eprintln!("{panic_info}");
