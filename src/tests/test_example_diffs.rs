@@ -2389,6 +2389,26 @@ src/align.rs:71: impl<'a> Alignment<'a> { │
         "###);
     }
 
+    #[test]
+    fn test_svelte_expression_followed_by_block_comment_does_not_hang() {
+        // Regression test for sharkdp/bat#4080 (fixed in bat 0.27.0): a Svelte expression
+        // followed by a block comment caused infinite backtracking in syntax highlighting.
+        DeltaTest::with_args(&[])
+            .with_input(
+                "\
+diff --git a/test.svelte b/test.svelte
+index 1111111..2222222 100644
+--- a/test.svelte
++++ b/test.svelte
+@@ -1,2 +1,3 @@
+ a {
+   b
++  /** comment */
+",
+            )
+            .expect_contains("/** comment */");
+    }
+
     const GIT_DIFF_OF_WIDTH_81: &str = r#"
 --- a.rs
 +++ b.rs
