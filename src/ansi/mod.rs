@@ -29,10 +29,16 @@ pub(crate) fn osc8_hyperlink_uri(osc_sequence: &str) -> Option<&str> {
 }
 
 pub fn strip_ansi_codes(s: &str) -> String {
+    if !s.as_bytes().iter().any(|&b| b == 0x1b || b == 0x7f) {
+        return s.to_owned();
+    }
     strip_ansi_codes_from_strings_iterator(ansi_strings_iterator(s))
 }
 
 pub fn measure_text_width(s: &str) -> usize {
+    if !s.as_bytes().iter().any(|&b| b == 0x1b || b == 0x7f) {
+        return s.width();
+    }
     ansi_strings_iterator(s).fold(0, |acc, (element, is_ansi)| {
         acc + if is_ansi { 0 } else { element.width() }
     })
@@ -200,6 +206,9 @@ pub fn parse_style_sections(s: &str) -> Vec<(ansi_term::Style, &str)> {
 
 // Return the first CSI element, if any, as an `ansi_term::Style`.
 pub fn parse_first_style(s: &str) -> Option<ansi_term::Style> {
+    if !s.as_bytes().contains(&0x1b) {
+        return None;
+    }
     AnsiElementIterator::new(s).find_map(|el| match el {
         Element::Sgr(style, _, _) => Some(style),
         _ => None,
@@ -207,6 +216,9 @@ pub fn parse_first_style(s: &str) -> Option<ansi_term::Style> {
 }
 
 pub fn string_starts_with_ansi_style_sequence(s: &str) -> bool {
+    if !matches!(s.as_bytes().first(), Some(0x1b | 0x7f)) {
+        return false;
+    }
     AnsiElementIterator::new(s)
         .next()
         .map(|el| matches!(el, Element::Sgr(_, _, _)))
@@ -217,6 +229,9 @@ pub fn string_starts_with_ansi_style_sequence(s: &str) -> bool {
 /// counts bytes in non-ANSI-escape-sequence content only. All ANSI escape sequences in the
 /// original string are preserved.
 pub fn ansi_preserving_slice(s: &str, start: usize) -> String {
+    if !s.as_bytes().contains(&0x1b) {
+        return s[start.min(s.len())..].to_owned();
+    }
     AnsiElementIterator::new(s)
         .scan(0, |index, element| {
             // `index` is the index in non-ANSI-escape-sequence content.
@@ -313,6 +328,8 @@ mod tests {
             assert_eq!(strip_ansi_codes(s), *s);
         }
         assert_eq!(strip_ansi_codes("\x1b[31mバー\x1b[0m"), "バー");
+        assert_eq!(strip_ansi_codes("a\x7fb"), "a\x7fb");
+        assert_eq!(strip_ansi_codes("a\x00b\tc\nd"), "a\x00b\tc\nd");
     }
 
     #[test]
@@ -493,5 +510,104 @@ mod tests {
                 " c",
             ]
         );
+    }
+
+    #[test]
+    fn test_fast_paths_match_ansi_element_iterator() {
+        use super::{
+            ansi_strings_iterator, strip_ansi_codes_from_strings_iterator, AnsiElementIterator,
+            Element,
+        };
+        use itertools::Itertools;
+        use unicode_width::UnicodeWidthStr;
+
+        let mut samples: Vec<String> = (0u8..=0x7f).map(|b| (b as char).to_string()).collect();
+        samples.extend(
+            [
+                "",
+                "plain ascii",
+                "バー",
+                "a\x7fb",
+                "\x7f\x7f",
+                "\x7fa",
+                "a\x7f",
+                "\x7f\x1b[31mred\x1b[0m",
+                "a\x18b\x1ac",
+                "\u{0080}\u{009b}[31mfoo",
+                "\x1b[31mバー\x1b[0m",
+                "prefix\x1b[32mgreen\x1b[0msuffix",
+                "\x1b]8;;https://example.com\x1b\\link\x1b]8;;\x1b\\",
+                "\x1b[Khello",
+            ]
+            .iter()
+            .map(|s| (*s).to_string()),
+        );
+
+        for s in &samples {
+            let ref_strip = strip_ansi_codes_from_strings_iterator(ansi_strings_iterator(s));
+            assert_eq!(strip_ansi_codes(s), ref_strip, "strip_ansi_codes({s:?})");
+
+            let ref_width = ansi_strings_iterator(s).fold(0, |acc, (element, is_ansi)| {
+                acc + if is_ansi { 0 } else { element.width() }
+            });
+            assert_eq!(
+                measure_text_width(s),
+                ref_width,
+                "measure_text_width({s:?})"
+            );
+
+            let ref_first = AnsiElementIterator::new(s).find_map(|el| match el {
+                Element::Sgr(style, _, _) => Some(style),
+                _ => None,
+            });
+            assert_eq!(parse_first_style(s), ref_first, "parse_first_style({s:?})");
+
+            let ref_starts = AnsiElementIterator::new(s)
+                .next()
+                .map(|el| matches!(el, Element::Sgr(_, _, _)))
+                .unwrap_or(false);
+            assert_eq!(
+                string_starts_with_ansi_style_sequence(s),
+                ref_starts,
+                "string_starts_with_ansi_style_sequence({s:?})"
+            );
+
+            // Check ansi_preserving_slice at every valid char boundary plus past-end.
+            let mut offsets: Vec<usize> = s.char_indices().map(|(i, _)| i).collect();
+            offsets.push(s.len());
+            offsets.push(s.len() + 2);
+            for start in offsets {
+                // Reference implementation only slices valid char boundaries in non-ANSI text;
+                // only compare when s has no ANSI sequences or start == 0 / past-end.
+                if !s.contains('\x1b') || start == 0 || start >= s.len() {
+                    let ref_slice = AnsiElementIterator::new(s)
+                        .scan(0, |index, element| {
+                            Some(match element {
+                                Element::Sgr(_, a, b)
+                                | Element::Csi(a, b)
+                                | Element::Esc(a, b)
+                                | Element::Osc(a, b) => &s[a..b],
+                                Element::Text(a, b) => {
+                                    let i = *index;
+                                    *index += b - a;
+                                    if *index <= start {
+                                        ""
+                                    } else if i > start {
+                                        &s[a..b]
+                                    } else {
+                                        &s[(a + start - i)..b]
+                                    }
+                                }
+                            })
+                        })
+                        .join("");
+                    assert_eq!(
+                        ansi_preserving_slice(s, start),
+                        ref_slice,
+                        "ansi_preserving_slice({s:?}, {start})"
+                    );
+                }
+            }
+        }
     }
 }

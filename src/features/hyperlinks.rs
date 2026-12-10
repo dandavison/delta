@@ -149,8 +149,12 @@ fn format_issue_hyperlinks<'a>(line: &'a str, config: &Config) -> Cow<'a, str> {
                         let number = &seg[hash_idx + 1..num_end];
 
                         let (match_start, cross_slug) = if let Some((owner_start, slug)) =
-                            find_cross_repo_prefix(seg, hash_idx, min_prefix_start, prev_visible_char)
-                        {
+                            find_cross_repo_prefix(
+                                seg,
+                                hash_idx,
+                                min_prefix_start,
+                                prev_visible_char,
+                            ) {
                             (owner_start, Some(slug))
                         } else {
                             let prev_char =
@@ -165,8 +169,8 @@ fn format_issue_hyperlinks<'a>(line: &'a str, config: &Config) -> Cow<'a, str> {
                         if let Some(url) = repo.format_issue_url(cross_slug, number) {
                             let abs_start = seg_start + match_start;
                             let abs_end = seg_start + num_end;
-                            let out =
-                                result.get_or_insert_with(|| String::with_capacity(line.len() + 64));
+                            let out = result
+                                .get_or_insert_with(|| String::with_capacity(line.len() + 64));
                             out.push_str(&line[copied_up_to..abs_start]);
                             out.push_str(&format_osc8_hyperlink(&url, &line[abs_start..abs_end]));
                             copied_up_to = abs_end;
@@ -220,20 +224,18 @@ fn is_valid_bare_issue_boundary(prev: Option<char>) -> bool {
 fn is_valid_cross_repo_boundary(prev: Option<char>) -> bool {
     match prev {
         None => true,
-        Some(c) => {
-            !c.is_alphanumeric() && !matches!(c, '_' | '/' | ':' | '.' | '-' | '#' | '&')
-        }
+        Some(c) => !c.is_alphanumeric() && !matches!(c, '_' | '/' | ':' | '.' | '-' | '#' | '&'),
     }
 }
 
 /// If `seg[min_start..hash_idx]` ends with a valid GitHub `owner/repo` at a clean boundary,
 /// return `(owner_start, "owner/repo")`.
-fn find_cross_repo_prefix<'a>(
-    seg: &'a str,
+fn find_cross_repo_prefix(
+    seg: &str,
     hash_idx: usize,
     min_start: usize,
     prev_visible_char: Option<char>,
-) -> Option<(usize, &'a str)> {
+) -> Option<(usize, &str)> {
     let bytes = seg.as_bytes();
     let mut repo_start = hash_idx;
     while repo_start > min_start

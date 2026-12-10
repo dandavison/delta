@@ -6,9 +6,46 @@ use ansi_term::ANSIString;
 use itertools::Itertools;
 use lazy_static::lazy_static;
 use regex::Regex;
-use syntect::easy::HighlightLines;
-use syntect::highlighting::Style as SyntectStyle;
-use syntect::parsing::{SyntaxReference, SyntaxSet};
+use syntect::highlighting::{
+    HighlightIterator, HighlightState, Highlighter, Style as SyntectStyle, Theme,
+};
+use syntect::parsing::{ParseState, ScopeStack, SyntaxReference, SyntaxSet};
+
+/// Wrapper around `syntect`'s highlighter that constructs the compiled
+/// `Highlighter` (and sorted theme scope rules) once and reuses it across
+/// hunk/file resets instead of re-sorting the theme on every `set_highlighter`.
+pub struct ReusableHighlightLines<'a> {
+    highlighter: Highlighter<'a>,
+    parse_state: ParseState,
+    highlight_state: HighlightState,
+}
+
+impl<'a> ReusableHighlightLines<'a> {
+    pub fn new(syntax: &SyntaxReference, theme: &'a Theme) -> Self {
+        let highlighter = Highlighter::new(theme);
+        let highlight_state = HighlightState::new(&highlighter, ScopeStack::new());
+        Self {
+            highlighter,
+            parse_state: ParseState::new(syntax),
+            highlight_state,
+        }
+    }
+
+    pub fn reset(&mut self, syntax: &SyntaxReference) {
+        self.parse_state = ParseState::new(syntax);
+        self.highlight_state = HighlightState::new(&self.highlighter, ScopeStack::new());
+    }
+
+    pub fn highlight_line<'b>(
+        &mut self,
+        line: &'b str,
+        syntax_set: &SyntaxSet,
+    ) -> Result<Vec<(SyntectStyle, &'b str)>, syntect::Error> {
+        let ops = self.parse_state.parse_line(line, syntax_set)?;
+        let iter = HighlightIterator::new(&mut self.highlight_state, &ops, line, &self.highlighter);
+        Ok(iter.collect())
+    }
+}
 
 use crate::cli;
 use crate::config::{self, delta_unreachable, Config};
@@ -36,7 +73,7 @@ pub struct Painter<'p> {
     pub minus_no_newline_marker: Option<String>,
     pub writer: &'p mut dyn Write,
     pub syntax: &'p SyntaxReference,
-    pub highlighter: Option<HighlightLines<'p>>,
+    pub highlighter: Option<ReusableHighlightLines<'p>>,
     pub config: &'p config::Config,
     // Whether the lines being painted are laid out side-by-side. Starts out as
     // config.side_by_side, but can be changed between hunks.
@@ -212,8 +249,13 @@ impl<'p> Painter<'p> {
 
     pub fn set_highlighter(&mut self) {
         if let Some(ref syntax_theme) = self.config.syntax_theme {
-            self.highlighter = Some(HighlightLines::new(self.syntax, syntax_theme))
-        };
+            match self.highlighter {
+                Some(ref mut highlighter) => highlighter.reset(self.syntax),
+                None => {
+                    self.highlighter = Some(ReusableHighlightLines::new(self.syntax, syntax_theme));
+                }
+            }
+        }
     }
 
     pub fn paint_buffered_minus_and_plus_lines(&mut self) {
@@ -447,13 +489,15 @@ impl<'p> Painter<'p> {
 
     /// Emit line with ANSI sequences that extend the background color to the terminal width.
     pub fn right_fill_background_color(line: &mut String, fill_style: Style) {
+        use std::fmt::Write as _;
         // HACK: How to properly incorporate the ANSI_CSI_CLEAR_TO_EOL into ansi_strings?
-        line.push_str(&ansi_term::ANSIStrings(&[fill_style.paint("")]).to_string());
-        if line
-            .to_lowercase()
-            .ends_with(&ansi::ANSI_SGR_RESET.to_lowercase())
+        let _ = write!(line, "{}", ansi_term::ANSIStrings(&[fill_style.paint("")]));
+        let reset_len = ansi::ANSI_SGR_RESET.len();
+        if line.len() >= reset_len
+            && line.as_bytes()[line.len() - reset_len..]
+                .eq_ignore_ascii_case(ansi::ANSI_SGR_RESET.as_bytes())
         {
-            line.truncate(line.len() - ansi::ANSI_SGR_RESET.len());
+            line.truncate(line.len() - reset_len);
         }
         line.push_str(ansi::ANSI_CSI_CLEAR_TO_EOL);
         line.push_str(ansi::ANSI_SGR_RESET);
@@ -524,7 +568,7 @@ impl<'p> Painter<'p> {
             }
 
             if !text.is_empty() {
-                ansi_strings.push(section_style.paint(text.as_str()));
+                ansi_strings.push(section_style.paint(text.as_ref()));
             }
             handled_prefix = true;
         }
@@ -695,7 +739,7 @@ pub fn paint_minus_and_plus_lines(
     lines: MinusPlus<&Vec<(String, State)>>,
     line_numbers_data: &mut Option<LineNumbersData>,
     diff_line_metadata: &mut Option<&mut DiffLineMetadata>,
-    highlighter: &mut Option<HighlightLines>,
+    highlighter: &mut Option<ReusableHighlightLines>,
     output_buffer: &mut String,
     side_by_side: bool,
     minus_no_newline_marker: Option<&str>,
@@ -784,7 +828,7 @@ pub fn paint_minus_and_plus_lines(
 
 pub fn get_syntax_style_sections_for_lines<'a>(
     lines: &'a [(String, State)],
-    highlighter: Option<&mut HighlightLines>,
+    highlighter: Option<&mut ReusableHighlightLines>,
     config: &config::Config,
 ) -> Vec<LineSections<'a, SyntectStyle>> {
     let mut line_sections = Vec::new();
@@ -1000,10 +1044,32 @@ fn style_sections_contain_more_than_one_style(sections: &[(Style, &str)]) -> boo
 }
 
 mod superimpose_style_sections {
+    use std::borrow::Cow;
+
     use syntect::highlighting::Style as SyntectStyle;
 
     use crate::style::Style;
     use crate::utils::bat::terminal::to_ansi_color;
+
+    #[inline]
+    fn make_superimposed_style(
+        syntect_style: SyntectStyle,
+        style: Style,
+        true_color: bool,
+        null_syntect_style: SyntectStyle,
+    ) -> Style {
+        if style.is_syntax_highlighted && syntect_style != null_syntect_style {
+            Style {
+                ansi_term_style: ansi_term::Style {
+                    foreground: to_ansi_color(syntect_style.foreground, true_color),
+                    ..style.ansi_term_style
+                },
+                ..style
+            }
+        } else {
+            style
+        }
+    }
 
     // We have two different annotations of the same line:
     // `syntax_style_sections` contains foreground styles computed by syntect,
@@ -1012,97 +1078,133 @@ mod superimpose_style_sections {
     // they may indicate that the foreground color comes from syntax
     // highlighting (the is_syntax_highlighting attribute on style::Style). This
     // function takes in the two input streams and outputs one stream with a
-    // single style assigned to each character.
-    pub fn superimpose_style_sections(
-        syntax_style_sections: &[(SyntectStyle, &str)],
-        diff_style_sections: &[(Style, &str)],
+    // single style assigned to each section.
+    pub fn superimpose_style_sections<'a>(
+        syntax_style_sections: &[(SyntectStyle, &'a str)],
+        diff_style_sections: &[(Style, &'a str)],
         true_color: bool,
         null_syntect_style: SyntectStyle,
-    ) -> Vec<(Style, String)> {
+    ) -> Vec<(Style, Cow<'a, str>)> {
         coalesce(
-            superimpose(
-                explode(syntax_style_sections)
-                    .iter()
-                    .zip(explode(diff_style_sections))
-                    .collect::<Vec<(&(SyntectStyle, char), (Style, char))>>(),
-            ),
+            superimpose(syntax_style_sections, diff_style_sections),
             true_color,
             null_syntect_style,
         )
     }
 
-    fn explode<T>(style_sections: &[(T, &str)]) -> Vec<(T, char)>
-    where
-        T: Copy,
-    {
-        let mut exploded: Vec<(T, char)> = Vec::new();
-        for (style, s) in style_sections {
-            for c in s.chars() {
-                exploded.push((*style, c));
-            }
-        }
-        exploded
+    struct SuperimposedSections<'a, 'b> {
+        syntax: &'b [(SyntectStyle, &'a str)],
+        diff: &'b [(Style, &'a str)],
+        s_off: usize,
+        d_off: usize,
     }
 
-    #[allow(clippy::type_complexity)]
-    fn superimpose(
-        style_section_pairs: Vec<(&(SyntectStyle, char), (Style, char))>,
-    ) -> Vec<((SyntectStyle, Style), char)> {
-        let mut superimposed: Vec<((SyntectStyle, Style), char)> = Vec::new();
-        for ((syntax_style, char_1), (style, char_2)) in style_section_pairs {
-            if *char_1 != char_2 {
-                panic!(
-                    "String mismatch encountered while superimposing style sections: '{}' vs '{}'",
-                    *char_1, char_2
-                )
+    impl<'a> Iterator for SuperimposedSections<'a, '_> {
+        type Item = ((SyntectStyle, Style), &'a str);
+
+        #[inline]
+        fn next(&mut self) -> Option<Self::Item> {
+            while let Some((_, s)) = self.syntax.first() {
+                if self.s_off < s.len() {
+                    break;
+                }
+                self.syntax = &self.syntax[1..];
+                self.s_off = 0;
             }
-            superimposed.push(((*syntax_style, style), *char_1));
+            while let Some((_, d)) = self.diff.first() {
+                if self.d_off < d.len() {
+                    break;
+                }
+                self.diff = &self.diff[1..];
+                self.d_off = 0;
+            }
+
+            let &(syntax_style, s_str) = self.syntax.first()?;
+            let &(diff_style, d_str) = self.diff.first()?;
+            let s_rem = &s_str[self.s_off..];
+            let d_rem = &d_str[self.d_off..];
+            let take = s_rem.len().min(d_rem.len());
+
+            if s_rem.as_bytes()[..take] != d_rem.as_bytes()[..take] {
+                for (c1, c2) in s_rem.chars().zip(d_rem.chars()) {
+                    if c1 != c2 {
+                        panic!(
+                            "String mismatch encountered while superimposing style sections: '{}' vs '{}'",
+                            c1, c2
+                        );
+                    }
+                }
+                unreachable!();
+            }
+
+            self.s_off += take;
+            self.d_off += take;
+            Some(((syntax_style, diff_style), &s_rem[..take]))
         }
-        superimposed
+
+        #[inline]
+        fn size_hint(&self) -> (usize, Option<usize>) {
+            (0, Some(self.syntax.len() + self.diff.len()))
+        }
     }
 
-    fn coalesce(
-        style_sections: Vec<((SyntectStyle, Style), char)>,
+    fn superimpose<'a, 'b>(
+        syntax_style_sections: &'b [(SyntectStyle, &'a str)],
+        diff_style_sections: &'b [(Style, &'a str)],
+    ) -> SuperimposedSections<'a, 'b> {
+        SuperimposedSections {
+            syntax: syntax_style_sections,
+            diff: diff_style_sections,
+            s_off: 0,
+            d_off: 0,
+        }
+    }
+
+    fn coalesce<'a>(
+        style_sections: impl Iterator<Item = ((SyntectStyle, Style), &'a str)>,
         true_color: bool,
         null_syntect_style: SyntectStyle,
-    ) -> Vec<(Style, String)> {
-        let make_superimposed_style = |(syntect_style, style): (SyntectStyle, Style)| {
-            if style.is_syntax_highlighted && syntect_style != null_syntect_style {
-                Style {
-                    ansi_term_style: ansi_term::Style {
-                        foreground: to_ansi_color(syntect_style.foreground, true_color),
-                        ..style.ansi_term_style
-                    },
-                    ..style
-                }
-            } else {
-                style
-            }
-        };
-        let mut coalesced: Vec<(Style, String)> = Vec::new();
-        let mut style_sections = style_sections.iter();
-        if let Some((style_pair, c)) = style_sections.next() {
-            let mut current_string = c.to_string();
-            let mut current_style_pair = style_pair;
-            for (style_pair, c) in style_sections {
-                if style_pair != current_style_pair {
-                    let style = make_superimposed_style(*current_style_pair);
-                    coalesced.push((style, current_string));
-                    current_string = String::new();
-                    current_style_pair = style_pair;
-                }
-                current_string.push(*c);
-            }
+    ) -> Vec<(Style, Cow<'a, str>)> {
+        let mut coalesced: Vec<(Style, Cow<'a, str>)> =
+            Vec::with_capacity(style_sections.size_hint().1.unwrap_or(0));
+        let mut current: Option<((SyntectStyle, Style), Cow<'a, str>)> = None;
 
+        for (pair, chunk) in style_sections {
+            match current {
+                Some((cur_pair, ref mut cur_text)) if cur_pair == pair => {
+                    cur_text.to_mut().push_str(chunk);
+                }
+                Some((cur_pair, cur_text)) => {
+                    let style = make_superimposed_style(
+                        cur_pair.0,
+                        cur_pair.1,
+                        true_color,
+                        null_syntect_style,
+                    );
+                    coalesced.push((style, cur_text));
+                    current = Some((pair, Cow::Borrowed(chunk)));
+                }
+                None => {
+                    current = Some((pair, Cow::Borrowed(chunk)));
+                }
+            }
+        }
+
+        if let Some((cur_pair, mut cur_text)) = current {
             // TODO: This is not the ideal location for the following code.
-            if current_string.ends_with('\n') {
+            if cur_text.ends_with('\n') {
                 // Remove the terminating newline whose presence was necessary for the syntax
                 // highlighter to work correctly.
-                current_string.truncate(current_string.len() - 1);
+                match cur_text {
+                    Cow::Borrowed(s) => cur_text = Cow::Borrowed(&s[..s.len() - 1]),
+                    Cow::Owned(ref mut s) => s.truncate(s.len() - 1),
+                }
             }
-            let style = make_superimposed_style(*current_style_pair);
-            coalesced.push((style, current_string));
+            let style =
+                make_superimposed_style(cur_pair.0, cur_pair.1, true_color, null_syntect_style);
+            coalesced.push((style, cur_text));
         }
+
         coalesced
     }
 
@@ -1175,7 +1277,7 @@ mod superimpose_style_sections {
         fn test_superimpose_style_sections_1() {
             let sections_1 = vec![(*SYNTAX_STYLE, "ab")];
             let sections_2 = vec![(*SYNTAX_HIGHLIGHTED_STYLE, "ab")];
-            let superimposed = vec![(*SUPERIMPOSED_STYLE, "ab".to_string())];
+            let superimposed = vec![(*SUPERIMPOSED_STYLE, Cow::Borrowed("ab"))];
             assert_eq!(
                 superimpose_style_sections(&sections_1, &sections_2, true, SyntectStyle::default()),
                 superimposed
@@ -1189,7 +1291,7 @@ mod superimpose_style_sections {
                 (*SYNTAX_HIGHLIGHTED_STYLE, "a"),
                 (*SYNTAX_HIGHLIGHTED_STYLE, "b"),
             ];
-            let superimposed = vec![(*SUPERIMPOSED_STYLE, String::from("ab"))];
+            let superimposed = vec![(*SUPERIMPOSED_STYLE, Cow::Owned(String::from("ab")))];
             assert_eq!(
                 superimpose_style_sections(&sections_1, &sections_2, true, SyntectStyle::default()),
                 superimposed
@@ -1200,7 +1302,7 @@ mod superimpose_style_sections {
         fn test_superimpose_style_sections_3() {
             let sections_1 = vec![(*SYNTAX_STYLE, "ab")];
             let sections_2 = vec![(*NON_SYNTAX_HIGHLIGHTED_STYLE, "ab")];
-            let superimposed = vec![(*NON_SYNTAX_HIGHLIGHTED_STYLE, "ab".to_string())];
+            let superimposed = vec![(*NON_SYNTAX_HIGHLIGHTED_STYLE, Cow::Borrowed("ab"))];
             assert_eq!(
                 superimpose_style_sections(&sections_1, &sections_2, true, SyntectStyle::default()),
                 superimposed
@@ -1208,22 +1310,85 @@ mod superimpose_style_sections {
         }
 
         #[test]
-        fn test_explode() {
-            let arbitrary = 0;
+        fn test_superimpose_style_sections_strips_trailing_newline_and_handles_utf8() {
+            let sections_1 = vec![(*SYNTAX_STYLE, "バー\n")];
+            let sections_2 = vec![
+                (*SYNTAX_HIGHLIGHTED_STYLE, "バ"),
+                (*NON_SYNTAX_HIGHLIGHTED_STYLE, "ー\n"),
+            ];
             assert_eq!(
-                explode(&[(arbitrary, "ab")]),
-                vec![(arbitrary, 'a'), (arbitrary, 'b')]
-            )
+                superimpose_style_sections(&sections_1, &sections_2, true, SyntectStyle::default()),
+                vec![
+                    (*SUPERIMPOSED_STYLE, Cow::Borrowed("バ")),
+                    (*NON_SYNTAX_HIGHLIGHTED_STYLE, Cow::Borrowed("ー")),
+                ]
+            );
+        }
+
+        #[test]
+        #[should_panic(expected = "String mismatch encountered while superimposing style sections")]
+        fn test_superimpose_style_sections_mismatch_panics() {
+            let sections_1 = vec![(*SYNTAX_STYLE, "ab")];
+            let sections_2 = vec![(*SYNTAX_HIGHLIGHTED_STYLE, "ac")];
+            superimpose_style_sections(&sections_1, &sections_2, true, SyntectStyle::default());
         }
 
         #[test]
         fn test_superimpose() {
-            let x = (*SYNTAX_STYLE, 'a');
-            let pairs = vec![(&x, (*SYNTAX_HIGHLIGHTED_STYLE, 'a'))];
+            let syntax_sections = vec![(*SYNTAX_STYLE, "ab")];
+            let diff_sections = vec![
+                (*SYNTAX_HIGHLIGHTED_STYLE, "a"),
+                (*NON_SYNTAX_HIGHLIGHTED_STYLE, "b"),
+            ];
+            let superimposed: Vec<_> = superimpose(&syntax_sections, &diff_sections).collect();
             assert_eq!(
-                superimpose(pairs),
-                vec![((*SYNTAX_STYLE, *SYNTAX_HIGHLIGHTED_STYLE), 'a')]
+                superimposed,
+                vec![
+                    ((*SYNTAX_STYLE, *SYNTAX_HIGHLIGHTED_STYLE), "a"),
+                    ((*SYNTAX_STYLE, *NON_SYNTAX_HIGHLIGHTED_STYLE), "b"),
+                ]
             );
+        }
+
+        #[test]
+        fn test_reusable_highlight_lines_matches_fresh_highlight_lines_across_resets() {
+            let assets = crate::utils::bat::assets::load_highlighting_assets();
+            let syntax_set = assets.get_syntax_set().unwrap();
+            let theme = assets.get_theme("Monokai Extended");
+            let rs_syntax = syntax_set.find_syntax_by_extension("rs").unwrap();
+            let md_syntax = syntax_set.find_syntax_by_extension("md").unwrap();
+
+            let mut reusable = super::super::ReusableHighlightLines::new(rs_syntax, theme);
+
+            // Hunk 1: Rust with an unclosed block comment to verify reset() clears parse/highlight state.
+            let rs_unclosed = ["let x = 1;\n", "/* unclosed comment\n", "still comment\n"];
+            let mut fresh_rs = syntect::easy::HighlightLines::new(rs_syntax, theme);
+            for line in rs_unclosed {
+                assert_eq!(
+                    reusable.highlight_line(line, syntax_set).unwrap(),
+                    fresh_rs.highlight_line(line, syntax_set).unwrap()
+                );
+            }
+
+            // Hunk 2: Reset to Markdown.
+            reusable.reset(md_syntax);
+            let mut fresh_md = syntect::easy::HighlightLines::new(md_syntax, theme);
+            for line in ["# Heading\n", "Some `inline` text\n"] {
+                assert_eq!(
+                    reusable.highlight_line(line, syntax_set).unwrap(),
+                    fresh_md.highlight_line(line, syntax_set).unwrap()
+                );
+            }
+
+            // Hunk 3: Reset back to Rust; must not be stuck inside the block comment from Hunk 1.
+            reusable.reset(rs_syntax);
+            let mut fresh_rs_2 = syntect::easy::HighlightLines::new(rs_syntax, theme);
+            for line in ["pub fn main() {\n", "    println!(\"hi\");\n", "}\n"] {
+                assert_eq!(
+                    reusable.highlight_line(line, syntax_set).unwrap(),
+                    fresh_rs_2.highlight_line(line, syntax_set).unwrap()
+                );
+            }
         }
     }
 }
