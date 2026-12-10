@@ -107,7 +107,7 @@ pub struct Opt {
     /// the `strftime` format syntax specification. If it is not present, the timestamps will
     /// be formatted in a human-friendly but possibly less accurate form.
     ///
-    /// See: <https://docs.rs/chrono/latest/chrono/format/strftime/index.html>
+    /// See: <https://docs.rs/jiff/latest/jiff/fmt/strtime/index.html>
     pub blame_timestamp_output_format: Option<String>,
 
     #[arg(long = "color-only")]
