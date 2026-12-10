@@ -3,7 +3,7 @@
 `delta tui` is an interactive git client and pager whose diffs are rendered by delta. You can
 stage, fold and navigate delta's output whatever its layout: side-by-side, line numbers etc. do not
 prevent staging individual lines. It is based on [gitu](https://github.com/altsem/gitu) by altsem, a
-git client inspired by Magit, and is embedded via a [fork](https://github.com/dandavison/gitu).
+git client inspired by Magit, and is embedded via a [fork](https://github.com/dandavison/delta-tui).
 
 **The TUI is experimental: config and behavior may change backwards-incompatibly.**
 
@@ -196,7 +196,7 @@ Blame is drawn by delta as it draws `git blame` (see delta's `blame-*` options).
 
 ### Menus
 
-A menu opens with its key, lists what is in it, and closes with `q`, `esc` or `left`. A key starting with `-` turns a git argument on or off for the menu's commands. Bindings in a menu are named as in the [default config](https://github.com/dandavison/gitu/blob/main/src/default_config.toml), e.g. `branch_menu.checkout`.
+A menu opens with its key, lists what is in it, and closes with `q`, `esc` or `left`. A key starting with `-` turns a git argument on or off for the menu's commands. Bindings in a menu are named as in the [default config](https://github.com/dandavison/delta-tui/blob/main/src/default_config.toml), e.g. `branch_menu.checkout`.
 
 | key | menu | in it |
 |---|---|---|
@@ -379,7 +379,7 @@ The TUI renders markdown files in the file view (`.`), PR descriptions, and revi
 
 ## TUI config
 
-Besides git config, the TUI reads a TOML file, `~/.config/gitu/config.toml` (or `--config <file>`); where both set something, git config wins. The diff renderer is always delta, whatever either says. See the [default config](https://github.com/dandavison/gitu/blob/main/src/default_config.toml) for every setting and binding.
+Besides git config, the TUI reads a TOML file, `~/.config/gitu/config.toml` (or `--config <file>`); where both set something, git config wins. The diff renderer is always delta, whatever either says. See the [default config](https://github.com/dandavison/delta-tui/blob/main/src/default_config.toml) for every setting and binding.
 
 In git config, the TUI's settings are options in delta's config that delta itself does not use, and they are taken as delta takes its own: from `[delta]`, which wins, or from a `[delta "feature"]` section of a feature in force, where a later feature wins over an earlier one. So a feature can hold TUI settings beside delta's, and they are in force while the feature is, including when its key turns it on or off in the TUI. To keep the TUI's settings apart from delta's, put them in a feature of your own:
 

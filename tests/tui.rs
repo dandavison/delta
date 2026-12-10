@@ -23,7 +23,7 @@ fn test_tui_help_uses_tui() {
     }
 }
 
-// FIXME: stop ignoring this when delta depends on a delta-gitu that has --agent-instructions, and
+// FIXME: stop ignoring this when delta depends on a delta-tui that has --agent-instructions, and
 // revert the change that makes delta --agent-instructions print nothing until then.
 #[test]
 #[ignore]

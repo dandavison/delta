@@ -30,13 +30,13 @@ release:
 version:
 	@grep version Cargo.toml | head -n1 | sed -E 's,.*version = "([^"]+)",\1,'
 
-# Depend on the latest published delta-gitu
-bump-gitu:
-	v=$$(cargo search delta-gitu --limit 1 | sed -n 's/^delta-gitu = "\([^"]*\)".*/\1/p') && \
-	perl -pi -e 's/^(delta-gitu = \{ version = ")[^"]+/$${1}'$$v'/' Cargo.toml && \
-	cargo update -p delta-gitu && \
+# Depend on the latest published delta-tui
+bump-tui:
+	v=$$(cargo search delta-tui --limit 1 | sed -n 's/^delta-tui = "\([^"]*\)".*/\1/p') && \
+	perl -pi -e 's/^(delta-tui = \{ version = ")[^"]+/$${1}'$$v'/' Cargo.toml && \
+	cargo update -p delta-tui && \
 	$(MAKE) build && \
-	git commit -m "delta-gitu v$$v" Cargo.toml Cargo.lock
+	git commit -m "delta-tui v$$v" Cargo.toml Cargo.lock
 
 BENCHMARK_INPUT_FILE = /tmp/delta-benchmark-input.gitdiff
 BENCHMARK_COMMAND = git log -p 23c292d3f25c67082a2ba315a187268be1a9b0ab
@@ -65,4 +65,4 @@ DIFFTASTIC_DEMO_DIR ?= /tmp/difftastic-demo
 difftastic-demo: build
 	etc/difftastic-demo/make-repo $(DIFFTASTIC_DEMO_DIR)
 
-.PHONY: bump-gitu build difftastic-demo format lint test unit-test end-to-end-test help-output release shell-completion version benchmark flamegraph chronologer video
+.PHONY: bump-tui build difftastic-demo format lint test unit-test end-to-end-test help-output release shell-completion version benchmark flamegraph chronologer video
