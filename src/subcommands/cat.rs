@@ -556,28 +556,8 @@ fn render_code_reader<R: BufRead>(
                 .push_str(&m.osc_for_cat_line(lineno, osc_file));
         }
 
-        if output.decorations && config.line_numbers {
-            let num_text = format!("{lineno:>4}");
-            let painted_num = config.line_numbers_zero_style.paint(&num_text).to_string();
-            let linked_num = if config.hyperlinks {
-                if let Some(abs) = abs_path {
-                    hyperlinks::format_osc8_file_hyperlink(abs, Some(lineno), &painted_num, config)
-                        .into_owned()
-                } else {
-                    painted_num
-                }
-            } else {
-                painted_num
-            };
-            let sep = config
-                .line_numbers_style_leftright
-                .plus
-                .paint("│")
-                .to_string();
-            painter.output_buffer.push_str(&linked_num);
-            painter.output_buffer.push(' ');
-            painter.output_buffer.push_str(&sep);
-            painter.output_buffer.push(' ');
+        if output.decorations {
+            painter.paint_file_line_number(lineno, abs_path);
         }
 
         painter.syntax_highlight_and_paint_line(

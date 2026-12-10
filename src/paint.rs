@@ -1,6 +1,7 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::io::Write;
+use std::path::Path;
 
 use ansi_term::ANSIString;
 use itertools::Itertools;
@@ -395,6 +396,27 @@ impl<'p> Painter<'p> {
         }
     }
 
+    pub fn paint_file_line_number(&mut self, lineno: usize, abs_path: Option<&Path>) {
+        use std::fmt::Write as _;
+
+        if !self.config.line_numbers {
+            return;
+        }
+        let number = self
+            .config
+            .line_numbers_zero_style
+            .paint(format!("{lineno:>4}"))
+            .to_string();
+        let number = if let Some(path) = abs_path.filter(|_| self.config.hyperlinks) {
+            hyperlinks::format_osc8_file_hyperlink(path, Some(lineno), &number, self.config)
+                .into_owned()
+        } else {
+            number
+        };
+        let separator = self.config.line_numbers_style_leftright.plus.paint("│");
+        write!(self.output_buffer, "{number} {separator} ").unwrap();
+    }
+
     /// Write painted line to the output buffer, with syntax-highlighting and `style` superimposed.
     // Note that, if passing `style_sections` as
     // `StyleSectionSpecifier::StyleSections`, then tabs must already have been
@@ -611,7 +633,7 @@ impl<'p> Painter<'p> {
                 true
             }
             State::Blame(_) => true,
-            State::GitShowFile | State::Cat => true,
+            State::GitShowFile(_) | State::Cat => true,
             State::Grep(_, _, _, _) => true,
             State::Unknown
             | State::CommitMeta

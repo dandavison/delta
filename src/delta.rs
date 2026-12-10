@@ -28,8 +28,8 @@ pub enum State {
     SubmoduleLog, // In a submodule section, with gitconfig diff.submodule = log
     SubmoduleShort(String), // In a submodule section, with gitconfig diff.submodule = short
     Blame(String), // In a line of `git blame` output (key).
-    GitShowFile,  // In a line of `git show $revision:./path/to/file.ext` output
-    Cat,          // In a line of `delta cat` output
+    GitShowFile(usize), // In a line of `git show $revision:./path/to/file.ext` output (line number).
+    Cat,                // In a line of `delta cat` output
     Grep(GrepType, grep::LineType, String, Option<usize>), // In a line of `git grep` output (grep_type, line_type, path, line_number)
     Unknown,
     // The following elements are created when a line is wrapped to display it:
@@ -194,7 +194,7 @@ impl<'a> StateMachine<'a> {
     fn handle_line(&mut self, raw_line_bytes: &[u8]) -> std::io::Result<()> {
         self.ingest_line(raw_line_bytes);
 
-        if matches!(self.state, State::GitShowFile) {
+        if matches!(self.state, State::GitShowFile(_)) {
             self.handle_git_show_file_line()?;
             return Ok(());
         }
