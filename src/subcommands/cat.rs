@@ -1,10 +1,10 @@
 use std::ffi::OsString;
 use std::fs;
-use std::io::{self, BufRead, BufReader, Read, Write};
+use std::io::{self, BufRead, BufReader, IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
-use clap::{ArgMatches, CommandFactory, Parser};
+use clap::{ArgMatches, CommandFactory, Parser, ValueEnum};
 
 use crate::cli::{Call, Opt, Width};
 use crate::color::ColorMode;
@@ -14,6 +14,7 @@ use crate::features::diff_line_metadata::{self, DiffLineMetadata};
 use crate::features::hyperlinks;
 use crate::handlers::draw;
 use crate::paint::{BgFillMethod, BgShouldFill, Painter, StyleSectionSpecifier};
+use crate::style::Style;
 
 /// Arguments for `delta cat`.
 #[derive(Debug, Clone, Parser)]
@@ -39,8 +40,43 @@ pub struct CatArgs {
     #[arg(long = "file-name", value_name = "NAME")]
     pub file_name: Option<String>,
 
+    /// When to use color: auto (when stdout is a terminal), always, or never. Without color,
+    /// file contents are output unchanged. The file header and line numbers are output unless
+    /// --color-only is set or auto finds that stdout is not a terminal.
+    #[arg(long = "color", value_name = "WHEN", value_enum, default_value_t = ColorWhen::Auto)]
+    pub color: ColorWhen,
+
     /// Files to display (reads stdin when empty or "-").
     pub files: Vec<PathBuf>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum ColorWhen {
+    Auto,
+    Always,
+    Never,
+}
+
+/// What `delta cat` adds to file contents.
+#[derive(Debug, Clone, Copy)]
+struct Output {
+    color: bool,
+    /// File header and line numbers.
+    decorations: bool,
+}
+
+impl Output {
+    fn new(color: ColorWhen, color_only: bool, stdout_is_term: bool) -> Self {
+        let (color, decorations) = match color {
+            ColorWhen::Always => (true, true),
+            ColorWhen::Never => (false, true),
+            ColorWhen::Auto => (stdout_is_term, stdout_is_term),
+        };
+        Self {
+            color,
+            decorations: decorations && !color_only,
+        }
+    }
 }
 
 /// An inclusive 1-based line range (`start..=end`, or `start..` when `end` is `None`).
@@ -166,6 +202,7 @@ pub fn run(
     color_mode: ColorMode,
     writer: &mut dyn Write,
 ) -> io::Result<i32> {
+    let output = Output::new(args.color, config.color_only, io::stdout().is_terminal());
     let md = DiffLineMetadata::from_env();
     if md.is_some() {
         let handshake = diff_line_metadata::handshake();
@@ -174,37 +211,41 @@ pub fn run(
         }
     }
 
-    if args.files.is_empty() {
-        let mut content = String::new();
-        io::stdin().read_to_string(&mut content)?;
-        render_source(
-            &content,
-            args.file_name.as_deref(),
-            None,
-            args,
-            config,
-            color_mode,
-            md.as_ref(),
-            render_markdown_enabled,
-            writer,
-        )?;
-        return Ok(0);
-    }
+    let stdin_path = PathBuf::from("-");
+    let paths = if args.files.is_empty() {
+        std::slice::from_ref(&stdin_path)
+    } else {
+        &args.files[..]
+    };
 
     let mut exit_code = 0;
-    for (idx, path) in args.files.iter().enumerate() {
-        if idx > 0 {
+    for (idx, path) in paths.iter().enumerate() {
+        if idx > 0 && output.decorations {
             writeln!(writer)?;
         }
         if path.as_os_str() == "-" {
+            let display_name = args.file_name.as_deref();
+            if !output.color {
+                render_plain(
+                    io::stdin().lock(),
+                    display_name,
+                    args,
+                    config,
+                    output,
+                    md.as_ref(),
+                    writer,
+                )?;
+                continue;
+            }
             let mut content = String::new();
             io::stdin().read_to_string(&mut content)?;
             render_source(
                 &content,
-                args.file_name.as_deref(),
+                display_name,
                 None,
                 args,
                 config,
+                output,
                 color_mode,
                 md.as_ref(),
                 render_markdown_enabled,
@@ -218,7 +259,8 @@ pub fn run(
             .map(str::to_owned)
             .unwrap_or_else(|| path.to_string_lossy().into_owned());
         let abs_path = fs::canonicalize(path).ok();
-        let can_use_markdown = render_markdown_enabled
+        let can_use_markdown = output.color
+            && render_markdown_enabled
             && args.lines.is_empty()
             && args.highlight_lines.is_empty()
             && is_markdown(args.language.as_deref(), Some(&display_name));
@@ -232,6 +274,7 @@ pub fn run(
                         abs_path.as_deref(),
                         args,
                         config,
+                        output,
                         color_mode,
                         md.as_ref(),
                         true,
@@ -245,13 +288,25 @@ pub fn run(
             }
         } else {
             match fs::File::open(path) {
-                Ok(file) => {
+                Ok(file) if output.color => {
                     render_code_reader(
                         BufReader::new(file),
                         Some(&display_name),
                         abs_path.as_deref(),
                         args,
                         config,
+                        output,
+                        md.as_ref(),
+                        writer,
+                    )?;
+                }
+                Ok(file) => {
+                    render_plain(
+                        BufReader::new(file),
+                        Some(&display_name),
+                        args,
+                        config,
+                        output,
                         md.as_ref(),
                         writer,
                     )?;
@@ -266,6 +321,49 @@ pub fn run(
     Ok(exit_code)
 }
 
+/// Write the selected lines' bytes unchanged, preceded by an uncolored header and line numbers
+/// when `output.decorations` is set.
+fn render_plain<R: BufRead>(
+    mut reader: R,
+    display_name: Option<&str>,
+    args: &CatArgs,
+    config: &Config,
+    output: Output,
+    md: Option<&DiffLineMetadata>,
+    writer: &mut dyn Write,
+) -> io::Result<()> {
+    if output.decorations {
+        if let Some(name) = display_name {
+            write_file_header(name, None, config, false, md, writer)?;
+        }
+    }
+    let osc_file = display_name.unwrap_or("");
+    let stop_after = max_end(&args.lines);
+    let mut line = Vec::new();
+    let mut lineno = 0usize;
+    loop {
+        line.clear();
+        if reader.read_until(b'\n', &mut line)? == 0 {
+            break;
+        }
+        lineno += 1;
+        if stop_after.is_some_and(|end| lineno > end) {
+            break;
+        }
+        if !(args.lines.is_empty() || args.lines.iter().any(|r| r.contains(lineno))) {
+            continue;
+        }
+        if let Some(m) = md {
+            writer.write_all(m.osc_for_cat_line(lineno, osc_file).as_bytes())?;
+        }
+        if output.decorations && config.line_numbers {
+            write!(writer, "{lineno:>4} │ ")?;
+        }
+        writer.write_all(&line)?;
+    }
+    Ok(())
+}
+
 #[allow(clippy::too_many_arguments)]
 fn render_source(
     content: &str,
@@ -273,6 +371,7 @@ fn render_source(
     abs_path: Option<&Path>,
     args: &CatArgs,
     config: &Config,
+    output: Output,
     color_mode: ColorMode,
     md: Option<&DiffLineMetadata>,
     render_markdown_enabled: bool,
@@ -289,6 +388,7 @@ fn render_source(
             display_name,
             abs_path,
             config,
+            output,
             color_mode,
             md,
             writer,
@@ -303,6 +403,7 @@ fn render_source(
         abs_path,
         args,
         config,
+        output,
         md,
         writer,
     )
@@ -325,6 +426,7 @@ fn write_file_header(
     display_name: &str,
     abs_path: Option<&Path>,
     config: &Config,
+    color: bool,
     md: Option<&DiffLineMetadata>,
     writer: &mut dyn Write,
 ) -> io::Result<()> {
@@ -342,6 +444,11 @@ fn write_file_header(
     };
     let (mut draw_fn, pad, decoration_ansi_term_style) =
         draw::get_draw_function(config.file_style.decoration_style);
+    let (text_style, decoration_ansi_term_style) = if color {
+        (config.file_style, decoration_ansi_term_style)
+    } else {
+        (Style::new(), ansi_term::Style::new())
+    };
     let osc = md.map_or(String::new(), |m| m.osc_for_file_header(display_name));
     diff_line_metadata::write_with_header_osc(writer, &osc, |w| {
         draw_fn(
@@ -350,23 +457,27 @@ fn write_file_header(
             &format!("{}{}", display_name, if pad { " " } else { "" }),
             "",
             &config.decorations_width,
-            config.file_style,
+            text_style,
             decoration_ansi_term_style,
         )
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_code_reader<R: BufRead>(
     mut reader: R,
     display_name: Option<&str>,
     abs_path: Option<&Path>,
     args: &CatArgs,
     config: &Config,
+    output: Output,
     md: Option<&DiffLineMetadata>,
     writer: &mut dyn Write,
 ) -> io::Result<()> {
-    if let Some(name) = display_name {
-        write_file_header(name, abs_path, config, md, writer)?;
+    if output.decorations {
+        if let Some(name) = display_name {
+            write_file_header(name, abs_path, config, true, md, writer)?;
+        }
     }
 
     let mut first_line = String::new();
@@ -445,7 +556,10 @@ fn render_code_reader<R: BufRead>(
                 .push_str(&m.osc_for_cat_line(lineno, osc_file));
         }
 
-        painter.paint_file_line_number(lineno, abs_path);
+        if output.decorations {
+            painter.paint_file_line_number(lineno, abs_path);
+        }
+
         painter.syntax_highlight_and_paint_line(
             &raw_line,
             StyleSectionSpecifier::Style(style),
@@ -459,11 +573,13 @@ fn render_code_reader<R: BufRead>(
 }
 
 #[cfg(feature = "gitu")]
+#[allow(clippy::too_many_arguments)]
 fn render_markdown_output(
     content: &str,
     display_name: Option<&str>,
     abs_path: Option<&Path>,
     config: &Config,
+    output: Output,
     color_mode: ColorMode,
     md: Option<&DiffLineMetadata>,
     writer: &mut dyn Write,
@@ -475,8 +591,10 @@ fn render_markdown_output(
     use pulldown_cmark_mdcat::terminal::{TerminalProgram, TerminalSize};
     use pulldown_cmark_mdcat::{CodeBlockWidth, Environment, HeadingRules, Settings, Theme};
 
-    if let Some(name) = display_name {
-        write_file_header(name, abs_path, config, md, writer)?;
+    if output.decorations {
+        if let Some(name) = display_name {
+            write_file_header(name, abs_path, config, true, md, writer)?;
+        }
     }
 
     let width = match config.decorations_width {

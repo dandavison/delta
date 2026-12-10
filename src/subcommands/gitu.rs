@@ -5,12 +5,12 @@ use std::ffi::OsString;
 use std::sync::Arc;
 use std::{backtrace::Backtrace, env, panic};
 
-use ::gitu::cli::Args;
-use ::gitu::config::{
+use ::delta_tui::cli::Args;
+use ::delta_tui::config::{
     self, ColorMode, Config, EnabledFeatures, MarkdownRenderer, RendererGitConfig, RendererOptions,
     RendererSideBySide,
 };
-use ::gitu::{error::Error, term, Res};
+use ::delta_tui::{error::Error, term, Res};
 use clap::CommandFactory;
 
 use crate::git_config::GitConfig;
@@ -18,7 +18,7 @@ use crate::git_config::GitConfig;
 const ABOUT: &str = "An interactive git client and pager, with delta as its renderer.
 
 Based on gitu by altsem (https://github.com/altsem/gitu), a git client inspired \
-by Magit, embedded via the delta-gitu fork (https://github.com/dandavison/gitu).";
+by Magit, embedded via the delta-tui crate (https://github.com/dandavison/delta-tui).";
 
 /// Where delta's own options go, for a user who gave them to `delta tui`.
 const DELTA_OPTIONS_GO_IN_GIT_CONFIG: &str = "delta's own options cannot be given with delta tui. \
@@ -48,7 +48,7 @@ pub fn main(args: impl IntoIterator<Item = OsString>) -> i32 {
     }
 }
 
-/// Whether this delta-gitu has `--agent-instructions`.
+/// Whether this delta-tui has `--agent-instructions`.
 pub fn has_agent_instructions() -> bool {
     Args::command()
         .get_arguments()
@@ -56,7 +56,7 @@ pub fn has_agent_instructions() -> bool {
 }
 
 fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Args, clap::Error> {
-    ::gitu::cli::try_parse_with(
+    ::delta_tui::cli::try_parse_with(
         Args::command()
             .name("delta tui")
             .bin_name("delta tui")
@@ -106,7 +106,7 @@ fn run(args: &Args) -> Res<i32> {
         return Ok(0);
     }
     if args.log {
-        simple_logging::log_to_file(::gitu::LOG_FILE_NAME, log::LevelFilter::Debug)
+        simple_logging::log_to_file(::delta_tui::LOG_FILE_NAME, log::LevelFilter::Debug)
             .map_err(Error::OpenLogFile)?;
     }
 
@@ -128,16 +128,15 @@ fn run(args: &Args) -> Res<i32> {
     env::set_var(crate::env::DELTA_TERMINAL_COLOR_MODE, mode);
     let config = Arc::new(config);
 
-    let hook_config = config.clone();
     panic::set_hook(Box::new(move |panic_info| {
-        if let Err(err) = term::backend().reset_term(&hook_config) {
+        if let Err(err) = term::backend().reset_term() {
             eprintln!("Error: {err}");
         }
         eprintln!("{panic_info}");
         eprintln!("trace: \n{}", Backtrace::force_capture());
     }));
 
-    ::gitu::run(config, args, &mut term::backend())
+    ::delta_tui::run(config, args, &mut term::backend())
 }
 
 /// Make gitu render diffs with this delta executable, whatever gitu's own config
@@ -146,7 +145,12 @@ fn run(args: &Args) -> Res<i32> {
 fn use_delta_as_renderer(config: &mut Config, delta: &str) {
     let diff = &mut config.general.diff_renderer;
     diff.command = vec![delta.into()];
-    diff.cat_command = vec![delta.into(), "--paging=never".into(), "cat".into()];
+    diff.cat_command = vec![
+        delta.into(),
+        "--paging=never".into(),
+        "cat".into(),
+        "--color=always".into(),
+    ];
     #[cfg(feature = "rgi")]
     {
         diff.rg_command = vec![delta.into(), "rgi".into()];
@@ -510,7 +514,7 @@ mod tests {
     #[test]
     fn test_gitu_reads_the_git_config_delta_reads() {
         let repo = std::env::temp_dir().join(format!(
-            "delta-gitu-test-repo-{}-{:?}",
+            "delta-tui-test-repo-{}-{:?}",
             std::process::id(),
             std::thread::current().id()
         ));
@@ -561,7 +565,7 @@ mod tests {
     /// `DELTA_FEATURES` gives them, at a width of `columns`.
     fn side_by_side_with(git_config: &str, features: Option<&str>, columns: usize) -> bool {
         let path = std::env::temp_dir().join(format!(
-            "delta-gitu-test-side-by-side-{}-{:?}.gitconfig",
+            "delta-tui-test-side-by-side-{}-{:?}.gitconfig",
             std::process::id(),
             std::thread::current().id()
         ));
@@ -696,7 +700,7 @@ mod tests {
 
     fn options_with(git_config: &str) -> crate::cli::Opt {
         let path = std::env::temp_dir().join(format!(
-            "delta-gitu-test-{}-{:?}.gitconfig",
+            "delta-tui-test-{}-{:?}.gitconfig",
             std::process::id(),
             std::thread::current().id()
         ));
@@ -715,7 +719,7 @@ mod tests {
     /// The features gitu is told `git_config` enables, when it asks.
     fn enabled_with(git_config: &str) -> Vec<String> {
         let path = std::env::temp_dir().join(format!(
-            "delta-gitu-test-enabled-{}-{:?}.gitconfig",
+            "delta-tui-test-enabled-{}-{:?}.gitconfig",
             std::process::id(),
             std::thread::current().id()
         ));
@@ -739,7 +743,7 @@ mod tests {
         names: &[&str],
     ) -> Vec<Option<String>> {
         let path = std::env::temp_dir().join(format!(
-            "delta-gitu-test-values-{}-{:?}.gitconfig",
+            "delta-tui-test-values-{}-{:?}.gitconfig",
             std::process::id(),
             std::thread::current().id()
         ));
@@ -794,7 +798,7 @@ mod tests {
     /// `DELTA_FEATURES` gives them.
     fn lists_with(git_config: &str, features: Option<&str>, names: &[&str]) -> Vec<Vec<String>> {
         let path = std::env::temp_dir().join(format!(
-            "delta-gitu-test-lists-{}-{:?}.gitconfig",
+            "delta-tui-test-lists-{}-{:?}.gitconfig",
             std::process::id(),
             std::thread::current().id()
         ));
@@ -855,7 +859,7 @@ mod tests {
     /// options, with `features` in force as `DELTA_FEATURES` gives them.
     fn tui_config_with(git_config: &str, features: Option<&str>) -> Config {
         let path = std::env::temp_dir().join(format!(
-            "delta-gitu-test-tui-config-{}-{:?}.gitconfig",
+            "delta-tui-test-tui-config-{}-{:?}.gitconfig",
             std::process::id(),
             std::thread::current().id()
         ));
@@ -907,7 +911,12 @@ mod tests {
         config.general.start_folded
             && is_red(&config.style.hash)
             && config.general.commands.get("hello").map(String::as_str) == Some("echo hello")
-            && config.general.diff_renderer.feature_keys.get("hello") == Some(&'t')
+            && config
+                .general
+                .diff_renderer
+                .feature_keys
+                .get("hello")
+                .is_some_and(|key| *key == 't')
     }
 
     #[test]
@@ -1075,7 +1084,7 @@ mod tests {
 
     fn config_file(toml: &str) -> PathBuf {
         let path = std::env::temp_dir().join(format!(
-            "delta-gitu-test-{}-{:?}.toml",
+            "delta-tui-test-{}-{:?}.toml",
             std::process::id(),
             std::thread::current().id()
         ));
