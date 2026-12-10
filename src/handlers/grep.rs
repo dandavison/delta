@@ -15,7 +15,7 @@ use crate::paint::{self, BgShouldFill, StyleSectionSpecifier};
 use crate::style::Style;
 use crate::utils::{process, tabs};
 
-use super::hunk_header::HunkHeaderIncludeHunkLabel;
+use super::hunk_header::{HunkHeaderIncludeBlankRowAbove, HunkHeaderIncludeHunkLabel};
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct GrepLine<'b> {
@@ -178,6 +178,7 @@ impl StateMachine<'_> {
                 "",
                 self.config,
                 "",
+                &HunkHeaderIncludeBlankRowAbove::No,
             )?
         }
         if new_section {
@@ -242,6 +243,7 @@ impl StateMachine<'_> {
             grep_line.line_type.file_path_separator(),
             self.config,
             "",
+            &HunkHeaderIncludeBlankRowAbove::No,
         )
     }
 
@@ -269,6 +271,7 @@ impl StateMachine<'_> {
                     grep_line.line_type.file_path_separator(),
                     self.config,
                     "",
+                    &HunkHeaderIncludeBlankRowAbove::No,
                 )?
             }
             _ => {
@@ -382,8 +385,18 @@ fn make_style_sections<'a>(
 ) -> StyleSectionSpecifier<'a> {
     let mut sections = Vec::new();
     let mut curr = 0;
-    for (start_, end_) in submatches {
-        let (start, end) = (*start_, *end_);
+    for &(start, end) in submatches {
+        // ripgrep's offsets are byte offsets, which can fall inside a multibyte character: for
+        // example `rg --json ""` reports an empty match at every byte. So skip empty matches and
+        // widen the others to character boundaries.
+        if start == end {
+            continue;
+        }
+        let start = line.floor_char_boundary(start).max(curr);
+        let end = line.ceil_char_boundary(end);
+        if start >= end {
+            continue;
+        }
         if start > curr {
             sections.push((non_match_style, &line[curr..start]))
         };

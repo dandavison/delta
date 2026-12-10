@@ -374,7 +374,35 @@ index 0123456..1234567 100644
                 r#"
             some_submodule
             ──────────────────────────────
+            ca030fd1a022..803be42ca46a (dirty)"#,
+            );
+    }
+
+    #[test]
+    fn test_simple_clean_submodule_diff() {
+        DeltaTest::with_args(&["--width", "30"])
+            .with_input(SUBMODULE_CLEAN)
+            .inspect()
+            .expect_after_skip(
+                1,
+                r#"
+            some_submodule
+            ──────────────────────────────
             ca030fd1a022..803be42ca46a"#,
+            );
+    }
+
+    #[test]
+    fn test_dirty_submodule_at_same_commit_diff() {
+        DeltaTest::with_args(&["--width", "30"])
+            .with_input(SUBMODULE_DIRTY_AT_SAME_COMMIT)
+            .inspect()
+            .expect_after_skip(
+                1,
+                r#"
+            some_submodule
+            ──────────────────────────────
+            ca030fd1a022 (dirty)"#,
             );
     }
 
@@ -2290,11 +2318,11 @@ src/align.rs:71: impl<'a> Alignment<'a> { │
         (blue)│(88)    (blue)│(231 52)(l(normal 52)eft, diag, up) =(normal 124) ((normal 52) (blue) │(28)    (blue)│(231 22)(l(normal 22)eft, diag, up) =(normal)
         (blue)│(88) 74 (blue)│(231 52)                    (blue)↵(blue) │(28) 74 (blue)│(231 22)                    (blue)↵(normal)
         (blue)│(88)    (blue)│(231 52)se(normal 52)lf.index(i, j + 1),(blue) │(28)    (blue)│(231 28)((normal 22)s(normal 22)elf.index(i, j + 1(reverse normal)→(normal)
-        (blue)│(88) 75 (blue)│(231 52)                    (blue)↵(blue) │(28)    (blue)│(normal)
-        (blue)│(88)    (blue)│(231 52)se(normal 52)lf.index(i, j),(normal 52)    (blue) │(28)    (blue)│(normal)
-        (blue)│(88) 76 (blue)│(231 52)                    (blue)↵(blue) │(28)    (blue)│(normal)
-        (blue)│(88)    (blue)│(231 52)se(normal 52)lf.index(i + 1, j),(blue) │(28)    (blue)│(normal)
-        (blue)│(88) 77 (blue)│(231 52)                );(normal 52)   (blue) │(28)    (blue)│(normal)
+        (blue)│(88) 75 (blue)│(231 52)                    (blue)↵(blue) │(238)    (blue)│(normal)
+        (blue)│(88)    (blue)│(231 52)se(normal 52)lf.index(i, j),(normal 52)    (blue) │(238)    (blue)│(normal)
+        (blue)│(88) 76 (blue)│(231 52)                    (blue)↵(blue) │(238)    (blue)│(normal)
+        (blue)│(88)    (blue)│(231 52)se(normal 52)lf.index(i + 1, j),(blue) │(238)    (blue)│(normal)
+        (blue)│(88) 77 (blue)│(231 52)                );(normal 52)   (blue) │(238)    (blue)│(normal)
         (blue)│(238) 78 (blue)│(231)                (81)let(231) (blue)↵(blue) │(238) 75 (blue)│(231)                (81)let(231) (blue)↵(normal)
         (blue)│(238)    (blue)│(231)ca(normal)ndidates = [       (blue) │(238)    (blue)│(231)ca(normal)ndidates = [
         (blue)│(238) 79 (blue)│(231)                    (blue)↵(blue) │(238) 76 (blue)│(231)                    (blue)↵(normal)
@@ -2357,6 +2385,52 @@ src/align.rs:71: impl<'a> Alignment<'a> { │
         (231)三æäöø€ÆÄÖ(normal)〇Øß→
         (231)¶(normal)
         "###);
+    }
+
+    /// A diff whose context line is `context_line`, which need not be valid UTF-8, followed by an
+    /// added line "new line".
+    fn diff_with_context_line(context_line: &[u8]) -> Vec<u8> {
+        let mut input = b"diff --git a/file.txt b/file.txt\n\
+                          --- a/file.txt\n\
+                          +++ b/file.txt\n\
+                          @@ -1 +1,2 @@\n "
+            .to_vec();
+        input.extend(context_line);
+        input.extend(b"\n+new line\n");
+        input
+    }
+
+    #[test]
+    fn test_non_utf8_line_longer_than_max_syntax_length_followed_by_ansi_sequence() {
+        // https://github.com/dandavison/delta/issues/2316
+        let mut context_line = vec![0xa4; 20];
+        context_line.extend(b"\x1b[K");
+        let result = DeltaTest::with_args(&["--max-syntax-highlighting-length=10"])
+            .with_input_bytes(&diff_with_context_line(&context_line));
+        // As with valid UTF-8 lines, escape sequences in the input line are not passed through.
+        assert!(!result.raw_output.contains("\x1b[K"));
+        // Each invalid byte is shown as U+FFFD.
+        result.expect_contains(&format!("\n{}\nnew line\n", "\u{FFFD}".repeat(20)));
+    }
+
+    #[test]
+    fn test_non_utf8_line_with_no_max_line_length() {
+        DeltaTest::with_args(&["--max-line-length=0"])
+            .with_input_bytes(&diff_with_context_line(b"\xa4\xa4abc"))
+            .expect_contains("\n\u{FFFD}\u{FFFD}abc\nnew line\n");
+    }
+
+    #[test]
+    fn test_replacement_character_followed_by_ascii() {
+        // `\u{FFFD}J` once made delta's ANSI parser panic
+        // (https://github.com/dandavison/delta/pull/1117). The context line is not valid UTF-8 and
+        // becomes `\u{FFFD}J` when its invalid byte is replaced; the added line contains
+        // `\u{FFFD}J` itself.
+        let mut input = diff_with_context_line(b"\xffJ");
+        input.extend("+\u{FFFD}J\n".as_bytes());
+        DeltaTest::with_args(&[])
+            .with_input_bytes(&input)
+            .expect_contains("\n\u{FFFD}J\nnew line\n\u{FFFD}J\n");
     }
 
     #[test]
@@ -2789,6 +2863,25 @@ index ca030fd1a0..803be42ca4 160000
 @@ -1 +1 @@
 -Subproject commit ca030fd1a02225a6fc1a834c480276d9c97a8c6f
 +Subproject commit 803be42ca46af0fbc65b54a9abfb499389516939-dirty
+";
+
+    const SUBMODULE_CLEAN: &str = "\
+diff --git a/some_submodule b/some_submodule
+index ca030fd1a0..803be42ca4 160000
+--- a/some_submodule
++++ b/some_submodule
+@@ -1 +1 @@
+-Subproject commit ca030fd1a02225a6fc1a834c480276d9c97a8c6f
++Subproject commit 803be42ca46af0fbc65b54a9abfb499389516939
+";
+
+    const SUBMODULE_DIRTY_AT_SAME_COMMIT: &str = "\
+diff --git a/some_submodule b/some_submodule
+--- a/some_submodule
++++ b/some_submodule
+@@ -1 +1 @@
+-Subproject commit ca030fd1a02225a6fc1a834c480276d9c97a8c6f
++Subproject commit ca030fd1a02225a6fc1a834c480276d9c97a8c6f-dirty
 ";
 
     // See etc/examples/662-submodules

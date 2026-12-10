@@ -38,19 +38,23 @@ impl Clone for GitConfig {
     }
 }
 
+/// The repository at or above `dir`, and the git config delta reads there: the repository's, or
+/// outside a repository the user's and the system's.
+pub fn open(dir: Option<&std::path::Path>) -> (Option<git2::Repository>, Option<git2::Config>) {
+    let repo = dir.and_then(|dir| git2::Repository::discover(dir).ok());
+    let config = match &repo {
+        Some(repo) => repo.config().ok(),
+        None => git2::Config::open_default().ok(),
+    };
+    (repo, config)
+}
+
 impl GitConfig {
     #[cfg(not(test))]
     pub fn try_create(env: &DeltaEnv) -> Option<Self> {
         use crate::fatal;
 
-        let repo = match &env.current_dir {
-            Some(dir) => git2::Repository::discover(dir).ok(),
-            _ => None,
-        };
-        let config = match &repo {
-            Some(repo) => repo.config().ok(),
-            None => git2::Config::open_default().ok(),
-        };
+        let (repo, config) = open(env.current_dir.as_deref());
         match config {
             Some(mut config) => {
                 let config = config.snapshot().unwrap_or_else(|err| {
@@ -144,6 +148,24 @@ impl GitConfig {
 
     pub fn get_remote_url(&self) -> &Option<GitRemoteRepo> {
         self.remote_url.get_or_init(|| self.get_remote_url_impl())
+    }
+
+    pub fn has_feature(&self, feature: &str) -> bool {
+        if !self.enabled {
+            return false;
+        }
+        let prefix = format!("delta.{feature}.");
+        if self
+            .config_from_env_var
+            .keys()
+            .any(|k| k.starts_with(&prefix))
+        {
+            return true;
+        }
+        let pattern = format!(r"^delta\.{}\.", regex::escape(feature));
+        self.config
+            .entries(Some(&pattern))
+            .is_ok_and(|mut entries| entries.next().is_some())
     }
 
     pub fn for_each<F>(&self, regex: &str, mut f: F)

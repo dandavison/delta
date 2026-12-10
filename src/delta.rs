@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 use std::collections::{HashMap, VecDeque};
-use std::io::{self, BufRead, IsTerminal, Write};
+use std::io::{BufRead, Write};
 
 use bytelines::ByteLines;
 
@@ -15,7 +15,6 @@ use crate::handlers::hunk_header::{AmbiguousDiffMinusCounter, ParsedHunkHeader};
 use crate::handlers::{self, merge_conflict};
 use crate::paint::Painter;
 use crate::style::DecorationStyle;
-use crate::utils;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum State {
@@ -30,6 +29,7 @@ pub enum State {
     SubmoduleShort(String), // In a submodule section, with gitconfig diff.submodule = short
     Blame(String), // In a line of `git blame` output (key).
     GitShowFile,  // In a line of `git show $revision:./path/to/file.ext` output
+    Cat,          // In a line of `delta cat` output
     Grep(GrepType, grep::LineType, String, Option<usize>), // In a line of `git grep` output (grep_type, line_type, path, line_number)
     Unknown,
     // The following elements are created when a line is wrapped to display it:
@@ -97,6 +97,8 @@ pub struct StateMachine<'a> {
     pub source: Source,
     pub minus_file: String,
     pub plus_file: String,
+    /// Whether the current file is binary, as reported by a "Binary files ... differ" line.
+    pub binary_file: bool,
     pub minus_file_event: handlers::diff_header::FileEvent,
     pub plus_file_event: handlers::diff_header::FileEvent,
     pub diff_line: String,
@@ -113,6 +115,9 @@ pub struct StateMachine<'a> {
     pub handled_diff_header_header_line_file_pair: Option<(String, String)>,
     pub blame_key_colors: HashMap<String, String>,
     pub minus_line_counter: AmbiguousDiffMinusCounter,
+    /// With `--color-only`, file header rows written before the file's path is
+    /// known (`write_color_only_header_row`).
+    pub held_header_rows: Vec<u8>,
     // With --side-by-side=hunk, the layout of the hunk whose header has been read but not yet
     // emitted. See look_ahead_at_hunk.
     pub hunk_side_by_side: Option<bool>,
@@ -140,6 +145,7 @@ impl<'a> StateMachine<'a> {
             source: Source::Unknown,
             minus_file: "".to_string(),
             plus_file: "".to_string(),
+            binary_file: false,
             minus_file_event: handlers::diff_header::FileEvent::NoEvent,
             plus_file_event: handlers::diff_header::FileEvent::NoEvent,
             diff_line: "".to_string(),
@@ -150,6 +156,7 @@ impl<'a> StateMachine<'a> {
             config,
             blame_key_colors: HashMap::new(),
             minus_line_counter: AmbiguousDiffMinusCounter::not_needed(),
+            held_header_rows: Vec::new(),
             hunk_side_by_side: None,
         }
     }
@@ -177,6 +184,7 @@ impl<'a> StateMachine<'a> {
             }
         }
 
+        self.release_held_header_rows()?;
         self.handle_pending_line_with_diff_name()?;
         self.painter.paint_buffered_minus_and_plus_lines();
         self.painter.emit()?;
@@ -186,13 +194,35 @@ impl<'a> StateMachine<'a> {
     fn handle_line(&mut self, raw_line_bytes: &[u8]) -> std::io::Result<()> {
         self.ingest_line(raw_line_bytes);
 
+        if matches!(self.state, State::GitShowFile) {
+            self.handle_git_show_file_line()?;
+            return Ok(());
+        }
+
         if self.source == Source::Unknown {
-            self.source = detect_source(&self.line);
-            // Handle (rare) plain `diff -u file1 file2` header. Done here to avoid having
-            // to introduce and handle a Source::DiffUnifiedAmbiguous variant everywhere.
-            if self.line.starts_with("--- ") {
-                self.minus_line_counter = AmbiguousDiffMinusCounter::prepare_to_count();
+            let detected = detect_source(&self.line);
+            if detected == Source::DiffUnified
+                && matches!(
+                    &*crate::utils::process::calling_process(),
+                    crate::utils::process::CallingProcess::GitShow(_, Some(_))
+                )
+            {
+                // `git show <rev>:<path>` prints a file, not a plain unified diff; lines like
+                // `--- ...` (e.g. Lua comments) must not trigger unified diff parsing.
+            } else {
+                self.source = detected;
+                // Handle (rare) plain `diff -u file1 file2` header. Done here to avoid having
+                // to introduce and handle a Source::DiffUnifiedAmbiguous variant everywhere.
+                if self.source == Source::DiffUnified && self.line.starts_with("--- ") {
+                    self.minus_line_counter = AmbiguousDiffMinusCounter::prepare_to_count();
+                }
             }
+        }
+
+        if !self.held_header_rows.is_empty()
+            && !handlers::diff_header::continues_file_header(&self.line)
+        {
+            self.release_held_header_rows()?;
         }
 
         // Every method named handle_* must return std::io::Result<bool>.
@@ -240,22 +270,7 @@ impl<'a> StateMachine<'a> {
     }
 
     fn ingest_line(&mut self, raw_line_bytes: &[u8]) {
-        match String::from_utf8(raw_line_bytes.to_vec()) {
-            Ok(utf8) => self.ingest_line_utf8(utf8),
-            Err(_) => {
-                let raw_line = String::from_utf8_lossy(raw_line_bytes);
-                let truncated_len = utils::round_char_boundary::floor_char_boundary(
-                    &raw_line,
-                    self.config.max_line_length,
-                );
-                self.raw_line = raw_line[..truncated_len].to_string();
-                self.line.clone_from(&self.raw_line);
-            }
-        }
-    }
-
-    fn ingest_line_utf8(&mut self, raw_line: String) {
-        self.raw_line = raw_line;
+        self.raw_line = String::from_utf8_lossy(raw_line_bytes).into_owned();
         // When a file has \r\n line endings, git sometimes adds ANSI escape sequences between the
         // \r and \n, in which case byte_lines does not remove the \r. Remove it now. [EndCRLF]
         // TODO: Limit the number of characters we examine when looking for the \r?
@@ -295,13 +310,25 @@ impl<'a> StateMachine<'a> {
     /// Emit unchanged any line that delta does not handle.
     pub fn emit_line_unchanged(&mut self) -> std::io::Result<bool> {
         self.painter.emit()?;
-        writeln!(
-            self.painter.writer,
-            "{}",
+        if self.config.color_only && self.is_file_header_row() {
+            let row = format!("{}\n", format_raw_line(&self.raw_line, self.config));
+            self.write_color_only_header_row(row.as_bytes())?;
+            return Ok(true);
+        }
+        let formatted = if matches!(self.state, State::CommitMeta | State::Unknown) {
+            format_commit_message_line(&self.raw_line, self.config)
+        } else {
             format_raw_line(&self.raw_line, self.config)
-        )?;
+        };
+        writeln!(self.painter.writer, "{}", formatted)?;
         let handled_line = true;
         Ok(handled_line)
+    }
+
+    fn is_file_header_row(&self) -> bool {
+        matches!(self.state, State::DiffHeader(_))
+            && (self.line.starts_with("diff ")
+                || handlers::diff_header::continues_file_header(&self.line))
     }
 
     /// Should a handle_* function be called on this element?
@@ -363,11 +390,19 @@ where
     has_minus && has_plus
 }
 
-/// If output is going to a tty, emit hyperlinks if requested.
-// Although raw output should basically be emitted unaltered, we do this.
+/// Emit commit hyperlinks on raw/unhandled lines if requested.
 pub fn format_raw_line<'a>(line: &'a str, config: &Config) -> Cow<'a, str> {
-    if config.hyperlinks && io::stdout().is_terminal() {
+    if config.hyperlinks {
         features::hyperlinks::format_commit_line_with_osc8_commit_hyperlink(line, config)
+    } else {
+        Cow::from(line)
+    }
+}
+
+/// Emit commit and issue/PR hyperlinks on commit message and log lines if requested.
+fn format_commit_message_line<'a>(line: &'a str, config: &Config) -> Cow<'a, str> {
+    if config.hyperlinks {
+        features::hyperlinks::format_commit_message_line_with_osc8_hyperlinks(line, config)
     } else {
         Cow::from(line)
     }

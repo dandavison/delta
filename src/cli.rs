@@ -4,7 +4,10 @@ use std::path::{Path, PathBuf};
 
 use bat::assets::HighlightingAssets;
 use clap::error::Error;
-use clap::{ArgMatches, ColorChoice, CommandFactory, FromArgMatches, Parser, ValueEnum, ValueHint};
+use clap::{
+    ArgAction, ArgMatches, ColorChoice, CommandFactory, FromArgMatches, Parser, ValueEnum,
+    ValueHint,
+};
 use clap_complete::Shell;
 use console::Term;
 use lazy_static::lazy_static;
@@ -26,7 +29,8 @@ const TERM_FALLBACK_WIDTH: usize = 79;
 #[derive(Parser)]
 #[command(
     name = "delta",
-    about = "A viewer for git and diff output",
+    about = "A viewer for git and diff output. \
+             `delta tui` (experimental) runs it in interactive mode.",
     version,
     color = ColorChoice::Always,
     // output is wrapped by delta later:
@@ -34,6 +38,16 @@ const TERM_FALLBACK_WIDTH: usize = 79;
     max_term_width = usize::MAX,
 )]
 pub struct Opt {
+    #[cfg(feature = "gitu")]
+    #[arg(long = "agent-instructions", hide = true)]
+    /// Print instructions for AI agents on using delta.
+    ///
+    /// They are a skill: markdown with YAML front matter, which can be saved as a SKILL.md. For
+    /// now they cover reviewing code with a person in delta tui. Same as
+    /// `delta tui --agent-instructions`, which is experimental: it is refused unless git config's
+    /// `[delta]` section has `experimental = true`, and is not listed.
+    pub agent_instructions: bool,
+
     #[arg(long = "blame-code-style", value_name = "STYLE")]
     /// Style string for the code section of a git blame line.
     ///
@@ -186,13 +200,29 @@ pub struct Opt {
     /// doesn't support it, then delta will fall back to `diff` instead of `git diff`.
     pub diff_args: String,
 
-    #[arg(long = "diff-highlight")]
+    #[arg(
+        long = "diff-highlight",
+        action = ArgAction::Set,
+        num_args(0..=1),
+        require_equals(true),
+        default_value_t = false,
+        default_missing_value("true"),
+        value_name = "BOOL"
+    )]
     /// Emulate diff-highlight.
     ///
     /// <https://github.com/git/git/tree/master/contrib/diff-highlight>
     pub diff_highlight: bool,
 
-    #[arg(long = "diff-so-fancy")]
+    #[arg(
+        long = "diff-so-fancy",
+        action = ArgAction::Set,
+        num_args(0..=1),
+        require_equals(true),
+        default_value_t = false,
+        default_missing_value("true"),
+        value_name = "BOOL"
+    )]
     /// Emulate diff-so-fancy.
     ///
     /// <https://github.com/so-fancy/diff-so-fancy>
@@ -280,6 +310,8 @@ pub struct Opt {
     /// Style string for the file section.
     ///
     /// See STYLES section. The style 'omit' can be used to remove the file section from the output.
+    /// The special attribute 'diffstat' makes delta tui head each file with its `git diff --stat`
+    /// row; delta itself ignores it.
     pub file_style: String,
 
     #[arg(long = "file-transformation", value_name = "SED_CMD")]
@@ -335,6 +367,32 @@ pub struct Opt {
     /// "classic" - file name:line number, followed by matching line.
     /// Default is "ripgrep" if `rg --json` format is detected, otherwise "classic".
     pub grep_output_type: Option<String>,
+
+    #[arg(long = "cat-highlight-line-style", value_name = "STYLE")]
+    /// Style string for lines highlighted by `delta cat -H`.
+    ///
+    /// See STYLES section.
+    pub cat_highlight_line_style: Option<String>,
+
+    #[arg(long = "rgi-preview-window", value_name = "SPEC")]
+    /// `fzf --preview-window` specification for `delta rgi`.
+    pub rgi_preview_window: Option<String>,
+
+    #[arg(long = "rgi-editor", value_name = "EDITOR")]
+    /// Editor opened on Enter in `delta rgi`.
+    pub rgi_editor: Option<String>,
+
+    #[arg(long = "rgi-alt-editor", value_name = "EDITOR")]
+    /// Editor opened on Alt+Enter in `delta rgi`.
+    pub rgi_alt_editor: Option<String>,
+
+    #[arg(long = "rgi-fzf-opts", value_name = "OPTS")]
+    /// Extra `fzf` options appended after `rgi`'s defaults in `delta rgi`.
+    pub rgi_fzf_opts: Option<String>,
+
+    #[arg(long = "rgi-preview-raw")]
+    /// Show raw syntax-highlighted markdown in `delta rgi` previews instead of rendering it.
+    pub rgi_preview_raw: bool,
 
     #[arg(long = "grep-match-line-style", value_name = "STYLE")]
     /// Style string for matching lines of grep output.
@@ -411,7 +469,15 @@ pub struct Opt {
     /// Used in the default value of navigate-regex.
     pub hunk_label: String,
 
-    #[arg(long = "hyperlinks")]
+    #[arg(
+        long = "hyperlinks",
+        action = ArgAction::Set,
+        num_args(0..=1),
+        require_equals(true),
+        default_value_t = false,
+        default_missing_value("true"),
+        value_name = "BOOL"
+    )]
     /// Render commit hashes, file names, and line numbers as hyperlinks.
     ///
     /// Following the hyperlink spec for terminal emulators:
@@ -421,8 +487,8 @@ pub struct Opt {
     /// --hyperlinks-file-link-format for full control over the file URLs emitted. Hyperlinks are
     /// supported by several common terminal emulators. To make them work, you must use less
     /// version >= 581 with the -R flag (or use -r with older less versions, but this will break
-    /// e.g. --navigate). If you use tmux, then you will also need a patched fork of tmux (see
-    /// <https://github.com/dandavison/tmux>).
+    /// e.g. --navigate). If you use tmux, version 3.4 or later is required. You may need to enable
+    /// the hyperlinks feature in tmux's terminal-features option for your terminal.
     pub hyperlinks: bool,
 
     #[arg(long = "hyperlinks-commit-link-format", value_name = "FMT")]
@@ -471,7 +537,15 @@ pub struct Opt {
     /// Git's --color-moved feature. Set this to "false" to disable this behavior.
     pub inspect_raw_lines: String,
 
-    #[arg(long = "keep-plus-minus-markers")]
+    #[arg(
+        long = "keep-plus-minus-markers",
+        action = ArgAction::Set,
+        num_args(0..=1),
+        require_equals(true),
+        default_value_t = false,
+        default_missing_value("true"),
+        value_name = "BOOL"
+    )]
     /// Prefix added/removed lines with a +/- character, as git does.
     ///
     /// By default, delta does not emit any prefix, so code can be copied directly from delta's
@@ -502,7 +576,16 @@ pub struct Opt {
     /// --width=variable is given.
     pub line_fill_method: Option<String>,
 
-    #[arg(short = 'n', long = "line-numbers")]
+    #[arg(
+        short = 'n',
+        long = "line-numbers",
+        action = ArgAction::Set,
+        num_args(0..=1),
+        require_equals(true),
+        default_value_t = false,
+        default_missing_value("true"),
+        value_name = "BOOL"
+    )]
     /// Display line numbers next to the diff.
     ///
     /// See LINE NUMBERS section.
@@ -527,7 +610,11 @@ pub struct Opt {
     )]
     /// Style string for the left column of line numbers.
     ///
-    /// See STYLES and LINE NUMBERS sections.
+    /// This styles the text around the line numbers in --line-numbers-left-format, such as the
+    /// dividing characters. The special value "line" paints that text in the style of the line
+    /// instead: --line-numbers-minus-style in a removed line, --line-numbers-plus-style in an added
+    /// line, and --line-numbers-zero-style in an unchanged line. See STYLES and LINE NUMBERS
+    /// sections.
     pub line_numbers_left_style: String,
 
     #[arg(
@@ -569,7 +656,11 @@ pub struct Opt {
     )]
     /// Style string for the right column of line numbers.
     ///
-    /// See STYLES and LINE NUMBERS sections.
+    /// This styles the text around the line numbers in --line-numbers-right-format, such as the
+    /// dividing characters. The special value "line" paints that text in the style of the line
+    /// instead: --line-numbers-minus-style in a removed line, --line-numbers-plus-style in an added
+    /// line, and --line-numbers-zero-style in an unchanged line. See STYLES and LINE NUMBERS
+    /// sections.
     pub line_numbers_right_style: String,
 
     #[arg(
@@ -727,7 +818,15 @@ pub struct Opt {
     /// See STYLES section.
     pub minus_style: String,
 
-    #[arg(long = "navigate")]
+    #[arg(
+        long = "navigate",
+        action = ArgAction::Set,
+        num_args(0..=1),
+        require_equals(true),
+        default_value_t = false,
+        default_missing_value("true"),
+        value_name = "BOOL"
+    )]
     /// Activate diff navigation.
     ///
     /// Use n to jump forwards and N to jump backwards. To change the file labels used see
@@ -915,6 +1014,11 @@ pub struct Opt {
     /// need to do anything.
     pub true_color: String,
 
+    #[cfg(feature = "gitu")]
+    #[arg(long = "tui", alias = "gitu", hide = true)]
+    /// --tui and --gitu are aliases for `delta tui`. They are not listed in help output.
+    pub tui: bool,
+
     #[arg(
         long = "whitespace-error-style",
         default_value = "auto auto",
@@ -999,8 +1103,10 @@ pub struct Opt {
     /// Deprecated: use --true-color.
     pub _24_bit_color: Option<String>,
 
-    /// First file to be compared when delta is being used to diff two files.
+    /// File to display when passed as a single argument, or the first file to be compared when
+    /// delta is being used to diff two files.
     ///
+    /// `delta file.patch` displays a diff/patch file (use `-` to read from stdin).
     /// `delta file1 file2` is equivalent to `diff -u file1 file2 | delta`.
     pub minus_file: Option<PathBuf>,
 
@@ -1063,9 +1169,9 @@ A feature name may not contain whitespace. You can activate multiple features:
 {l}[delta]
 {l}    features = my-highlight-styles-colors-feature my-line-number-styles-feature
 
-If more than one feature sets the same option, the last one wins.
+If more than one feature sets the same option, the last one wins, with two exceptions. A section with the same name as a builtin feature, such as [delta "side-by-side"], beats every other feature while that builtin feature is in effect. And what a switch feature (side-by-side, line-numbers, keep-plus-minus-markers, navigate, hyperlinks) sets besides its own option, such as side-by-side's line-number formats, is a default that any of your features beats.
 
-If an option is present in the [delta] section, then features are not considered at all.
+If an option is present in the [delta] section, then features are not considered at all. The exception is a switch feature named in --features or DELTA_FEATURES, which is the same as its flag: DELTA_FEATURES=+side-by-side turns side-by-side on even if [delta] has side-by-side = false.
 
 If you want an option to be fully overridable by a feature and also have a non default value when no features are used, then you need to define a "default" feature and include it in the main delta configuration.
 
@@ -1205,11 +1311,30 @@ pub struct ComputedValues {
     pub decorations_width: Width,
     pub inspect_raw_lines: InspectRawLines,
     pub color_mode: ColorMode,
+    /// The terminal's background, if this delta asked the terminal.
+    pub terminal_color_mode: Option<ColorMode>,
+    pub is_cat: bool,
+    pub is_rgi: bool,
     pub paging_mode: PagingMode,
     pub side_by_side: bool,
-    /// Features that the command line turned off, by turning off the option they are named after.
-    /// None of them is gathered, whatever git config or DELTA_FEATURES says.
+    /// Features that are not gathered from anywhere: those the command line turns off, and the
+    /// builtin features whose own option the user's config turns off, in [delta] or in a feature
+    /// with priority.
+    pub features_kept_out: HashSet<String>,
+    /// The features the command line turns off, with -name or by turning off the option of the
+    /// same name. That option is turned off, whatever git config says; an option turned off by the
+    /// user's config keeps the config's value.
     pub features_turned_off: HashSet<String>,
+    /// The features gathered from the command line: --features, DELTA_FEATURES and flags, and the
+    /// features they bring in.
+    pub command_line_features: HashSet<String>,
+    /// The gathered features that the user names: in --features, DELTA_FEATURES, a flag, a
+    /// features list, or an option in git config. A feature that only a builtin feature brings
+    /// in as a default, such as side-by-side's line-numbers, is not among them.
+    pub features_named_by_user: HashSet<String>,
+    /// Switch features, such as side-by-side, named in --features or DELTA_FEATURES. Each does
+    /// what its bare flag does.
+    pub command_line_switch_features: HashSet<String>,
     pub side_by_side_scope: SideBySideScope,
     pub side_by_side_width: usize,
     pub syntax_set: SyntaxSet,
@@ -1265,7 +1390,9 @@ pub enum DetectDarkLight {
 #[derive(Debug)]
 pub enum Call<T> {
     Delta(T),
+    DeltaFile(T, PathBuf),
     DeltaDiff(T, PathBuf, PathBuf),
+    Cat(T, subcommands::cat::CatArgs),
     SubCommand(T, subcommands::SubCommand),
     Help(String),
     Version(String),
@@ -1273,6 +1400,9 @@ pub enum Call<T> {
 
 impl Opt {
     fn handle_help_and_version(args: &[OsString]) -> Call<ArgMatches> {
+        if let Some(cat_call) = subcommands::cat::extract(args) {
+            return cat_call;
+        }
         match Self::command().try_get_matches_from(args) {
             Err(e) if e.kind() == clap::error::ErrorKind::DisplayVersion => {
                 let version = Self::command().render_version();
@@ -1325,11 +1455,16 @@ impl Opt {
                 Call::SubCommand(matches, subcmd)
             }
             Ok(matches) => {
-                // subcommands take precedence over diffs
+                // subcommands take precedence over diffs, unless `--` preceded the subcommand
                 let minus_file = matches.get_one::<PathBuf>("minus_file").map(PathBuf::from);
                 if let Some(subcmd) = &minus_file {
                     if let Some(arg) = subcmd.to_str() {
-                        if subcommands::SUBCOMMANDS.contains(&arg) {
+                        let preceded_by_double_dash = args
+                            .iter()
+                            .skip(1)
+                            .take_while(|a| *a != arg)
+                            .any(|a| a == "--");
+                        if !preceded_by_double_dash && subcommands::SUBCOMMANDS.contains(&arg) {
                             let unreachable_error =
                                 Error::new(clap::error::ErrorKind::InvalidSubcommand);
                             let (matches, subcmd) = subcommands::extract(args, unreachable_error);
@@ -1345,6 +1480,7 @@ impl Opt {
                     (Some(minus_file), Some(plus_file)) => {
                         Call::DeltaDiff(matches, minus_file, plus_file)
                     }
+                    (Some(file), None) if file != Path::new("-") => Call::DeltaFile(matches, file),
                     _ => Call::Delta(matches),
                 }
             }
@@ -1365,7 +1501,9 @@ impl Opt {
         };
         let (matches, call) = match Self::handle_help_and_version(&args) {
             Call::Delta(t) => (t, Call::Delta(())),
+            Call::DeltaFile(t, path) => (t, Call::DeltaFile((), path)),
             Call::DeltaDiff(t, a, b) => (t, Call::DeltaDiff((), a, b)),
+            Call::Cat(t, cat_args) => (t, Call::Cat((), cat_args)),
             Call::SubCommand(t, cmd) => (t, Call::SubCommand((), cmd)),
             Call::Help(help) => return (Call::Help(help), None),
             Call::Version(ver) => return (Call::Version(ver), None),
@@ -1384,7 +1522,8 @@ impl Opt {
             }
         }
 
-        let opt = Self::from_clap_and_git_config(env, matches, final_config, assets);
+        let is_cat = matches!(call, Call::Cat(_, _));
+        let opt = Self::from_clap_and_git_config(env, matches, final_config, assets, is_cat);
         (call, Some(opt))
     }
 
@@ -1403,7 +1542,41 @@ impl Opt {
             Self::command().get_matches_from(iter),
             git_config,
             assets,
+            false,
         )
+    }
+
+    pub fn from_iter_and_git_config_for_cat<I>(
+        env: &DeltaEnv,
+        iter: I,
+        git_config: Option<GitConfig>,
+    ) -> Self
+    where
+        I: IntoIterator,
+        I::Item: Into<OsString> + Clone,
+    {
+        let assets = utils::bat::assets::load_highlighting_assets();
+        Self::from_clap_and_git_config(
+            env,
+            Self::command().get_matches_from(iter),
+            git_config,
+            assets,
+            true,
+        )
+    }
+
+    #[cfg(feature = "rgi")]
+    pub fn for_rgi(env: &DeltaEnv) -> Self {
+        let arg_matches = Self::command().get_matches_from(["delta"]);
+        let mut opt = Opt::from_arg_matches(&arg_matches)
+            .unwrap_or_else(|_| delta_unreachable("Opt::from_arg_matches failed"));
+        opt.env = env.clone();
+        opt.computed.is_rgi = true;
+        let mut git_config = GitConfig::try_create(env);
+        let assets = utils::bat::assets::load_highlighting_assets();
+        options::set::set_options(&mut opt, &mut git_config, &arg_matches, assets);
+        opt.git_config = git_config;
+        opt
     }
 
     fn from_clap_and_git_config(
@@ -1411,10 +1584,12 @@ impl Opt {
         arg_matches: clap::ArgMatches,
         mut git_config: Option<GitConfig>,
         assets: HighlightingAssets,
+        is_cat: bool,
     ) -> Self {
         let mut opt = Opt::from_arg_matches(&arg_matches)
             .unwrap_or_else(|_| delta_unreachable("Opt::from_arg_matches failed"));
         opt.env = env.clone();
+        opt.computed.is_cat = is_cat;
         options::set::set_options(&mut opt, &mut git_config, &arg_matches, assets);
         opt.git_config = git_config;
         opt
@@ -1452,7 +1627,66 @@ lazy_static! {
         "list-syntax-themes",
         "show-config",
         "show-syntax-themes",
+        "tui",
+        "agent-instructions",
     ]
     .into_iter()
     .collect();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The help says to run the TUI with `delta tui`. `--tui` and `--gitu` still run it, as delta
+    /// 0.22.0 did, but are not listed.
+    #[cfg(feature = "gitu")]
+    #[test]
+    fn help_says_to_run_the_tui_with_delta_tui() {
+        let help = Opt::command().render_help().to_string();
+        assert!(help.contains("delta tui"), "{}", help);
+        assert!(!help.contains("--tui"), "{}", help);
+        assert!(!help.contains("--gitu"), "{}", help);
+    }
+
+    /// `--agent-instructions` is for an experimental feature of the TUI, which refuses it unless
+    /// git config's `[delta]` section has `experimental = true`, so the help doesn't list it.
+    #[cfg(feature = "gitu")]
+    #[test]
+    fn help_does_not_list_agent_instructions() {
+        let help = Opt::command().render_help().to_string();
+        assert!(!help.contains("--agent-instructions"), "{}", help);
+    }
+
+    #[test]
+    fn double_dash_only_disables_subcommand_when_preceding_it() {
+        let args = |s: &[&str]| s.iter().map(OsString::from).collect::<Vec<_>>();
+
+        assert!(matches!(
+            Opt::handle_help_and_version(&args(&["delta", "rg", "--"])),
+            Call::SubCommand(_, _)
+        ));
+        assert!(matches!(
+            Opt::handle_help_and_version(&args(&["delta", "--", "rg", "other"])),
+            Call::DeltaDiff(_, _, _)
+        ));
+    }
+
+    #[test]
+    fn single_file_arg_selects_delta_file_except_dash() {
+        let args = |s: &[&str]| s.iter().map(OsString::from).collect::<Vec<_>>();
+
+        assert!(matches!(
+            Opt::handle_help_and_version(&args(&["delta", "patch.diff"])),
+            Call::DeltaFile(_, path) if path == Path::new("patch.diff")
+        ));
+        assert!(matches!(
+            Opt::handle_help_and_version(&args(&["delta", "-"])),
+            Call::Delta(_)
+        ));
+        assert!(matches!(
+            Opt::handle_help_and_version(&args(&["delta", "--", "rg"])),
+            Call::DeltaFile(_, path) if path == Path::new("rg")
+        ));
+    }
 }

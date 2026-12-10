@@ -51,7 +51,8 @@ fn option_values(opt: &cli::Opt) -> Vec<(String, String)> {
         diff_highlight,
         diff_so_fancy,
         no_gitconfig,
-        raw
+        raw,
+        rgi_preview_raw
     );
     strings!(
         config,
@@ -59,7 +60,14 @@ fn option_values(opt: &cli::Opt) -> Vec<(String, String)> {
         wrap_max_lines,
         wrap_right_percent,
     );
-    optional_strings!(features, map_styles);
+    optional_strings!(
+        features,
+        map_styles,
+        rgi_alt_editor,
+        rgi_editor,
+        rgi_fzf_opts,
+        rgi_preview_window
+    );
     options.push((
         "file-transformation".to_string(),
         format_option_value(opt.file_regex_replacement.as_deref().unwrap_or("")),
@@ -197,8 +205,20 @@ fn write_config(config: &config::Config, writer: &mut dyn Write) -> std::io::Res
         line_numbers_minus_style = config.line_numbers_style_minusplus[Minus].to_painted_string(),
         line_numbers_zero_style = config.line_numbers_zero_style.to_painted_string(),
         line_numbers_plus_style = config.line_numbers_style_minusplus[Plus].to_painted_string(),
-        line_numbers_left_style = config.line_numbers_style_leftright[Left].to_painted_string(),
-        line_numbers_right_style = config.line_numbers_style_leftright[Right].to_painted_string(),
+        line_numbers_left_style = if config.line_numbers_style_leftright_is_line[Left] {
+            "line".to_string()
+        } else {
+            config.line_numbers_style_leftright[Left]
+                .to_painted_string()
+                .to_string()
+        },
+        line_numbers_right_style = if config.line_numbers_style_leftright_is_line[Right] {
+            "line".to_string()
+        } else {
+            config.line_numbers_style_leftright[Right]
+                .to_painted_string()
+                .to_string()
+        },
         line_numbers_left_format = format_option_value(&config.line_numbers_format[Left]),
         line_numbers_right_format = format_option_value(&config.line_numbers_format[Right]),
     )?;
@@ -266,6 +286,10 @@ fn write_additional_styles(config: &config::Config, writer: &mut dyn Write) -> s
         (
             "grep-header-file-style",
             Some(config.classic_grep_header_file_style),
+        ),
+        (
+            "cat-highlight-line-style",
+            Some(config.cat_highlight_line_style),
         ),
         ("grep-match-line-style", Some(config.grep_match_line_style)),
         ("grep-match-word-style", Some(config.grep_match_word_style)),

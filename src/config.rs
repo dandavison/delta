@@ -12,6 +12,7 @@ use crate::cli;
 use crate::color::{self, ColorMode};
 use crate::delta::State;
 use crate::fatal;
+use crate::features::line_numbers;
 use crate::features::navigate;
 use crate::features::side_by_side::{self, ansifill, LeftRight};
 use crate::git_config::GitConfig;
@@ -67,6 +68,7 @@ pub struct Config {
     pub git_config: Option<GitConfig>,
     pub git_minus_style: Style,
     pub git_plus_style: Style,
+    pub cat_highlight_line_style: Style,
     pub grep_context_line_style: Style,
     pub grep_file_style: Style,
     pub classic_grep_header_file_style: Style,
@@ -96,6 +98,7 @@ pub struct Config {
     pub line_fill_method: BgFillMethod,
     pub line_numbers_format: LeftRight<String>,
     pub line_numbers_style_leftright: LeftRight<Style>,
+    pub line_numbers_style_leftright_is_line: LeftRight<bool>,
     pub line_numbers_style_minusplus: MinusPlus<Style>,
     pub line_numbers_zero_style: Style,
     pub line_numbers: bool,
@@ -189,7 +192,7 @@ impl Config {
 impl From<cli::Opt> for Config {
     fn from(opt: cli::Opt) -> Self {
         let mut styles = parse_styles::parse_styles(&opt);
-        let styles_map = parse_styles::parse_styles_map(&opt);
+        let styles_map = parse_styles::parse_styles_map(&opt, &styles);
 
         let wrap_config = WrapConfig::from_opt(&opt, styles["inline-hint-style"]);
 
@@ -325,6 +328,7 @@ impl From<cli::Opt> for Config {
             classic_grep_header_style: styles["classic-grep-header-style"],
             ripgrep_header_style: styles["ripgrep-header-style"],
             grep_line_number_style: styles["grep-line-number-style"],
+            cat_highlight_line_style: styles["cat-highlight-line-style"],
             grep_match_line_style: styles["grep-match-line-style"],
             grep_match_word_style: styles["grep-match-word-style"],
             grep_output_type,
@@ -383,6 +387,10 @@ impl From<cli::Opt> for Config {
             line_numbers_style_leftright: LeftRight::new(
                 styles["line-numbers-left-style"],
                 styles["line-numbers-right-style"],
+            ),
+            line_numbers_style_leftright_is_line: LeftRight::new(
+                line_numbers::is_line_style(&opt.line_numbers_left_style),
+                line_numbers::is_line_style(&opt.line_numbers_right_style),
             ),
             line_numbers_style_minusplus: MinusPlus::new(
                 styles["line-numbers-minus-style"],
