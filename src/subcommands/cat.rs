@@ -569,15 +569,10 @@ fn render_code_reader<R: BufRead>(
             } else {
                 painted_num
             };
-            let sep = config
-                .line_numbers_style_leftright
-                .plus
-                .paint("│")
-                .to_string();
-            painter.output_buffer.push_str(&linked_num);
-            painter.output_buffer.push(' ');
-            painter.output_buffer.push_str(&sep);
-            painter.output_buffer.push(' ');
+            painter.output_buffer.push_str(&line_number_gutter(
+                &linked_num,
+                config.line_numbers_style_leftright.plus,
+            ));
         }
 
         painter.syntax_highlight_and_paint_line(
@@ -590,6 +585,17 @@ fn render_code_reader<R: BufRead>(
     }
 
     Ok(())
+}
+
+/// The columns of the line-number gutter [`line_number_gutter`] draws, for a line number of at
+/// most four digits.
+pub(crate) const LINE_NUMBER_GUTTER_WIDTH: usize = 7;
+
+/// The gutter drawn before a line when line numbers are on: `number`, the line's number as drawn,
+/// four columns wide, and a separator in `separator_style`, delta's `line-numbers-right-style`.
+pub(crate) fn line_number_gutter(number: &str, separator_style: Style) -> String {
+    let separator = separator_style.paint("│");
+    format!("{number} {separator} ")
 }
 
 #[cfg(feature = "gitu")]

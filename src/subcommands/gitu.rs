@@ -7,8 +7,8 @@ use std::{backtrace::Backtrace, env, panic};
 
 use ::delta_tui::cli::Args;
 use ::delta_tui::config::{
-    self, ColorMode, Config, EnabledFeatures, MarkdownRenderer, RendererGitConfig, RendererOptions,
-    RendererSideBySide,
+    self, ColorMode, Config, EnabledFeatures, MarkdownRenderer, MarkdownSubject, RendererGitConfig,
+    RendererOptions, RendererSideBySide,
 };
 use ::delta_tui::{error::Error, term, Res};
 use clap::CommandFactory;
@@ -203,7 +203,7 @@ fn tell_gitu_about_delta(config: &mut Config, opt: &crate::cli::Opt) {
     // Read the user's config again on each render, so that markdown follows a change to it made
     // during the session, such as switching between light and dark.
     config.general.markdown_renderer =
-        MarkdownRenderer::new(|dir, features, input, width, file_path| {
+        MarkdownRenderer::new(|dir, features, input, width, file_path, subject| {
             let Some(dir) = dir else {
                 return Err("markdown was rendered before gitu resolved its config".to_owned());
             };
@@ -212,18 +212,35 @@ fn tell_gitu_about_delta(config: &mut Config, opt: &crate::cli::Opt) {
                 input,
                 width,
                 file_path,
-                &delta_options(&env, GitConfig::try_create(&env)),
+                markdown_options(&env, GitConfig::try_create(&env), subject),
+                subject,
             )
         });
 }
 
-/// Render raw markdown in-process using `pulldown-cmark-mdcat` with OSC 1717 V1 source-line
-/// metadata, with the syntax set, syntax theme, and light/dark mode of delta's options `opt`.
+/// delta's options for drawing markdown, `subject`: those of `delta cat` for a file shown whole.
+fn markdown_options(
+    env: &crate::env::DeltaEnv,
+    git_config: Option<GitConfig>,
+    subject: MarkdownSubject,
+) -> crate::cli::Opt {
+    match subject {
+        MarkdownSubject::File => {
+            crate::cli::Opt::from_iter_and_git_config_for_cat(env, ["delta"], git_config)
+        }
+        MarkdownSubject::AddedFile | MarkdownSubject::Comment => delta_options(env, git_config),
+    }
+}
+
+/// Render raw markdown, `subject`, in-process using `pulldown-cmark-mdcat` with OSC 1717 V1
+/// source-line metadata, with the syntax set, syntax theme, and light/dark mode of delta's options
+/// `opt`. A file, but not a comment, has line numbers if `opt` turns them on.
 fn render_markdown(
     input: &str,
     width: usize,
     file_path: &str,
-    opt: &crate::cli::Opt,
+    opt: crate::cli::Opt,
+    subject: MarkdownSubject,
 ) -> Result<String, String> {
     use pulldown_cmark::{Options, Parser};
     use pulldown_cmark_mdcat::resources::NoopResourceHandler;
@@ -234,6 +251,13 @@ fn render_markdown(
         | Options::ENABLE_STRIKETHROUGH
         | Options::ENABLE_TABLES
         | Options::ENABLE_YAML_STYLE_METADATA_BLOCKS;
+    let mode = color_mode(&opt);
+    let line_numbers = opt.line_numbers && subject != MarkdownSubject::Comment;
+    let width = if line_numbers {
+        width.saturating_sub(crate::subcommands::cat::LINE_NUMBER_GUTTER_WIDTH)
+    } else {
+        width
+    };
     let parser = Parser::new_ext(input, options);
     let settings = Settings {
         terminal_capabilities: TerminalProgram::Ansi.capabilities(),
@@ -243,7 +267,7 @@ fn render_markdown(
         },
         syntax_set: &opt.computed.syntax_set,
         syntax_theme: opt.computed.syntax_theme.clone().unwrap_or_default(),
-        theme: if matches!(color_mode(opt), ColorMode::Light) {
+        theme: if matches!(mode, ColorMode::Light) {
             Theme::light()
         } else {
             Theme::dark()
@@ -267,7 +291,60 @@ fn render_markdown(
         parser.into_offset_iter(),
     )
     .map_err(|e| format!("markdown renderer error: {e}"))?;
-    String::from_utf8(out).map_err(|e| format!("markdown renderer UTF-8 error: {e}"))
+    let rendered =
+        String::from_utf8(out).map_err(|e| format!("markdown renderer UTF-8 error: {e}"))?;
+    Ok(if line_numbers {
+        with_line_numbers(&rendered, &crate::parse_styles::parse_styles(&opt))
+    } else {
+        rendered
+    })
+}
+
+/// `rendered`, markdown drawn with OSC 1717 records, with a line-number gutter, as `delta cat`
+/// draws one, after each row's record: the number of the row's source line on the first row of
+/// that line, and no number on the rows after it or on a row with no record, such as a blank row.
+/// The handshake row is left as it is.
+fn with_line_numbers(
+    rendered: &str,
+    styles: &std::collections::HashMap<String, crate::style::Style>,
+) -> String {
+    const HANDSHAKE: &str = "\x1b]1717;1\x1b\\";
+    const RECORD: &str = "\x1b]1717;1;c;";
+    const END: &str = "\x1b\\";
+    let gutter = |number: Option<usize>| {
+        let number = number.map_or_else(|| " ".repeat(4), |n| format!("{n:>4}"));
+        crate::subcommands::cat::line_number_gutter(
+            &styles["line-numbers-zero-style"].paint(number).to_string(),
+            styles["line-numbers-right-style"],
+        )
+    };
+    let mut out = String::with_capacity(rendered.len());
+    let mut previous = None;
+    for row in rendered.split_inclusive('\n') {
+        if row.trim_end_matches('\n') == HANDSHAKE {
+            out.push_str(row);
+            continue;
+        }
+        let record = row.strip_prefix(RECORD).and_then(|rest| {
+            let line = rest.split(';').next()?.parse::<usize>().ok()?;
+            let end = RECORD.len() + rest.find(END)? + END.len();
+            Some((line, end))
+        });
+        match record {
+            Some((line, end)) => {
+                let number = (previous != Some(line)).then_some(line);
+                previous = Some(line);
+                out.push_str(&row[..end]);
+                out.push_str(&gutter(number));
+                out.push_str(&row[end..]);
+            }
+            None => {
+                out.push_str(&gutter(None));
+                out.push_str(row);
+            }
+        }
+    }
+    out
 }
 
 /// Whether delta draws side by side in `env`, whose `COLUMNS` is the width it draws at: a
@@ -1017,7 +1094,8 @@ mod tests {
         let md = "# Heading\n\n```rust\nfn main() {}\n```\n";
 
         let light_opt = options_with("[delta]\n    light = true\n");
-        let light = render_markdown(md, 80, "notes.md", &light_opt).unwrap();
+        let light =
+            render_markdown(md, 80, "notes.md", light_opt, MarkdownSubject::Comment).unwrap();
         assert!(light.starts_with("\x1b]1717;1\x1b\\\n"), "{:?}", light);
         assert!(
             light.contains("\x1b]1717;1;c;1;;notes.md\x1b\\"),
@@ -1027,8 +1105,75 @@ mod tests {
         assert!(light.contains("48;5;254"), "{:?}", light);
 
         let dark_opt = options_with("[delta]\n    dark = true\n");
-        let dark = render_markdown(md, 80, "notes.md", &dark_opt).unwrap();
+        let dark = render_markdown(md, 80, "notes.md", dark_opt, MarkdownSubject::Comment).unwrap();
         assert!(dark.contains("48;5;235"), "{:?}", dark);
+    }
+
+    /// The rows of `rendered` after its handshake, as they show.
+    fn visible_rows(rendered: &str) -> Vec<String> {
+        rendered
+            .lines()
+            .skip(1)
+            .map(crate::ansi::strip_ansi_codes)
+            .collect()
+    }
+
+    #[test]
+    fn in_process_markdown_renderer_draws_line_numbers_on_files_and_not_comments() {
+        let md = "# Heading\n\nfirst\nsecond\n";
+        let options = || options_with("[delta]\n    line-numbers = true\n");
+
+        for subject in [MarkdownSubject::File, MarkdownSubject::AddedFile] {
+            let rendered = render_markdown(md, 80, "notes.md", options(), subject).unwrap();
+            let rows = visible_rows(&rendered);
+            assert!(rows[0].starts_with("   1 │ Heading"), "{:?}", rows);
+            assert!(rows[1].starts_with("     │ "), "{:?}", rows);
+            assert!(rows.contains(&"   3 │ first".to_owned()), "{:?}", rows);
+            assert!(rows.contains(&"   4 │ second".to_owned()), "{:?}", rows);
+            assert!(
+                rendered.contains("\x1b]1717;1;c;3;;notes.md\x1b\\"),
+                "{:?}",
+                rendered
+            );
+        }
+
+        let comment =
+            render_markdown(md, 80, "notes.md", options(), MarkdownSubject::Comment).unwrap();
+        let rows = visible_rows(&comment);
+        assert!(rows.contains(&"first".to_owned()), "{:?}", rows);
+        assert!(!rows.iter().any(|row| row.contains('│')), "{:?}", rows);
+    }
+
+    #[test]
+    fn markdown_with_line_numbers_fits_its_width() {
+        let md = "a paragraph with many words that wraps over several rows at this width\n";
+        let opt = options_with("[delta]\n    line-numbers = true\n");
+        let rendered = render_markdown(md, 30, "notes.md", opt, MarkdownSubject::File).unwrap();
+        let rows = visible_rows(&rendered);
+        assert!(rows.len() > 2, "{:?}", rows);
+        assert!(rows[0].starts_with("   1 │ a paragraph"), "{:?}", rows);
+        assert!(rows[1].starts_with("     │ "), "{:?}", rows);
+        for row in &rows {
+            assert!(
+                crate::ansi::measure_text_width(row) <= 30,
+                "{:?} in {:?}",
+                row,
+                rows
+            );
+        }
+    }
+
+    #[test]
+    fn markdown_drawn_as_a_file_takes_delta_cats_options() {
+        let path = config_file(
+            "[delta]\n\tline-numbers = true\n[delta \"cat\"]\n\tline-numbers = false\n",
+        );
+        let env = crate::env::DeltaEnv::default();
+        let open = || Some(GitConfig::from_path(&env, &path, false));
+        assert!(!markdown_options(&env, open(), MarkdownSubject::File).line_numbers);
+        assert!(markdown_options(&env, open(), MarkdownSubject::AddedFile).line_numbers);
+        assert!(markdown_options(&env, open(), MarkdownSubject::Comment).line_numbers);
+        fs::remove_file(path).unwrap();
     }
 
     #[test]

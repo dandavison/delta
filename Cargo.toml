@@ -81,6 +81,9 @@ insta = { version = "1.*", features = ["colors", "filters"] }
 rstest = "0.21.0"
 pretty_assertions = "1.4"
 
+[target.'cfg(unix)'.dev-dependencies]
+libc = "0.2"
+
 [profile.test]
 opt-level = 2
 
