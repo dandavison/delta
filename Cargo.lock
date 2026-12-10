@@ -2161,9 +2161,9 @@ dependencies = [
 
 [[package]]
 name = "rgi"
-version = "0.1.1"
+version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e6c8368eafcc88e3d327424b953784317d25fea645ad2c575436cf8ac808e240"
+checksum = "67950e8cfea21b2892caad788c977b0851d85d67c27a7428ca896c3c9aeab870"
 dependencies = [
  "serde",
  "serde_json",
