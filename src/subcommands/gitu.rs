@@ -911,7 +911,12 @@ mod tests {
         config.general.start_folded
             && is_red(&config.style.hash)
             && config.general.commands.get("hello").map(String::as_str) == Some("echo hello")
-            && config.general.diff_renderer.feature_keys.get("hello") == Some(&'t')
+            && config
+                .general
+                .diff_renderer
+                .feature_keys
+                .get("hello")
+                .is_some_and(|key| *key == 't')
     }
 
     #[test]
