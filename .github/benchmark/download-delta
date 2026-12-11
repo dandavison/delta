@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Download delta releases into DEST/VERSION/, for the target triple of this runner.
+# Usage: download-delta DEST VERSION...
+set -euo pipefail
+
+dest="$1"
+shift
+
+case "$(uname -s)-$(uname -m)" in
+Linux-x86_64) target=x86_64-unknown-linux-gnu ext=tar.gz ;;
+Darwin-arm64) target=aarch64-apple-darwin ext=tar.gz ;;
+MINGW*-x86_64 | MSYS*-x86_64) target=x86_64-pc-windows-msvc ext=zip ;;
+*)
+    echo "download-delta: unsupported platform: $(uname -s)-$(uname -m)" >&2
+    exit 1
+    ;;
+esac
+
+mkdir -p "$dest"
+cd "$dest"
+for v in "$@"; do
+    name="delta-$v-$target"
+    gh release download "$v" -R dandavison/delta -p "$name.$ext" --clobber
+    if [ "$ext" = zip ]; then unzip -q -o "$name.zip"; else tar xzf "$name.tar.gz"; fi
+    rm -rf "$v"
+    mv "$name" "$v"
+    rm "$name.$ext"
+done
