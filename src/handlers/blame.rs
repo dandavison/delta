@@ -1,4 +1,5 @@
-use chrono::{DateTime, FixedOffset};
+use jiff::fmt::strtime::BrokenDownTime;
+use jiff::ZonedDateTime;
 use lazy_static::lazy_static;
 use regex::Regex;
 use std::borrow::Cow;
@@ -191,7 +192,7 @@ impl StateMachine<'_> {
 pub struct BlameLine<'a> {
     pub commit: &'a str,
     pub author: &'a str,
-    pub time: DateTime<FixedOffset>,
+    pub time: ZonedDateTime,
     pub line_number: usize,
     pub code: &'a str,
 }
@@ -237,7 +238,10 @@ pub fn parse_git_blame_line<'a>(line: &'a str, timestamp_format: &str) -> Option
     let author = caps.get(2).unwrap().as_str();
     let timestamp = caps.get(3).unwrap().as_str();
 
-    let time = DateTime::parse_from_str(timestamp, timestamp_format).ok()?;
+    let time = BrokenDownTime::parse(timestamp_format, timestamp)
+        .ok()?
+        .to_zoned_datetime()
+        .ok()?;
 
     let line_number = caps.get(4).unwrap().as_str().parse::<usize>().ok()?;
 
@@ -274,8 +278,10 @@ pub fn format_blame_metadata(
         let field = match placeholder.placeholder {
             Some(Placeholder::Str("timestamp")) => {
                 Some(Cow::from(match &config.blame_timestamp_output_format {
-                    Some(time_format) => blame.time.format(time_format).to_string(),
-                    None => chrono_humanize::HumanTime::from(blame.time).to_string(),
+                    Some(time_format) => BrokenDownTime::from(&blame.time)
+                        .to_string(time_format)
+                        .unwrap_or_else(|_| time_format.to_owned()),
+                    None => format_relative_time(&blame.time),
                 }))
             }
             Some(Placeholder::Str("author")) => Some(Cow::from(blame.author)),
@@ -299,6 +305,42 @@ pub fn format_blame_metadata(
     }
     s.push_str(suffix);
     s
+}
+
+pub fn format_relative_time(time: &ZonedDateTime) -> String {
+    format_relative_time_from(
+        time.timestamp().as_second(),
+        jiff::Timestamp::now().as_second(),
+    )
+}
+
+fn format_relative_time_from(time: i64, now: i64) -> String {
+    const MINUTE: i64 = 60;
+    const HOUR: i64 = 60 * MINUTE;
+    const DAY: i64 = 24 * HOUR;
+    let seconds = now - time;
+    let elapsed = seconds.abs();
+    let text = match elapsed {
+        n if n > 547 * DAY => format!("{} years", (n / (365 * DAY)).max(2)),
+        n if n > 345 * DAY => "a year".to_string(),
+        n if n > 45 * DAY => format!("{} months", (n / (30 * DAY)).max(2)),
+        n if n > 29 * DAY => "a month".to_string(),
+        n if n > 10 * DAY + 12 * HOUR => format!("{} weeks", (n / (7 * DAY)).max(2)),
+        n if n > 6 * DAY + 12 * HOUR => "a week".to_string(),
+        n if n > 36 * HOUR => format!("{} days", (n / DAY).max(2)),
+        n if n > 22 * HOUR => "a day".to_string(),
+        n if n > 90 * MINUTE => format!("{} hours", (n / HOUR).max(2)),
+        n if n > 45 * MINUTE => "an hour".to_string(),
+        n if n > 90 => format!("{} minutes", (n / MINUTE).max(2)),
+        n if n > 45 => "a minute".to_string(),
+        n if n > 10 => format!("{n} seconds"),
+        _ => return "now".to_string(),
+    };
+    if seconds >= 0 {
+        format!("{text} ago")
+    } else {
+        format!("in {text}")
+    }
 }
 
 pub fn format_blame_line_number(
@@ -553,7 +595,10 @@ mod tests {
     }
 
     fn make_blame_line_with_time(timestamp: &str) -> BlameLine<'_> {
-        let time = chrono::DateTime::parse_from_rfc3339(timestamp).unwrap();
+        let time = BrokenDownTime::parse("%Y-%m-%dT%H:%M:%S%:z", timestamp)
+            .unwrap()
+            .to_zoned_datetime()
+            .unwrap();
         BlameLine {
             commit: "",
             author: "",
@@ -573,12 +618,25 @@ mod tests {
     }
 
     fn make_blame_line_with_author(author: &str) -> BlameLine<'_> {
-        BlameLine {
-            commit: "",
-            author,
-            time: chrono::DateTime::default(),
-            line_number: 0,
-            code: "",
-        }
+        let mut blame = make_blame_line_with_time("1970-01-01T00:00:00+00:00");
+        blame.author = author;
+        blame
+    }
+
+    #[test]
+    fn test_format_relative_time() {
+        let now = 1_700_000_000;
+        assert_eq!(format_relative_time_from(now, now), "now");
+        assert_eq!(format_relative_time_from(now - 30, now), "30 seconds ago");
+        assert_eq!(format_relative_time_from(now - 60, now), "a minute ago");
+        assert_eq!(format_relative_time_from(now + 60, now), "in a minute");
+        assert_eq!(
+            format_relative_time_from(now - 400 * 24 * 60 * 60, now),
+            "a year ago"
+        );
+        assert_eq!(
+            format_relative_time_from(now - 800 * 24 * 60 * 60, now),
+            "2 years ago"
+        );
     }
 }
