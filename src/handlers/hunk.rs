@@ -244,7 +244,9 @@ fn new_line_state(
     let (prefix_char, prefix, in_merge_conflict) = match diff_type.clone() {
         Unified => (new_line.chars().next(), None, None),
         Combined(Number(n_parents), in_merge_conflict) => {
-            let prefix = &new_line[..min(n_parents, new_line.len())];
+            // The prefix of a combined diff hunk line is ASCII. If its end falls inside a
+            // multi-byte character, the line is not a hunk line.
+            let prefix = new_line.get(..min(n_parents, new_line.len()))?;
             let prefix_char = match prefix.chars().find(|c| c == &'-' || c == &'+') {
                 Some(c) => Some(c),
                 None => match prefix.chars().find(|c| c != &' ') {
@@ -379,6 +381,51 @@ index 94954ab..543b7f1 100644
         let output = run_delta(FORMAT_PATCH_TAIL, &make_config_from_args(&[]));
         assert!(output.lines().any(|line| line == "-- "), "{}", output);
         assert!(output.lines().any(|line| line == "2.55.0"), "{}", output);
+    }
+
+    // `git log -p --cc --format=%s`: the subject of the next commit follows the merge commit's
+    // combined diff hunk directly, without the indentation of the default format.
+    const COMBINED_DIFF_FOLLOWED_BY_NON_ASCII_SUBJECT: &str = "\
+merge
+
+diff --cc f
+index 797be14,0c02ccc..db3c03a
+--- a/f
++++ b/f
+@@@ -1,3 -1,3 +1,3 @@@
+  a
+- Y
+ -X
+++Z
+  c
+✨ add Y
+
+diff --git a/f b/f
+index de98044..797be14 100644
+--- a/f
++++ b/f
+@@ -1,3 +1,3 @@
+ a
+-b
++Y
+ c
+";
+
+    #[test]
+    fn test_combined_diff_followed_by_line_starting_with_multibyte_char() {
+        for args in [&[][..], &["--side-by-side"], &["--color-only"]] {
+            let output = run_delta(
+                COMBINED_DIFF_FOLLOWED_BY_NON_ASCII_SUBJECT,
+                &make_config_from_args(args),
+            );
+            let output = strip_ansi_codes(&output);
+            assert!(
+                output.lines().any(|line| line == "✨ add Y"),
+                "args: {:?}\n{}",
+                args,
+                output
+            );
+        }
     }
 
     #[test]
