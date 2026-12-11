@@ -80,10 +80,7 @@ impl StateMachine<'_> {
         let Some(metadata) = self.painter.diff_line_metadata.as_ref() else {
             return String::new();
         };
-        let Some(marker) = self.config.commit_regex.find(&self.line) else {
-            return String::new();
-        };
-        commit_id(&self.line, marker.range())
+        commit_id(&self.config.commit_regex, &self.line)
             .map_or(String::new(), |commit| metadata.osc_for_commit(commit))
     }
 }
