@@ -83,7 +83,7 @@ impl StateMachine<'_> {
         let Some(marker) = self.config.commit_regex.find(&self.line) else {
             return String::new();
         };
-        commit_id(&self.line, marker.end())
+        commit_id(&self.line, marker.range())
             .map_or(String::new(), |commit| metadata.osc_for_commit(commit))
     }
 }

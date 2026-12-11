@@ -22,6 +22,7 @@
 
 use std::collections::VecDeque;
 use std::io::{self, Write};
+use std::ops::Range;
 use std::sync::OnceLock;
 
 use crate::config::delta_unreachable;
@@ -301,14 +302,16 @@ fn no_record() -> Record {
     delta_unreachable("A line of a combined diff was drawn with no OSC 1717 record held for it.")
 }
 
-/// The commit a commit-header line names: the first token after whatever
-/// `--commit-regex` matched, which is where git prints it. `None` when there is
-/// no such token or it is no hash, so a custom regex matching something else
-/// yields no record rather than a wrong one.
-pub fn commit_id(line: &str, marker_end: usize) -> Option<&str> {
-    let commit = line.get(marker_end..)?.split_whitespace().next()?;
-    let is_hash = commit.len() >= 4 && commit.chars().all(|c| c.is_ascii_hexdigit());
-    is_hash.then_some(commit)
+/// The commit a commit-header line names: the last token of whatever
+/// `--commit-regex` matched, as with `git log --oneline` where the regex has to
+/// match the hash itself, or else the first token after it, which is where git
+/// prints it after `commit `. `None` when neither is a hash, so a custom regex
+/// matching something else yields no record rather than a wrong one.
+pub fn commit_id(line: &str, marker: Range<usize>) -> Option<&str> {
+    let is_hash = |token: &&str| token.len() >= 4 && token.chars().all(|c| c.is_ascii_hexdigit());
+    let matched = line.get(marker.clone())?.split_whitespace().last();
+    let after = || line.get(marker.end..)?.split_whitespace().next();
+    matched.filter(is_hash).or_else(|| after().filter(is_hash))
 }
 
 /// A `Write` adapter that injects `prefix` at the start of the stream and after
@@ -444,11 +447,15 @@ mod tests {
         // Whatever `--commit-regex` matched identifies the line; the commit is
         // the first token after it, so decorations stay out of it.
         assert_eq!(
-            commit_id("commit dbb7c03 (HEAD -> main, origin/main)", 7),
+            commit_id("commit dbb7c03 (HEAD -> main, origin/main)", 0..7),
             Some("dbb7c03")
         );
-        assert_eq!(commit_id("commit ", 7), None);
-        assert_eq!(commit_id("commit not-a-hash", 7), None);
+        assert_eq!(commit_id("commit ", 0..7), None);
+        assert_eq!(commit_id("commit not-a-hash", 0..7), None);
+        // `git log --oneline` puts no marker before the hash, so the regex has
+        // to match the hash, and the commit is in what it matched.
+        assert_eq!(commit_id("dbb7c03 Add a feature", 0..8), Some("dbb7c03"));
+        assert_eq!(commit_id("* | dbb7c03 cafe", 0..12), Some("dbb7c03"));
     }
 
     #[test]
