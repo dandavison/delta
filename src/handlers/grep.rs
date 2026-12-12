@@ -29,19 +29,25 @@ pub struct GrepLine<'b> {
 
 impl GrepLine<'_> {
     fn expand_tabs(&mut self, tab_cfg: &tabs::TabCfg) {
-        let old_len = self.code.len();
+        if !tab_cfg.replace() || !self.code.contains('\t') {
+            return;
+        }
+
+        // Ripgrep reports ordered, non-overlapping byte ranges. Only tabs before
+        // each boundary shift it, including tabs inside the match for its end.
+        if let Some(submatches) = &mut self.submatches {
+            let mut tabs = self.code.match_indices('\t').peekable();
+            let mut shift = 0;
+            for (start, end) in submatches {
+                for offset in [start, end] {
+                    while tabs.next_if(|&(i, _)| i < *offset).is_some() {
+                        shift += tab_cfg.width() - 1;
+                    }
+                    *offset = offset.saturating_add(shift);
+                }
+            }
+        }
         self.code = tabs::expand(&self.code, tab_cfg).into();
-        let shift = self.code.len().saturating_sub(old_len);
-        // HACK: it is not necessarily the case that all submatch coordinates
-        // should be shifted in this way. It should be true in a common case of:
-        // (a) the only tabs were at the beginning of the line, and (b) the user
-        // was not searching for tabs.
-        self.submatches = self.submatches.as_ref().map(|submatches| {
-            submatches
-                .iter()
-                .map(|(a, b)| (a + shift, b + shift))
-                .collect()
-        });
     }
 }
 
@@ -764,6 +770,25 @@ mod tests {
         parse_grep_line, parse_raw_grep_line, GrepLine, GrepType, LineType,
     };
     use crate::utils::process::tests::FakeParentArgs;
+    use crate::utils::tabs::TabCfg;
+
+    #[test]
+    fn test_expand_tabs_in_ripgrep_matches() {
+        let mut line = GrepLine {
+            grep_type: GrepType::Ripgrep,
+            path: "file".into(),
+            line_number: Some(1),
+            line_type: LineType::Match,
+            code: "α\tx\ty\tz\t".into(),
+            submatches: Some(vec![(0, 2), (3, 6), (6, 7), (7, 8)]),
+        };
+        line.expand_tabs(&TabCfg::new(4));
+        assert_eq!(line.code, "α    x    y    z    ");
+        assert_eq!(
+            line.submatches,
+            Some(vec![(0, 2), (6, 12), (12, 16), (16, 17)])
+        );
+    }
 
     #[test]
     fn test_parse_grep_match() {
