@@ -3,23 +3,24 @@ use std::borrow::Cow;
 use super::draw;
 use crate::delta::{State, StateMachine};
 use crate::features;
-use crate::features::diff_line_metadata::{commit_id, write_with_header_osc};
+use crate::features::diff_line_metadata::{commit_id, log_commit_regex, write_with_header_osc};
+use crate::handlers::blame::parse_git_blame_line;
 
 impl StateMachine<'_> {
-    #[inline]
-    fn test_commit_meta_header_line(&self) -> bool {
-        self.config.commit_regex.is_match(&self.line)
-    }
-
     pub fn handle_commit_meta_header_line(&mut self) -> std::io::Result<bool> {
-        if !self.test_commit_meta_header_line() {
+        // `commit-regex` chooses the lines drawn in `commit-style`. For a host
+        // asking for records, the first line of each commit in a `git log` with
+        // or without `--oneline` and `--graph` also starts a commit, passed
+        // through undrawn with its record.
+        let styled = self.config.commit_regex.is_match(&self.line);
+        if !styled && !self.is_unstyled_log_commit_line() {
             return Ok(false);
         }
         let mut handled_line = false;
         self.painter.paint_buffered_minus_and_plus_lines();
         self.handle_pending_line_with_diff_name()?;
         self.state = State::CommitMeta;
-        if self.should_handle() {
+        if styled && self.should_handle() {
             self.painter.emit()?;
             self._handle_commit_meta_header_line()?;
             handled_line = true
@@ -34,6 +35,12 @@ impl StateMachine<'_> {
             }
         }
         Ok(handled_line)
+    }
+
+    fn is_unstyled_log_commit_line(&self) -> bool {
+        self.painter.diff_line_metadata.is_some()
+            && log_commit_regex().is_match(&self.line)
+            && parse_git_blame_line(&self.line, &self.config.blame_timestamp_format).is_none()
     }
 
     fn _handle_commit_meta_header_line(&mut self) -> std::io::Result<()> {
@@ -80,10 +87,7 @@ impl StateMachine<'_> {
         let Some(metadata) = self.painter.diff_line_metadata.as_ref() else {
             return String::new();
         };
-        let Some(marker) = self.config.commit_regex.find(&self.line) else {
-            return String::new();
-        };
-        commit_id(&self.line, marker.end())
+        commit_id(&self.config.commit_regex, &self.line)
             .map_or(String::new(), |commit| metadata.osc_for_commit(commit))
     }
 }

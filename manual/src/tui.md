@@ -330,7 +330,7 @@ The key opens the view on top of the one it is pressed on, as `right` opens a co
 
 ## Log and commit formats
 
-`git log` and `git show` typed at the command line use git's `format.pretty`. The `git log` and `git show` that the TUI runs itself (`l l`, `right` on a commit) take their arguments from `log-args` and `show-args` in the TUI config. A commit is one cursor stop only if its first row matches delta's `commit-regex`, so a format of your own needs a `commit-regex` that matches it. For example:
+`git log` and `git show` typed at the command line use git's `format.pretty`. The `git log` and `git show` that the TUI runs itself (`l l`, `right` on a commit) take their arguments from `log-args` and `show-args` in the TUI config. Each commit of a `git log`, with or without `--oneline` and `--graph`, is one cursor stop. With a format of your own, a commit is one cursor stop only if its first row matches delta's `commit-regex`, with the commit as the word after the match, so that format needs a `commit-regex` that matches it. For example:
 
 ```gitconfig
 [delta]
