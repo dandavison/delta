@@ -80,10 +80,7 @@ impl StateMachine<'_> {
         let Some(metadata) = self.painter.diff_line_metadata.as_ref() else {
             return String::new();
         };
-        let Some(marker) = self.config.commit_regex.find(&self.line) else {
-            return String::new();
-        };
-        commit_id(&self.line, marker.end())
+        commit_id(&self.config.commit_regex, &self.line)
             .map_or(String::new(), |commit| metadata.osc_for_commit(commit))
     }
 }
@@ -139,6 +136,26 @@ Date:   Mon Jan 1 00:00:00 2024 +0000
         Date:   Mon Jan 1 00:00:00 2024 +0000
 
             A commit
+        "
+        );
+    }
+
+    #[test]
+    fn test_commit_record_from_the_commit_group_of_a_oneline_graph_log() {
+        // A `--oneline` line starts with the hash, so there is no token after the
+        // match to take it from: a `commit` group in the regex says where it is.
+        let log = "\
+* 8a9c3f2 (HEAD -> main) A commit
+* 1b2c3d4 deadbeef in the subject
+";
+        assert_snapshot!(
+            visible_metadata_records(
+                log,
+                &["--commit-regex", r"^[*| ]*(?<commit>[0-9a-f]{7,}) "]
+            ),
+            @r"
+        ⟦1;C;;;8a9c3f2⟧* 8a9c3f2 (HEAD -> main) A commit
+        ⟦1;C;;;1b2c3d4⟧* 1b2c3d4 deadbeef in the subject
         "
         );
     }

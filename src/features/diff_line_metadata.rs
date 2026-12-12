@@ -24,6 +24,8 @@ use std::collections::VecDeque;
 use std::io::{self, Write};
 use std::sync::OnceLock;
 
+use regex::Regex;
+
 use crate::config::delta_unreachable;
 use crate::delta::{DiffType, InMergeConflict, State};
 
@@ -301,12 +303,22 @@ fn no_record() -> Record {
     delta_unreachable("A line of a combined diff was drawn with no OSC 1717 record held for it.")
 }
 
-/// The commit a commit-header line names: the first token after whatever
-/// `--commit-regex` matched, which is where git prints it. `None` when there is
-/// no such token or it is no hash, so a custom regex matching something else
-/// yields no record rather than a wrong one.
-pub fn commit_id(line: &str, marker_end: usize) -> Option<&str> {
-    let commit = line.get(marker_end..)?.split_whitespace().next()?;
+/// The commit on a commit-header line: what the `commit` group of
+/// `--commit-regex` matched or, when no such group took part in the match, the
+/// first token after the whole match, which is where `git log` prints it by
+/// default.
+/// `None` when the regex does not match or what it selects is no hash, so a
+/// custom regex matching something else yields no record rather than a wrong
+/// one.
+pub fn commit_id<'a>(commit_regex: &Regex, line: &'a str) -> Option<&'a str> {
+    let captures = commit_regex.captures(line)?;
+    let commit = match captures.name("commit") {
+        Some(group) => group.as_str(),
+        None => line
+            .get(captures.get(0)?.end()..)?
+            .split_whitespace()
+            .next()?,
+    };
     let is_hash = commit.len() >= 4 && commit.chars().all(|c| c.is_ascii_hexdigit());
     is_hash.then_some(commit)
 }
@@ -443,12 +455,38 @@ mod tests {
     fn test_commit_id_is_the_token_after_what_marks_the_line() {
         // Whatever `--commit-regex` matched identifies the line; the commit is
         // the first token after it, so decorations stay out of it.
+        let regex = Regex::new("^commit ").unwrap();
         assert_eq!(
-            commit_id("commit dbb7c03 (HEAD -> main, origin/main)", 7),
+            commit_id(&regex, "commit dbb7c03 (HEAD -> main, origin/main)"),
             Some("dbb7c03")
         );
-        assert_eq!(commit_id("commit ", 7), None);
-        assert_eq!(commit_id("commit not-a-hash", 7), None);
+        assert_eq!(commit_id(&regex, "commit "), None);
+        assert_eq!(commit_id(&regex, "commit not-a-hash"), None);
+        assert_eq!(commit_id(&regex, "dbb7c03 Add a feature"), None);
+        // A group not named `commit`, as in the manual's regex, is not the commit.
+        let regex = Regex::new("^(▸|commit )").unwrap();
+        assert_eq!(commit_id(&regex, "▸ dbb7c03 Ann"), Some("dbb7c03"));
+    }
+
+    #[test]
+    fn test_commit_id_is_the_commit_group_when_the_regex_has_one() {
+        let regex = Regex::new(r"^[*| ]*(?<commit>[0-9a-f]{7,}) ").unwrap();
+        assert_eq!(commit_id(&regex, "* dbb7c03 Add c0ffee00"), Some("dbb7c03"));
+        assert_eq!(commit_id(&regex, "| * dbb7c03 Subject"), Some("dbb7c03"));
+        // A regex for logs with and without `--oneline`: on a line its `commit`
+        // group did not match, the commit is the token after the match.
+        let regex =
+            Regex::new(r"^([|\\/ ]*[*][-.|\\/ ]*)?(commit |(?<commit>[0-9a-f]{7,})( |$))").unwrap();
+        assert_eq!(
+            commit_id(&regex, "| * commit dbb7c03 (HEAD)"),
+            Some("dbb7c03")
+        );
+        assert_eq!(commit_id(&regex, "| * dbb7c03 Subject"), Some("dbb7c03"));
+        assert_eq!(commit_id(&regex, "dbb7c03"), Some("dbb7c03"));
+        assert_eq!(commit_id(&regex, "    dbb7c03 in a message body"), None);
+        // A group that is not a hash gives no commit.
+        let regex = Regex::new(r"^(?<commit>\S+) ").unwrap();
+        assert_eq!(commit_id(&regex, "subject dbb7c03"), None);
     }
 
     #[test]

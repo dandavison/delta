@@ -351,6 +351,16 @@ and, for `git log` typed at the command line, a shell alias:
 alias gl='git log --stat --date=relative --pretty=commit-format'
 ```
 
+`right` opens the commit that a group named `commit` in `commit-regex` matched or, if the regex has no such group or the group did not take part in the match, the word after the match. A `--oneline` log starts each commit's line with its hash, so it needs a `commit` group. This matches the commit lines of `git log` with or without `--oneline` and `--graph`:
+
+```gitconfig
+[delta]
+    # In git config, each backslash of the regex is written as two.
+    commit-regex = ^([|\\\\/ ]*[*][-.|\\\\/ ]*)?(commit |(?<commit>[0-9a-f]{7,})( |$))
+```
+
+delta's default `commit-regex`, `^commit `, does not match these lines, because it also chooses the lines that `commit-style` and `commit-decoration-style` draw: with a `box` decoration, every line of a `--oneline` log would get a box.
+
 ## As git's pager
 
 The TUI finds the git command that started it and runs it again itself, in the same directory, after each change you make. git aliases are recognised.
