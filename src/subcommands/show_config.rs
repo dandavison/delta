@@ -231,6 +231,7 @@ fn write_config(config: &config::Config, writer: &mut dyn Write) -> std::io::Res
     navigate                      = {navigate}
     navigate-regex                = {navigate_regex}
     pager                         = {pager}
+    pager-args                    = {pager_args}
     paging                        = {paging_mode}
     side-by-side                  = {side_by_side}
     syntax-theme                  = {syntax_theme}
@@ -250,6 +251,10 @@ fn write_config(config: &config::Config, writer: &mut dyn Write) -> std::io::Res
             Some(s) => format_option_value(s),
         },
         pager = config.pager.clone().unwrap_or_else(|| "none".to_string()),
+        pager_args = match &config.pager_args {
+            None => "".to_string(),
+            Some(s) => format_option_value(s),
+        },
         paging_mode = match config.paging_mode {
             PagingMode::Always => "always",
             PagingMode::Never => "never",

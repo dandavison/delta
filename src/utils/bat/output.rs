@@ -18,6 +18,7 @@ pub struct PagerCfg {
     pub navigate: bool,
     pub show_themes: bool,
     pub navigate_regex: Option<String>,
+    pub pager_args: Option<String>,
 }
 
 impl From<&config::Config> for PagerCfg {
@@ -26,6 +27,7 @@ impl From<&config::Config> for PagerCfg {
             navigate: cfg.navigate,
             show_themes: cfg.show_themes,
             navigate_regex: cfg.navigate_regex.clone(),
+            pager_args: cfg.pager_args.clone(),
         }
     }
 }
@@ -124,6 +126,9 @@ impl OutputType {
         )
         .context("Could not parse pager command.")?;
 
+        let extra_args = shell_words::split(config.pager_args.as_deref().unwrap_or_default())
+            .context("Could not parse pager-args.")?;
+
         Ok(match pager_cmd.split_first() {
             Some((pager_path, args)) => {
                 let pager_path = PathBuf::from(pager_path);
@@ -143,6 +148,7 @@ impl OutputType {
                 };
                 if let Some(mut process) = process {
                     process
+                        .args(extra_args)
                         .stdin(Stdio::piped())
                         .spawn()
                         .map(OutputType::Pager)
@@ -252,5 +258,32 @@ delta is not an appropriate value for $PAGER \
         Some(p)
     } else {
         None
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_pager_args_are_appended_to_pager_command() {
+        let out = std::env::temp_dir().join(format!("delta-pager-args-{}", std::process::id()));
+        // `sh -c SCRIPT ARG0 ARG1`: the extra args arrive after the pager command's own args.
+        let config = PagerCfg {
+            pager_args: Some(format!("'{}' extra", out.display())),
+            ..Default::default()
+        };
+        let env = DeltaEnv::default();
+        let pager = Some(r#"sh -c 'cat > "$0"; echo "$1" >> "$0"'"#.to_string());
+        let mut output_type =
+            OutputType::from_mode(&env, PagingMode::Always, pager, &config).unwrap();
+        writeln!(output_type.handle().unwrap(), "data").unwrap();
+        if let OutputType::Pager(ref mut child) = output_type {
+            drop(child.stdin.take());
+        }
+        drop(output_type);
+        let result = std::fs::read_to_string(&out).unwrap();
+        std::fs::remove_file(&out).unwrap();
+        assert_eq!(result, "data\nextra\n");
     }
 }

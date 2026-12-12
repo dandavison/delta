@@ -694,6 +694,14 @@ Options:
           the environment variable DELTA_PAGER, or PAGER. This option
           overrides these environment variables.
 
+      --pager-args <ARGS>
+          Extra arguments to append to the pager command.
+
+          These are added after the arguments delta passes to the pager by
+          default, so they can be used to configure `less` without having to
+          repeat delta's defaults. For example, `--pager-args=-q` silences
+          the terminal bell of `less`.
+
       --paging <auto|always|never>
           Whether to use a pager when displaying output.
 
