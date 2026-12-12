@@ -144,6 +144,107 @@ Date:   Mon Jan 1 00:00:00 2024 +0000
     }
 
     #[test]
+    fn test_commit_record_on_the_rows_of_a_oneline_graph_log() {
+        // Records only: the rows are drawn as they came, so a commit
+        // decoration does not draw a box around each one.
+        let log = "\
+* 8a9c3f2 (HEAD -> main) Merge branch 'feature'
+|\\
+| * 1b2c3d4 deadbeef in the subject
+* | 2c3d4e5 Another commit
+|/
+* 3d4e5f6
+";
+        assert_snapshot!(
+            visible_metadata_records(log, &["--commit-decoration-style", "box"]),
+            @r"
+        ⟦1;C;;;8a9c3f2⟧* 8a9c3f2 (HEAD -> main) Merge branch 'feature'
+        |\
+        ⟦1;C;;;1b2c3d4⟧| * 1b2c3d4 deadbeef in the subject
+        ⟦1;C;;;2c3d4e5⟧* | 2c3d4e5 Another commit
+        |/
+        ⟦1;C;;;3d4e5f6⟧* 3d4e5f6
+        "
+        );
+    }
+
+    #[test]
+    fn test_commit_record_on_the_commit_rows_of_a_graph_log() {
+        let log = "\
+* commit 8a9c3f2b1d4e5f60718293a4b5c6d7e8f9012345
+| Author: Someone <someone@example.com>
+|
+|     deadbeef0 is in the message, not a commit
+|
+* commit 1b2c3d4e5f60718293a4b5c6d7e8f9012345678
+";
+        assert_snapshot!(visible_metadata_records(log, &[]), @r"
+        ⟦1;C;;;8a9c3f2b1d4e5f60718293a4b5c6d7e8f9012345⟧* commit 8a9c3f2b1d4e5f60718293a4b5c6d7e8f9012345
+        | Author: Someone <someone@example.com>
+        |
+        |     deadbeef0 is in the message, not a commit
+        |
+        ⟦1;C;;;1b2c3d4e5f60718293a4b5c6d7e8f9012345678⟧* commit 1b2c3d4e5f60718293a4b5c6d7e8f9012345678
+        ");
+    }
+
+    #[test]
+    fn test_commit_record_on_a_oneline_row_after_a_patch() {
+        let log = "\
+8a9c3f2 Change a
+diff --git a/a b/a
+index 1111111..2222222 100644
+--- a/a
++++ b/a
+@@ -1 +1 @@
+-x
++y
+1b2c3d4 Change b
+";
+        let output = visible_metadata_records(log, &["--commit-decoration-style", "box"]);
+        assert!(
+            output.contains("⟦1;C;;;8a9c3f2⟧8a9c3f2 Change a\n"),
+            "{}",
+            output
+        );
+        assert!(
+            output.contains("⟦1;C;;;1b2c3d4⟧1b2c3d4 Change b\n"),
+            "{}",
+            output
+        );
+    }
+
+    #[test]
+    fn test_commit_record_on_oneline_rows_that_a_commit_regex_matches() {
+        // The rows are drawn in commit-style; the commit is not the word after
+        // the match.
+        let log = "* 8a9c3f2 (HEAD -> main) A commit\n| * 1b2c3d4 Another commit\n";
+        assert_snapshot!(
+            visible_metadata_records(
+                log,
+                &["--commit-regex", r"^([*|/\\ ]+ )?([0-9a-f]{5,40}|commit) "]
+            ),
+            @r"
+        ⟦1;C;;;8a9c3f2⟧* 8a9c3f2 (HEAD -> main) A commit
+        ⟦1;C;;;1b2c3d4⟧| * 1b2c3d4 Another commit
+        "
+        );
+    }
+
+    #[test]
+    fn test_oneline_rows_are_unchanged_when_no_host_negotiated() {
+        let log = "* 8a9c3f2 (HEAD -> main) A commit\n* 1b2c3d4 Another commit\n";
+        let config = make_config_from_args(&["--commit-decoration-style", "box"]);
+        assert_eq!(crate::ansi::strip_ansi_codes(&run_delta(log, &config)), log);
+    }
+
+    #[test]
+    fn test_no_commit_record_on_a_blame_line() {
+        let blame = "ea82f2d0 (Dan Davison       2021-08-22 18:20:19 -0700 120) fn f() {}\n";
+        assert!(!visible_metadata_records(blame, &[]).contains("⟦1;C;"));
+    }
+
+    #[test]
     fn test_no_commit_record_when_no_host_negotiated() {
         let config = make_config_from_args(&["--commit-style", "raw"]);
         assert!(!run_delta(LOG, &config).contains("1717"));
