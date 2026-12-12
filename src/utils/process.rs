@@ -170,6 +170,8 @@ pub fn describe_calling_process(args: &[String]) -> ProcessArgs<CallingProcess> 
                         let command_line = parse_command_line(args);
                         let filename = if let Some(last_arg) = &command_line.last_arg {
                             match last_arg.split_once(':') {
+                                // `git show :/<pattern>` searches commit messages, not a file.
+                                Some(("", rest)) if rest.starts_with('/') => None,
                                 Some((_, filename)) => Path::new(filename)
                                     .file_name()
                                     .map(|f| f.to_string_lossy().to_string()),
@@ -820,15 +822,15 @@ pub mod tests {
     #[test]
     #[should_panic(expected = "test logic error (in once): wrong FakeParentArgs scope?")]
     fn test_process_testing_assert_for_scope_never_used() {
-        let _args = FakeParentArgs::for_scope(&"never used");
-        let _args = FakeParentArgs::once(&"never used");
+        let _args = FakeParentArgs::for_scope("never used");
+        let _args = FakeParentArgs::once("never used");
     }
 
     #[test]
     #[should_panic(expected = "test logic error (in for_scope): wrong FakeParentArgs scope?")]
     fn test_process_testing_assert_once_never_used2() {
-        let _args = FakeParentArgs::once(&"never used");
-        let _args = FakeParentArgs::for_scope(&"never used");
+        let _args = FakeParentArgs::once("never used");
+        let _args = FakeParentArgs::for_scope("never used");
     }
 
     #[test]
@@ -1211,6 +1213,15 @@ pub mod tests {
                 unreachable!();
             }
         }
+        let parent = MockProcInfo::with(&[
+            (2, 100, "-shell", None),
+            (3, 100, "git show :/fix-bug", Some(2)),
+            (4, 100, "delta", Some(3)),
+        ]);
+        assert!(matches!(
+            calling_process_cmdline(parent, describe_calling_process),
+            Some(CallingProcess::GitShow(_, None))
+        ));
     }
 
     #[test]

@@ -286,12 +286,13 @@ pub fn format_blame_metadata(
             _ => unreachable!("Unexpected `git blame` input"),
         };
         if let Some(field) = field {
-            // Unicode modifier should not be counted as character to allow a consistent padding
-            let unicode_modifier_width =
-                field.as_ref().chars().count() - UnicodeWidthStr::width(field.as_ref());
+            // Pad to a display width: zero-width modifiers need extra chars of padding, double-width
+            // characters need fewer.
+            let char_width = (width + field.as_ref().chars().count())
+                .saturating_sub(UnicodeWidthStr::width(field.as_ref()));
             s.push_str(&format::pad(
                 &field,
-                width + unicode_modifier_width,
+                char_width,
                 alignment_spec,
                 placeholder.precision,
             ))
@@ -452,6 +453,16 @@ mod tests {
             count_trailing_spaces(result1),
             count_trailing_spaces(result2)
         );
+    }
+
+    #[test]
+    fn test_format_blame_metadata_with_wide_characters_in_name() {
+        let config = integration_test_utils::make_config_from_args(&[]);
+        let format_data = make_format_data_with_placeholder("author");
+        let blame = make_blame_line_with_author("日本語");
+        let result = format_blame_metadata(&[format_data], &blame, &config);
+        // Default width is 15 columns; each character is 2 columns wide.
+        assert_eq!(UnicodeWidthStr::width(result.as_str()), 15);
     }
 
     #[test]
