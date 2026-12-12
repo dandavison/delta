@@ -462,6 +462,10 @@ mod tests {
         );
         assert_eq!(commit_id(&regex, "commit "), None);
         assert_eq!(commit_id(&regex, "commit not-a-hash"), None);
+        assert_eq!(commit_id(&regex, "dbb7c03 Add a feature"), None);
+        // A group not named `commit`, as in the manual's regex, is not the commit.
+        let regex = Regex::new("^(▸|commit )").unwrap();
+        assert_eq!(commit_id(&regex, "▸ dbb7c03 Ann"), Some("dbb7c03"));
     }
 
     #[test]
