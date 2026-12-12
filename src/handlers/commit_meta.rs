@@ -141,6 +141,26 @@ Date:   Mon Jan 1 00:00:00 2024 +0000
     }
 
     #[test]
+    fn test_commit_record_from_the_commit_group_of_a_oneline_graph_log() {
+        // A `--oneline` line starts with the hash, so there is no token after the
+        // match to take it from: a `commit` group in the regex says where it is.
+        let log = "\
+* 8a9c3f2 (HEAD -> main) A commit
+* 1b2c3d4 deadbeef in the subject
+";
+        assert_snapshot!(
+            visible_metadata_records(
+                log,
+                &["--commit-regex", r"^[*| ]*(?<commit>[0-9a-f]{7,}) "]
+            ),
+            @r"
+        ⟦1;C;;;8a9c3f2⟧* 8a9c3f2 (HEAD -> main) A commit
+        ⟦1;C;;;1b2c3d4⟧* 1b2c3d4 deadbeef in the subject
+        "
+        );
+    }
+
+    #[test]
     fn test_no_commit_record_when_no_host_negotiated() {
         let config = make_config_from_args(&["--commit-style", "raw"]);
         assert!(!run_delta(LOG, &config).contains("1717"));

@@ -138,6 +138,11 @@ pub struct Opt {
         value_name = "REGEX"
     )]
     /// Regular expression used to identify the commit line when parsing git output.
+    ///
+    /// `delta tui` takes the commit from what a group named `commit` matched, and from the word
+    /// after the match when no such group took part in the match. For example, this regex matches the commit lines
+    /// of `git log` with or without `--oneline` and `--graph`:
+    /// ^([|\\/ ]*[*][-.|\\/ ]*)?(commit |(?<commit>[0-9a-f]{7,})( |$))
     pub commit_regex: String,
 
     #[arg(long = "commit-style", default_value = "raw", value_name = "STYLE")]

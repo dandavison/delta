@@ -330,7 +330,7 @@ The key opens the view on top of the one it is pressed on, as `right` opens a co
 
 ## Log and commit formats
 
-`git log` and `git show` typed at the command line use git's `format.pretty`. The `git log` and `git show` that the TUI runs itself (`l l`, `right` on a commit) take their arguments from `log-args` and `show-args` in the TUI config. A commit is one cursor stop only if its first row matches delta's `commit-regex`, so a format of your own needs a `commit-regex` that matches it. The commit is the first word after the match, or the regex's `commit` group if it has one, as in `^[*| ]*(?<commit>[0-9a-f]{7,}) ` for `git log --oneline`. For example:
+`git log` and `git show` typed at the command line use git's `format.pretty`. The `git log` and `git show` that the TUI runs itself (`l l`, `right` on a commit) take their arguments from `log-args` and `show-args` in the TUI config. A commit is one cursor stop only if its first row matches delta's `commit-regex`, so a format of your own needs a `commit-regex` that matches it. For example:
 
 ```gitconfig
 [delta]
@@ -350,6 +350,16 @@ and, for `git log` typed at the command line, a shell alias:
 ```sh
 alias gl='git log --stat --date=relative --pretty=commit-format'
 ```
+
+`right` opens the commit that a group named `commit` in `commit-regex` matched or, if the regex has no such group or the group did not take part in the match, the word after the match. A `--oneline` log starts each commit's line with its hash, so it needs a `commit` group. This matches the commit lines of `git log` with or without `--oneline` and `--graph`:
+
+```gitconfig
+[delta]
+    # In git config, each backslash of the regex is written as two.
+    commit-regex = ^([|\\\\/ ]*[*][-.|\\\\/ ]*)?(commit |(?<commit>[0-9a-f]{7,})( |$))
+```
+
+delta's default `commit-regex`, `^commit `, does not match these lines, because it also chooses the lines that `commit-style` and `commit-decoration-style` draw: with a `box` decoration, every line of a `--oneline` log would get a box.
 
 ## As git's pager
 
