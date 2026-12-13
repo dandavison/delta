@@ -61,6 +61,14 @@ use crate::minusplus::*;
 use crate::paint::superimpose_style_sections::superimpose_style_sections;
 use crate::style::Style;
 use crate::{ansi, style};
+
+#[cfg(feature = "gitu")]
+pub(crate) const LINE_NUMBER_GUTTER_WIDTH: usize = 7;
+
+pub(crate) fn line_number_gutter(number: &str, separator_style: Style) -> String {
+    let separator = separator_style.paint("│");
+    format!("{number} {separator} ")
+}
 use crate::{edits, utils, utils::tabs};
 
 pub type LineSections<'a, S> = Vec<(S, &'a str)>;
@@ -397,8 +405,6 @@ impl<'p> Painter<'p> {
     }
 
     pub fn paint_file_line_number(&mut self, lineno: usize, abs_path: Option<&Path>) {
-        use std::fmt::Write as _;
-
         if !self.config.line_numbers {
             return;
         }
@@ -413,8 +419,10 @@ impl<'p> Painter<'p> {
         } else {
             number
         };
-        let separator = self.config.line_numbers_style_leftright.plus.paint("│");
-        write!(self.output_buffer, "{number} {separator} ").unwrap();
+        self.output_buffer.push_str(&line_number_gutter(
+            &number,
+            self.config.line_numbers_style_leftright.plus,
+        ));
     }
 
     /// Write painted line to the output buffer, with syntax-highlighting and `style` superimposed.
