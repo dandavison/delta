@@ -155,7 +155,7 @@ What is offered depends on the git command: `git diff` can stage; `git diff --ca
 
 ### Changing the git command
 
-These run the git command again and redraw the view.
+These run the git command again and render the view again.
 
 | key | action | binding |
 |---|---|---|
@@ -192,7 +192,7 @@ These run the git command again and redraw the view.
 | `ctrl+z` | suspend; `fg` resumes | `root.suspend` |
 | mouse | with `mouse-support`: click selects; a second click folds a section, or does what `enter` does; right-click does what `enter` does; the wheel scrolls | |
 
-Blame is drawn by delta as it draws `git blame` (see delta's `blame-*` options). `--debug` shows the output of the commands the TUI runs.
+Blame is rendered by delta as it renders `git blame` (see delta's `blame-*` options). `--debug` shows the output of the commands the TUI runs.
 
 ### Menus
 
@@ -261,7 +261,7 @@ Movement and folding in the list are bound separately from the main view, as `re
 
 ## Color themes
 
-`T` enters theme mode. A row at the bottom of the screen names a theme, and the screen is drawn with it; its keys are listed under Keys. A digit selects the theme of that number, 0 being no theme (your own config as it is), so that two can be compared. Feature keys such as `S` still work, to see a theme side-by-side. A theme you keep is saved in git config.
+`T` enters theme mode. A row at the bottom of the screen names a theme, and the screen is rendered with it; its keys are listed under Keys. A digit selects the theme of that number, 0 being no theme (your own config as it is), so that two can be compared. Feature keys such as `S` still work, to see a theme side-by-side. A theme you keep is saved in git config.
 
 A theme is overlaid on your delta config, after any features you turned on. The themes are those in your git config, as `delta --show-themes` finds them: features that set `dark` or `light`. To have delta's collection of themes, include its `themes.gitconfig` (see [Custom themes](./custom-themes.md)). Themes for the other background, light or dark, are only in the list.
 
@@ -301,14 +301,14 @@ Shell commands of your own can be run from a key, with the commit, file or branc
     feature-key = open-pr p
 ```
 
-The key runs the command with `sh -c` in the repository's root, so pipes, redirection and the rest of POSIX shell syntax work. It has `COLUMNS` and `DELTA_FEATURES` set as the TUI sets them for the delta it draws with, so a delta it runs draws as the screen is drawn, with the features and theme chosen in the TUI, though without the TUI's folds and counted stat rows. For example, to open the screen's git command as a web page (git drops colors in a pipe, hence `--color=always`):
+The key runs the command with `sh -c` in the repository's root, so pipes, redirection and the rest of POSIX shell syntax work. It has `COLUMNS` and `DELTA_FEATURES` set as the TUI sets them for the delta it renders with, so a delta it runs renders as the screen is rendered, with the features and theme chosen in the TUI, though without the TUI's folds and counted stat rows. For example, to open the screen's git command as a web page (git drops colors in a pipe, hence `--color=always`):
 
 ```gitconfig
 [delta]
     command = html {command} --color=always | delta | aha > /tmp/diff.html && open /tmp/diff.html
 ```
 
-`{commit}`, `{file}` and `{branch}` are filled in, quoted for the shell, from the row under the cursor: a commit, a file or a line of its diff, or a branch (or a commit a branch points to). `{command}` is the git command the screen is showing, as `:` shows it. A command using one that is not there is not run, and says which. The TUI stays usable while the command runs, and redraws its views when it exits.
+`{commit}`, `{file}` and `{branch}` are filled in, quoted for the shell, from the row under the cursor: a commit, a file or a line of its diff, or a branch (or a commit a branch points to). `{command}` is the git command the screen is showing, as `:` shows it. A command using one that is not there is not run, and says which. The TUI stays usable while the command runs, and renders its views again when it exits.
 
 The command's output is not shown, unless with `--debug`; a command that fails says so, with its exit code. One command runs at a time, and it cannot be cancelled. Commands need `sh`, so they do not run on Windows without one on the `PATH`.
 
@@ -330,7 +330,7 @@ The key opens the view on top of the one it is pressed on, as `right` opens a co
 
 ## Log and commit formats
 
-delta draws a log as git prints it, so the format of each commit in a log is git's to choose. This section shows how to choose the format you want, and how to make sure the TUI can still find each commit in it: the cursor stops on each commit, and `right` opens it.
+delta renders a log as git prints it, so the format of each commit in a log is git's to choose. This section shows how to choose the format you want, and how to make sure the TUI can still find each commit in it: the cursor stops on each commit, and `right` opens it.
 
 git formats a commit as `--pretty` (or `--format`, or `--oneline`) says or, when you pass none of these, as the `format.pretty` setting in git config says. A format is one of git's own, such as `medium` (the default) or `oneline`, or one you define under `[pretty]` with placeholders such as `%h` for the abbreviated hash and `%s` for the subject. `git help log` lists them under "PRETTY FORMATS".
 
@@ -395,7 +395,7 @@ If no word follows the hash, put the hash in a group named `commit`. For a forma
 
 ### Make the first line of each commit stand out
 
-delta draws the lines that `commit-regex` matches in `commit-style`, decorated with `commit-decoration-style`:
+delta renders the lines that `commit-regex` matches in `commit-style`, decorated with `commit-decoration-style`:
 
 ```gitconfig
 [delta]
