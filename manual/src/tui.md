@@ -330,25 +330,76 @@ The key opens the view on top of the one it is pressed on, as `right` opens a co
 
 ## Log and commit formats
 
-A `git log` or `git show` that you type is formatted as git's config (`format.pretty`) and your arguments say. To the `git log` and `git show` that the TUI runs itself (`l l`, `right` on a commit), it adds the arguments in `log-args` and `show-args`. Each commit of a `git log`, with or without `--oneline` and `--graph`, is one cursor stop. For a format of your own, set delta's `commit-regex` to match the first line of each commit, allowing for the columns that `--graph` puts before it. The commit is what a group named `commit` in the regex matched, as in `\[(?<commit>[0-9a-f]{7,})\]$` for a format ending in `[%h]`, or else the word after the match. In git config, write each backslash of the regex as two. For example:
+delta draws a log as git prints it, so the format of each commit in a log is git's to choose. This section shows how to choose the format you want, and how to make sure the TUI can still find each commit in it: the cursor stops on each commit, and `right` opens it.
+
+git formats a commit as `--pretty` (or `--format`, or `--oneline`) says or, when you pass none of these, as the `format.pretty` setting in git config says. A format is one of git's own, such as `medium` (the default) or `oneline`, or one you define under `[pretty]` with placeholders such as `%h` for the abbreviated hash and `%s` for the subject. `git help log` lists them under "PRETTY FORMATS".
+
+### Use git's own formats
+
+There is nothing to set. The TUI finds each commit of a `git log` in git's own formats, except `email`, with or without `--graph`.
+
+### Use a format of your own everywhere
+
+Define it under `[pretty]` and set `format.pretty` to its name. It is then used by every `git log` and `git show`, whether you type it or the TUI runs it:
+
+```gitconfig
+[pretty]
+    commit-format = tformat:%n%n▸ %h %C(blue)%an %C(blue)%ar%C(auto)%d%C(reset)%n%n    %C(green)%s%C(auto)
+[format]
+    pretty = commit-format
+[delta]
+    commit-regex = ^([*|\\\\/ ]*▸|commit )
+```
+
+The `commit-regex` tells the TUI where each commit starts: see [Let the TUI find the commits of your format](#let-the-tui-find-the-commits-of-your-format).
+
+### Use a format of your own only in the TUI's views
+
+The TUI adds the arguments in `log-args` and `show-args` to the `git log` and `git show` that it runs itself (`l l`, `right` on a commit). A `git log` that you type does not use them:
 
 ```gitconfig
 [delta]
-    commit-regex = ^([*|\\\\/ ]*▸|commit )
-    commit-decoration-style = blue ol
     log-args = --stat
     log-args = --date=relative
     log-args = --pretty=commit-format
     show-args = --pretty=commit-format-full
+    commit-regex = ^([*|\\\\/ ]*▸|commit )
 [pretty]
     commit-format = tformat:%n%n▸ %h %C(blue)%an %C(blue)%ar%C(auto)%d%C(reset)%n%n    %C(green)%s%C(auto)
     commit-format-full = tformat:%n%n▸ %h %C(blue)%an %C(blue)%ar%C(auto)%d%C(reset)%n%n%w(0,4,4)%C(green)%s%C(reset)%n%+b
 ```
 
-and, for `git log` typed at the command line, a shell alias:
+To use the same format in a `git log` that you type, use a shell alias:
 
 ```sh
 alias gl='git log --stat --date=relative --pretty=commit-format'
+```
+
+### Let the TUI find the commits of your format
+
+If `right` on a commit says "No commit to open", the TUI does not know where the commits of your format start. Set delta's `commit-regex` to match the first line of each commit, and no other line. The TUI takes the commit from the word after what the regex matched. For a format whose first line is `▸ <hash> …`, as above:
+
+```gitconfig
+[delta]
+    commit-regex = ^([*|\\\\/ ]*▸|commit )
+```
+
+`[*|\\/ ]*` allows for the columns that `--graph` puts before the line. `commit ` keeps matching the first line of git's own formats, which the default, `^commit `, matched. In git config, write each backslash of the regex as two.
+
+If no word follows the hash, put the hash in a group named `commit`. For a format ending in `[%h]`:
+
+```gitconfig
+[delta]
+    commit-regex = \\[(?<commit>[0-9a-f]{7,})\\]$
+```
+
+### Make the first line of each commit stand out
+
+delta draws the lines that `commit-regex` matches in `commit-style`, decorated with `commit-decoration-style`:
+
+```gitconfig
+[delta]
+    commit-decoration-style = blue ol
 ```
 
 ## As git's pager
