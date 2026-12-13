@@ -314,16 +314,24 @@ pub fn log_commit_regex() -> &'static Regex {
     })
 }
 
-/// The commit a commit-header line names: the hash `log_commit_regex` finds
-/// or, on a line of a format of the user's own, the first token after what
-/// `--commit-regex` matched. `None` when that is no hash, so a custom regex
-/// matching something else yields no record rather than a wrong one.
+/// The commit a commit-header line names: where `--commit-regex` says, or
+/// else where `log_commit_regex` finds it.
 pub fn commit_id<'a>(commit_regex: &Regex, line: &'a str) -> Option<&'a str> {
-    if let Some(captures) = log_commit_regex().captures(line) {
-        return captures.name("commit").map(|commit| commit.as_str());
-    }
-    let marker = commit_regex.find(line)?;
-    let commit = line.get(marker.end()..)?.split_whitespace().next()?;
+    hash_located_by(commit_regex, line).or_else(|| hash_located_by(log_commit_regex(), line))
+}
+
+/// What the regex's group named `commit` matched or, if it has none, the first
+/// token after the match. `None` when that is no hash, so a regex matching
+/// something else yields no record rather than a wrong one.
+fn hash_located_by<'a>(regex: &Regex, line: &'a str) -> Option<&'a str> {
+    let captures = regex.captures(line)?;
+    let commit = match captures.name("commit") {
+        Some(commit) => commit.as_str(),
+        None => line
+            .get(captures.get(0)?.end()..)?
+            .split_whitespace()
+            .next()?,
+    };
     let is_hash = commit.len() >= 4 && commit.chars().all(|c| c.is_ascii_hexdigit());
     is_hash.then_some(commit)
 }
@@ -475,13 +483,16 @@ mod tests {
     }
 
     #[test]
-    fn test_commit_id_is_the_token_after_what_commit_regex_matched() {
-        // On a line of a format of the user's own; decorations stay out of it.
+    fn test_commit_id_is_where_commit_regex_says() {
+        // The token after the match, so decorations stay out of it, or the
+        // group named `commit`.
         let id = |regex, line| commit_id(&Regex::new(regex).unwrap(), line);
         assert_eq!(id("^(▸|commit )", "▸ dbb7c03 Ann"), Some("dbb7c03"));
         assert_eq!(id("^commit ", "commit db7c (HEAD)"), Some("db7c"));
+        assert_eq!(id(r"\[(?<commit>\w+)\]$", "Fix [dbb7c03]"), Some("dbb7c03"));
         assert_eq!(id("^commit ", "commit "), None);
         assert_eq!(id("^commit ", "commit not-a-hash"), None);
+        assert_eq!(id(r"\[(?<commit>\w+)\]$", "Fix [issue]"), None);
     }
 
     #[test]

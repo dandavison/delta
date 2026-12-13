@@ -138,6 +138,9 @@ pub struct Opt {
         value_name = "REGEX"
     )]
     /// Regular expression used to identify the commit line when parsing git output.
+    ///
+    /// `delta tui` takes the commit from what a group named `commit` matched, or else from the word
+    /// after the match.
     pub commit_regex: String,
 
     #[arg(long = "commit-style", default_value = "raw", value_name = "STYLE")]

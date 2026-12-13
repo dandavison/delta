@@ -71,7 +71,7 @@ A fuller config, with ideas for making the TUI look nice. Each part is explained
 [delta]
     # Must match the first line of the [pretty] formats above, so that each
     # commit is one cursor stop.
-    commit-regex = ^(▸|commit )
+    commit-regex = ^([*|\\\\/ ]*▸|commit )
     commit-decoration-style = blue ol
     # Styles go in a feature rather than here, so that themes (`T`) can
     # override them.
@@ -330,11 +330,11 @@ The key opens the view on top of the one it is pressed on, as `right` opens a co
 
 ## Log and commit formats
 
-`git log` and `git show` typed at the command line use git's `format.pretty`. The `git log` and `git show` that the TUI runs itself (`l l`, `right` on a commit) take their arguments from `log-args` and `show-args` in the TUI config. Each commit of a `git log`, with or without `--oneline` and `--graph`, is one cursor stop. With a format of your own, a commit is one cursor stop only if its first row matches delta's `commit-regex`, with the commit as the word after the match, so that format needs a `commit-regex` that matches it. For example:
+`git log` and `git show` typed at the command line use git's `format.pretty`. The `git log` and `git show` that the TUI runs itself (`l l`, `right` on a commit) take their arguments from `log-args` and `show-args` in the TUI config. Each commit of a `git log`, with or without `--oneline` and `--graph`, is one cursor stop. For a format of your own, set delta's `commit-regex` to match the first line of each commit, allowing for the columns that `--graph` puts before it. The commit is what a group named `commit` in the regex matched, as in `\[(?<commit>[0-9a-f]{7,})\]$` for a format ending in `[%h]`, or else the word after the match. In git config, write each backslash of the regex as two. For example:
 
 ```gitconfig
 [delta]
-    commit-regex = ^(▸|commit )
+    commit-regex = ^([*|\\\\/ ]*▸|commit )
     commit-decoration-style = blue ol
     log-args = --stat
     log-args = --date=relative
