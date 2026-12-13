@@ -40,14 +40,14 @@ Other basics: `j` / `k` move by line and `ctrl+down` / `ctrl+up` by file, hunk o
 
 ## Configuration
 
-The TUI is configured in git config, beside delta's own options: in your `[delta]` section, or in a `[delta "feature"]` section of your own. For example, to open every diff as a list of its files, one row each, which `tab` or `right` unfolds:
+The TUI is configured in git config, beside delta's own options: in your `[delta]` section, or in a `[delta "feature"]` section of your own. For example, to open every diff as a list of its files, one row each, which `tab` or `right` unfolds, and to fold each file to the row of delta's file header with its name rather than to its `git diff --stat` row:
 
 ```gitconfig
 [delta]
-    # Head each file with its `git diff --stat` row.
-    file-style = diffstat
     # Open every patch with its files folded.
     start-folded = true
+    # Fold each file to delta's row with its name.
+    file-folded-style = file-style
 ```
 
 Every setting is listed under [TUI config](#tui-config).
@@ -84,8 +84,6 @@ A fuller config, with ideas for making the TUI look nice. Each part is explained
     log-args = --date=relative
     log-args = --pretty=commit-format
     show-args = --pretty=commit-format-full
-    # Head each file with its `git diff --stat` row.
-    file-style = diffstat
     # Open every patch with its files folded.
     start-folded = true
     # A view of your own; use H to bind features, views, and commands to keys.
@@ -141,7 +139,7 @@ A search is a regex over the text on screen, and moves to the first match as you
 - `left` folds a section you unfolded on this screen (with `right` or `tab`) when the cursor is on it or anywhere inside it, and moves the cursor onto it. So `right` then `left` returns to where you were, whether `right` opened a commit or unfolded a file. On the first screen `left` does not quit.
 - `right` on a blame line opens its commit at that line. `enter` opens a file in the editor named by the first of `GITU_SHOW_EDITOR`, `VISUAL`, `EDITOR` and `GIT_EDITOR` that is set, at the hunk or line.
 - In `git log -p`, the second `shift+tab` folds every commit and the third unfolds everything.
-- `git diff --stat` opens with every file folded to its stat row; `tab` unfolds a file to its diff. A patch asked for with its stat (`git log -p --stat`, `--patch-with-stat`) has each file headed by its stat row, unfolded. `git log --stat` and `git show --stat` show git's own stat. The word `diffstat` in delta's `file-style` (as in `file-style = diffstat bold blue`) heads every file with its stat row, folded or not; after `shift+tab` unfolds everything, files are headed by delta's file headers. `start-folded = true` opens every patch with its files folded.
+- `git diff --stat` opens with every file folded to its stat row; `tab` unfolds a file to its diff. A patch asked for with its stat (`git log -p --stat`, `--patch-with-stat`) has each file headed by its stat row, unfolded. `git log --stat` and `git show --stat` show git's own stat. A patch of more than one file that does not fit on the screen, and `git log -p`, open with their files folded (`start-folded = auto`); `start-folded = true` or `false` opens every patch folded or unfolded. A folded file shows its stat row (`file-folded-style = diffstat`), or the row of delta's file header with its name (`file-folded-style = file-style`). A file unfolded with `tab` keeps that row as its header, in line with the folded files around it; once everything is unfolded, as a patch that opens unfolded is, files are headed by delta's file headers, until `shift+tab` folds everything again.
 
 ### Staging
 
@@ -443,8 +441,8 @@ In git config, the TUI's settings are options in delta's config that delta itsel
 [delta]
     features = tui
 [delta "tui"]
-    file-style = diffstat
     start-folded = true
+    file-folded-style = file-style
 ```
 
 Settings used only when a view opens do not change in views already open when a feature is turned on or off: `hide`, `log-args`, `show-args`, `collapsed-sections` and `start-folded`.
@@ -490,8 +488,12 @@ Values below are the defaults except where marked as an example.
     # Files left out of diff and log views, as git pathspecs. Example:
     hide = *.pb.go
     hide = vendor
-    # Open every patch with its files folded.
-    start-folded = false
+    # Open a patch with its files folded: true, false, or auto, which folds a
+    # patch of more than one file that does not fit on the screen, and git log -p.
+    start-folded = auto
+    # The row a folded file shows: diffstat, its `git diff --stat` row, or
+    # file-style, the row of delta's file header with its name.
+    file-folded-style = diffstat
     # Let the cursor stop on unchanged lines.
     visit-context-lines = true
     # Open the status view on the first unstaged file, or else the first staged one.
