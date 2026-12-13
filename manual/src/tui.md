@@ -585,7 +585,7 @@ Values below are the defaults except where marked as an example.
     cursor-style = blue
     selection-line-style = bold
     section-header-style = yellow
-    rebase-todo-drop-style = bold red
+    rebase-todo-squash-style = bold yellow
 ```
 
 The same in the TOML file:
@@ -602,7 +602,7 @@ root.quit = ["q", "ctrl+c"]
 
 [style]
 cursor = { symbol = "▌", fg = "blue" }
-rebase_todo.drop = { fg = "red", mods = "BOLD" }
+rebase_todo.squash = { fg = "yellow", mods = "BOLD" }
 ```
 
 ## Limitations
