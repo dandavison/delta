@@ -314,8 +314,8 @@ pub fn log_commit_regex() -> &'static Regex {
     })
 }
 
-/// The commit a commit-header line names: where `--commit-regex` says, or
-/// else where `log_commit_regex` finds it.
+/// The commit hash on a commit-header line, found with `--commit-regex` or, if
+/// that finds none, with `log_commit_regex`.
 pub fn commit_id<'a>(commit_regex: &Regex, line: &'a str) -> Option<&'a str> {
     hash_located_by(commit_regex, line).or_else(|| hash_located_by(log_commit_regex(), line))
 }
@@ -483,7 +483,7 @@ mod tests {
     }
 
     #[test]
-    fn test_commit_id_is_where_commit_regex_says() {
+    fn test_commit_id_from_commit_regex() {
         // The token after the match, so decorations stay out of it, or the
         // group named `commit`.
         let id = |regex, line| commit_id(&Regex::new(regex).unwrap(), line);

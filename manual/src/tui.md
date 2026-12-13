@@ -330,17 +330,17 @@ The key opens the view on top of the one it is pressed on, as `right` opens a co
 
 ## Log and commit formats
 
-delta renders a log as git prints it, so the format of each commit in a log is git's to choose. This section shows how to choose the format you want, and how to make sure the TUI can still find each commit in it: the cursor stops on each commit, and `right` opens it.
+This section explains how to change the format of commits in `git log` output, and how to configure the TUI to find each commit in a format of your own. The TUI needs to find each commit so that the cursor can stop on it and `right` can open it.
 
-git formats a commit as `--pretty` (or `--format`, or `--oneline`) says or, when you pass none of these, as the `format.pretty` setting in git config says. A format is one of git's own, such as `medium` (the default) or `oneline`, or one you define under `[pretty]` with placeholders such as `%h` for the abbreviated hash and `%s` for the subject. `git help log` lists them under "PRETTY FORMATS".
+`git log` and `git show` use the format given by the `--pretty`, `--format` or `--oneline` option. If none of these options is given, they use the format in the `format.pretty` setting of your git config. The format can be one of git's built-in formats, such as `medium` (the default) or `oneline`, or a format that you define in the `[pretty]` section of your git config, using placeholders such as `%h` (abbreviated commit hash) and `%s` (subject). See "PRETTY FORMATS" in `git help log`.
 
-### Use git's own formats
+### Use git's built-in formats
 
-There is nothing to set. The TUI finds each commit of a `git log` in git's own formats, except `email`, with or without `--graph`.
+No configuration is needed. The TUI finds every commit in all of git's built-in formats except `email`, with or without `--graph`.
 
-### Use a format of your own everywhere
+### Use your own format in all git log and git show output
 
-Define it under `[pretty]` and set `format.pretty` to its name. It is then used by every `git log` and `git show`, whether you type it or the TUI runs it:
+Define the format in the `[pretty]` section and set `format.pretty` to its name. git then uses it for every `git log` and `git show`, including the ones that the TUI runs:
 
 ```gitconfig
 [pretty]
@@ -351,11 +351,11 @@ Define it under `[pretty]` and set `format.pretty` to its name. It is then used 
     commit-regex = ^([*|\\\\/ ]*▸|commit )
 ```
 
-The `commit-regex` tells the TUI where each commit starts: see [Let the TUI find the commits of your format](#let-the-tui-find-the-commits-of-your-format).
+You also need to set `commit-regex`: see [Configure the TUI to find the commits in your format](#configure-the-tui-to-find-the-commits-in-your-format).
 
-### Use a format of your own only in the TUI's views
+### Use your own format only in the TUI
 
-The TUI adds the arguments in `log-args` and `show-args` to the `git log` and `git show` that it runs itself (`l l`, `right` on a commit). A `git log` that you type does not use them:
+The TUI adds the arguments in `log-args` and `show-args` to the `git log` and `git show` commands that it runs (`l l`, and `right` on a commit). They are not added to a `git log` command that you type:
 
 ```gitconfig
 [delta]
@@ -369,33 +369,38 @@ The TUI adds the arguments in `log-args` and `show-args` to the `git log` and `g
     commit-format-full = tformat:%n%n▸ %h %C(blue)%an %C(blue)%ar%C(auto)%d%C(reset)%n%n%w(0,4,4)%C(green)%s%C(reset)%n%+b
 ```
 
-To use the same format in a `git log` that you type, use a shell alias:
+To use the same format when you type `git log`, define a shell alias:
 
 ```sh
 alias gl='git log --stat --date=relative --pretty=commit-format'
 ```
 
-### Let the TUI find the commits of your format
+### Configure the TUI to find the commits in your format
 
-If `right` on a commit says "No commit to open", the TUI does not know where the commits of your format start. Set delta's `commit-regex` to match the first line of each commit, and no other line. The TUI takes the commit from the word after what the regex matched. For a format whose first line is `▸ <hash> …`, as above:
+If you press `right` on a commit and the TUI shows "No commit to open", the TUI cannot find the commits in your format. Set `commit-regex` to a regular expression that matches the first line of each commit and no other line. The TUI uses the first word after the match as the commit hash. For example, for the format above, whose first line is `▸ <hash> …`:
 
 ```gitconfig
 [delta]
     commit-regex = ^([*|\\\\/ ]*▸|commit )
 ```
 
-`[*|\\/ ]*` allows for the columns that `--graph` puts before the line. `commit ` keeps matching the first line of git's own formats, which the default, `^commit `, matched. In git config, write each backslash of the regex as two.
+In this regex:
 
-If no word follows the hash, put the hash in a group named `commit`. For a format ending in `[%h]`:
+- `[*|\\/ ]*` matches the graph characters that `--graph` adds at the start of the line.
+- `commit ` matches the first line of git's default format. The default value of `commit-regex` is `^commit `.
+
+In git config, write each backslash in the regex as two backslashes.
+
+If the first word after the match is not exactly the hash, for example because the hash is followed by punctuation, put the hash in a regex group named `commit`. For example, for a format that ends with `[%h]`:
 
 ```gitconfig
 [delta]
     commit-regex = \\[(?<commit>[0-9a-f]{7,})\\]$
 ```
 
-### Make the first line of each commit stand out
+### Style the first line of each commit
 
-delta renders the lines that `commit-regex` matches in `commit-style`, decorated with `commit-decoration-style`:
+delta renders the lines that match `commit-regex` with `commit-style` and `commit-decoration-style`. For example, to add a blue line above each commit:
 
 ```gitconfig
 [delta]
