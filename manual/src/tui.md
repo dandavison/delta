@@ -330,7 +330,7 @@ The key opens the view on top of the one it is pressed on, as `right` opens a co
 
 ## Log and commit formats
 
-`git log` and `git show` typed at the command line use git's `format.pretty`. The `git log` and `git show` that the TUI runs itself (`l l`, `right` on a commit) take their arguments from `log-args` and `show-args` in the TUI config. Each commit of a `git log`, with or without `--oneline` and `--graph`, is one cursor stop. For a format of your own, set delta's `commit-regex` to match the first line of each commit, allowing for the columns that `--graph` puts before it. The commit is what a group named `commit` in the regex matched, as in `\[(?<commit>[0-9a-f]{7,})\]$` for a format ending in `[%h]`, or else the word after the match. In git config, write each backslash of the regex as two. For example:
+A `git log` or `git show` that you type is formatted as git's config (`format.pretty`) and your arguments say. To the `git log` and `git show` that the TUI runs itself (`l l`, `right` on a commit), it adds the arguments in `log-args` and `show-args`. Each commit of a `git log`, with or without `--oneline` and `--graph`, is one cursor stop. For a format of your own, set delta's `commit-regex` to match the first line of each commit, allowing for the columns that `--graph` puts before it. The commit is what a group named `commit` in the regex matched, as in `\[(?<commit>[0-9a-f]{7,})\]$` for a format ending in `[%h]`, or else the word after the match. In git config, write each backslash of the regex as two. For example:
 
 ```gitconfig
 [delta]
