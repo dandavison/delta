@@ -24,6 +24,8 @@ use std::collections::VecDeque;
 use std::io::{self, Write};
 use std::sync::OnceLock;
 
+use regex::Regex;
+
 use crate::config::delta_unreachable;
 use crate::delta::{DiffType, InMergeConflict, State};
 
@@ -301,12 +303,35 @@ fn no_record() -> Record {
     delta_unreachable("A line of a combined diff was drawn with no OSC 1717 record held for it.")
 }
 
-/// The commit a commit-header line names: the first token after whatever
-/// `--commit-regex` matched, which is where git prints it. `None` when there is
-/// no such token or it is no hash, so a custom regex matching something else
-/// yields no record rather than a wrong one.
-pub fn commit_id(line: &str, marker_end: usize) -> Option<&str> {
-    let commit = line.get(marker_end..)?.split_whitespace().next()?;
+/// The first line of each commit in `git log`, with or without `--oneline` and
+/// `--graph`: the graph's columns up to its `*`, then `commit <hash>` or
+/// `<hash>`. It also matches a line of other output that starts with a word of
+/// 7 or more hex digits, such as a custom `--format`'s.
+pub fn log_commit_regex() -> &'static Regex {
+    static REGEX: OnceLock<Regex> = OnceLock::new();
+    REGEX.get_or_init(|| {
+        Regex::new(r"^([|\\/ ]*\*[-.|\\/ ]*)?(commit )?(?<commit>[0-9a-f]{7,})( |$)").unwrap()
+    })
+}
+
+/// The commit hash on a commit-header line, found with `--commit-regex` or, if
+/// that finds none, with `log_commit_regex`.
+pub fn commit_id<'a>(commit_regex: &Regex, line: &'a str) -> Option<&'a str> {
+    hash_located_by(commit_regex, line).or_else(|| hash_located_by(log_commit_regex(), line))
+}
+
+/// What the regex's group named `commit` matched or, if it has none, the first
+/// token after the match. `None` when that is no hash, so a regex matching
+/// something else yields no record rather than a wrong one.
+fn hash_located_by<'a>(regex: &Regex, line: &'a str) -> Option<&'a str> {
+    let captures = regex.captures(line)?;
+    let commit = match captures.name("commit") {
+        Some(commit) => commit.as_str(),
+        None => line
+            .get(captures.get(0)?.end()..)?
+            .split_whitespace()
+            .next()?,
+    };
     let is_hash = commit.len() >= 4 && commit.chars().all(|c| c.is_ascii_hexdigit());
     is_hash.then_some(commit)
 }
@@ -440,15 +465,34 @@ mod tests {
     }
 
     #[test]
-    fn test_commit_id_is_the_token_after_what_marks_the_line() {
-        // Whatever `--commit-regex` matched identifies the line; the commit is
-        // the first token after it, so decorations stay out of it.
+    fn test_commit_id_on_the_first_line_of_a_commit_in_git_log() {
+        let id = |line| commit_id(&Regex::new("^commit ").unwrap(), line);
         assert_eq!(
-            commit_id("commit dbb7c03 (HEAD -> main, origin/main)", 7),
+            id("commit dbb7c03 (HEAD -> main, origin/main)"),
             Some("dbb7c03")
         );
-        assert_eq!(commit_id("commit ", 7), None);
-        assert_eq!(commit_id("commit not-a-hash", 7), None);
+        assert_eq!(id("dbb7c03 deadbeef in the subject"), Some("dbb7c03"));
+        assert_eq!(id("dbb7c03"), Some("dbb7c03"));
+        assert_eq!(id("* commit dbb7c03"), Some("dbb7c03"));
+        assert_eq!(id("| * dbb7c03 Subject"), Some("dbb7c03"));
+        assert_eq!(id("* | dbb7c03 Subject"), Some("dbb7c03"));
+        assert_eq!(id("| | * dbb7c03 Subject"), Some("dbb7c03"));
+        assert_eq!(id("|\\  "), None);
+        assert_eq!(id("    deadbeef0 in a message"), None);
+        assert_eq!(id("|     deadbeef0 in a message"), None);
+    }
+
+    #[test]
+    fn test_commit_id_from_commit_regex() {
+        // The token after the match, so decorations stay out of it, or the
+        // group named `commit`.
+        let id = |regex, line| commit_id(&Regex::new(regex).unwrap(), line);
+        assert_eq!(id("^(▸|commit )", "▸ dbb7c03 Ann"), Some("dbb7c03"));
+        assert_eq!(id("^commit ", "commit db7c (HEAD)"), Some("db7c"));
+        assert_eq!(id(r"\[(?<commit>\w+)\]$", "Fix [dbb7c03]"), Some("dbb7c03"));
+        assert_eq!(id("^commit ", "commit "), None);
+        assert_eq!(id("^commit ", "commit not-a-hash"), None);
+        assert_eq!(id(r"\[(?<commit>\w+)\]$", "Fix [issue]"), None);
     }
 
     #[test]
