@@ -236,6 +236,40 @@ index 1111111..2222222 100644
     }
 
     #[test]
+    fn test_commit_record_from_the_commit_group_of_commit_regex() {
+        // In this format no word follows the hash.
+        let log = "Fix a bug [8a9c3f2]\n    The body\n";
+        assert_snapshot!(
+            visible_metadata_records(log, &["--commit-regex", r"\[(?<commit>[0-9a-f]{7,})\]$"]),
+            @r"
+        ⟦1;C;;;8a9c3f2⟧Fix a bug [8a9c3f2]
+            The body
+        "
+        );
+    }
+
+    #[test]
+    fn test_commit_record_on_the_rows_of_a_custom_format_in_a_graph_log() {
+        let log = "\
+*
+|
+| ▸ 8a9c3f2 Ann 2 days ago (HEAD -> main)
+|
+|     A commit
+";
+        assert_snapshot!(
+            visible_metadata_records(log, &["--commit-regex", r"^([*|\\/ ]*▸|commit )"]),
+            @r"
+        *
+        |
+        ⟦1;C;;;8a9c3f2⟧| ▸ 8a9c3f2 Ann 2 days ago (HEAD -> main)
+        |
+        |     A commit
+        "
+        );
+    }
+
+    #[test]
     fn test_oneline_rows_are_unchanged_when_no_host_negotiated() {
         let log = "* 8a9c3f2 (HEAD -> main) A commit\n* 1b2c3d4 Another commit\n";
         let config = make_config_from_args(&["--commit-decoration-style", "box"]);
