@@ -11,20 +11,13 @@ impl StateMachine<'_> {
         // `commit-regex` chooses the lines drawn in `commit-style`. For a host
         // asking for records, the first line of each commit in a `git log` with
         // or without `--oneline` and `--graph` also starts a commit, passed
-        // through undrawn with its record.
+        // through undrawn with its record. A line of `git blame` output starts
+        // with a hash too, but is never a commit header.
         let styled = self.config.commit_regex.is_match(&self.line);
-        if !styled
-            && (self.painter.diff_line_metadata.is_none()
-                || !log_commit_regex().is_match(&self.line))
-        {
+        if !styled && !self.is_unstyled_log_commit_line() {
             return Ok(false);
         }
-        // A commit-regex for --oneline can also match the hash on a blame line.
-        // Always exclude blame from automatic log detection. For an explicit
-        // match, defer only in states where the blame handler can take over.
-        if (!styled || matches!(self.state, State::Unknown | State::Blame(_)))
-            && parse_git_blame_line(&self.line, &self.config.blame_timestamp_format).is_some()
-        {
+        if parse_git_blame_line(&self.line, &self.config.blame_timestamp_format).is_some() {
             return Ok(false);
         }
         let mut handled_line = false;
@@ -46,6 +39,10 @@ impl StateMachine<'_> {
             }
         }
         Ok(handled_line)
+    }
+
+    fn is_unstyled_log_commit_line(&self) -> bool {
+        self.painter.diff_line_metadata.is_some() && log_commit_regex().is_match(&self.line)
     }
 
     fn _handle_commit_meta_header_line(&mut self) -> std::io::Result<()> {
@@ -102,7 +99,6 @@ mod tests {
     use crate::tests::integration_test_utils::{
         make_config_from_args, run_delta, run_delta_with_diff_line_metadata,
     };
-    use crate::utils::process::tests::FakeParentArgs;
     use insta::assert_snapshot;
 
     const LOG: &str = "\
@@ -289,29 +285,23 @@ index 1111111..2222222 100644
     }
 
     #[test]
-    fn test_commit_regex_does_not_interrupt_blame() {
-        let _caller = FakeParentArgs::for_scope("git blame example.rs");
+    fn test_blame_output_is_unchanged_by_a_commit_regex_matching_its_hashes() {
         let blame = "\
-^1234567 (First Author 2021-08-22 18:20:19 -0700 1) first
-ea82f2d0 (Next Author  2021-08-23 18:20:19 -0700 2) second
-ea82f2d0 (Next Author  2021-08-23 18:20:19 -0700 3) third
+^ea82f2d (Dan Davison 2021-08-22 18:20:19 -0700 1) fn f() {}
+1b2c3d4e (Dan Davison 2021-08-23 18:20:19 -0700 2) fn g() {}
+1b2c3d4e (Dan Davison 2021-08-23 18:20:19 -0700 3) fn h() {}
 ";
-        let args = [
-            "--blame-format",
-            "blame:{commit}",
-            "--commit-regex",
-            r"^([*|/\\ ]+ )?([0-9a-f]{5,40}|commit) ",
-        ];
-        let config = make_config_from_args(&args);
-
-        // The regex can match the first line, or start matching after a boundary commit.
-        for input in [blame, blame.split_once('\n').unwrap().1] {
-            let raw = run_delta(input, &config);
-            let output = crate::ansi::strip_ansi_codes(&raw);
-            assert!(output.contains("blame:ea82f2d0"), "{}", output);
-            assert!(!output.contains("(Next Author"), "{}", output);
-            assert_eq!(visible_metadata_records(input, &args), output);
-        }
+        let commit_regex = ["--commit-regex", r"^[0-9a-f]{7,} "];
+        let default = make_config_from_args(&[]);
+        let with_commit_regex = make_config_from_args(&commit_regex);
+        assert_eq!(
+            run_delta(blame, &with_commit_regex),
+            run_delta(blame, &default)
+        );
+        assert_eq!(
+            visible_metadata_records(blame, &commit_regex),
+            visible_metadata_records(blame, &[])
+        );
     }
 
     #[test]
