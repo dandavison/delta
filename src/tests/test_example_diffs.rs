@@ -520,13 +520,187 @@ commit 94907c0f136f46dc46ffae2dc92dca9af7eb7c2e
     }
 
     #[test]
-    fn test_orphan_carriage_return_is_stripped() {
-        let config = integration_test_utils::make_config_from_args(&[]);
+    fn test_line_endings_are_hidden_when_all_lines_match() {
+        for args in [&[][..], &["--side-by-side"][..], &["--color-only"][..]] {
+            let config = integration_test_utils::make_config_from_args(args);
+            let output = integration_test_utils::run_delta(
+                GIT_DIFF_SINGLE_HUNK_WITH_SEQUENCE_OF_CR_ESCAPE_SEQUENCES_LF,
+                &config,
+            );
+            let plain = strip_ansi_codes(&output);
+            assert_eq!(
+                plain.matches('\r').count(),
+                0,
+                "args: {:?}, output: {:?}",
+                args,
+                plain
+            );
+            assert!(!plain.contains('␍'), "args: {:?}", args);
+            assert!(!plain.contains('␊'), "args: {:?}", args);
+        }
+        // --raw still preserves the input bytes verbatim.
+        let config = integration_test_utils::make_config_from_args(&["--raw"]);
         let output = integration_test_utils::run_delta(
             GIT_DIFF_SINGLE_HUNK_WITH_SEQUENCE_OF_CR_ESCAPE_SEQUENCES_LF,
             &config,
         );
-        assert!(output.bytes().all(|b: u8| b != b'\r'));
+        let plain = strip_ansi_codes(&output);
+        assert_eq!(plain.matches("\r\n").count(), 6);
+    }
+
+    #[test]
+    fn test_differing_line_endings_are_displayed() {
+        let lf_to_crlf = concat!(
+            "diff --git a/f b/f\n",
+            "index 1111111..2222222 100644\n",
+            "--- a/f\n",
+            "+++ b/f\n",
+            "@@ -1,3 +1,3 @@\n",
+            " a\n",
+            "-b\n",
+            "+b\r\n",
+            " c\n",
+        );
+        let crlf_to_lf = lf_to_crlf
+            .replace("-b\n", "-b\r\n")
+            .replace("+b\r\n", "+b\n");
+        for input in [lf_to_crlf, crlf_to_lf.as_str()] {
+            for args in [&[][..], &["--side-by-side"][..], &["--color-only"][..]] {
+                let config = integration_test_utils::make_config_from_args(args);
+                let output = integration_test_utils::run_delta(input, &config);
+                let plain = strip_ansi_codes(&output);
+                assert_eq!(
+                    plain.matches('␍').count(),
+                    1,
+                    "args: {:?}, output: {:?}",
+                    args,
+                    plain
+                );
+                assert_eq!(
+                    plain.matches('␊').count(),
+                    2,
+                    "args: {:?}, output: {:?}",
+                    args,
+                    plain
+                );
+                assert!(
+                    plain.contains("b␊"),
+                    "args: {:?}, output: {:?}",
+                    args,
+                    plain
+                );
+                assert!(
+                    plain.contains("b␍␊"),
+                    "args: {:?}, output: {:?}",
+                    args,
+                    plain
+                );
+                assert!(
+                    !plain.contains("export TIMEOUT=30␊") && !plain.contains("export TIMEOUT=30␍"),
+                    "context line ending should be hidden (args: {:?}): {:?}",
+                    args,
+                    plain
+                );
+                assert_eq!(plain.matches('\r').count(), 0, "args: {:?}", args);
+            }
+        }
+    }
+
+    fn make_large_line_ending_diff(n: usize, minus_ending: &str, plus_ending: &str) -> String {
+        let mut s = format!(
+            "diff --git a/f b/f\nindex 1111111..2222222 100644\n--- a/f\n+++ b/f\n@@ -1,{n} +1,{n} @@\n"
+        );
+        for i in 0..n {
+            s.push_str(&format!("-line {i}{minus_ending}"));
+        }
+        for i in 0..n {
+            s.push_str(&format!("+line {i}{plus_ending}"));
+        }
+        s
+    }
+
+    #[test]
+    fn test_large_line_ending_change_gets_single_annotation() {
+        for (minus_ending, plus_ending, removed, added) in [
+            ("\n", "\r\n", "␊ (LF)", "␍␊ (CRLF)"),
+            ("\r\n", "\n", "␍␊ (CRLF)", "␊ (LF)"),
+        ] {
+            let input = make_large_line_ending_diff(100, minus_ending, plus_ending);
+            for args in [&[][..], &["--side-by-side"][..]] {
+                let config = integration_test_utils::make_config_from_args(args);
+                let output = integration_test_utils::run_delta(&input, &config);
+                let plain = strip_ansi_codes(&output);
+                let annotation = format!("line endings changed: removed {removed} → added {added}");
+                assert_eq!(
+                    plain.matches("line endings changed").count(),
+                    1,
+                    "args: {:?}, output: {:?}",
+                    args,
+                    plain
+                );
+                assert!(
+                    plain.contains(&annotation),
+                    "args: {:?}, output: {:?}",
+                    args,
+                    plain
+                );
+                assert_eq!(plain.matches('␍').count(), 1, "args: {:?}", args);
+                assert_eq!(plain.matches('␊').count(), 2, "args: {:?}", args);
+                assert_eq!(plain.matches('\r').count(), 0, "args: {:?}", args);
+                assert!(!plain.contains("line 0␊") && !plain.contains("line 0␍"));
+                assert!(plain.contains("line 0"));
+                assert!(plain.contains("line 99"));
+            }
+        }
+    }
+
+    #[test]
+    fn test_large_matching_line_endings_stay_hidden() {
+        let input = make_large_line_ending_diff(40, "\r\n", "\r\n");
+        for args in [&[][..], &["--color-only"][..]] {
+            let config = integration_test_utils::make_config_from_args(args);
+            let output = integration_test_utils::run_delta(&input, &config);
+            let plain = strip_ansi_codes(&output);
+            assert!(!plain.contains("line endings changed"), "args: {:?}", args);
+            assert_eq!(plain.matches('␍').count(), 0, "args: {:?}", args);
+            assert_eq!(plain.matches('␊').count(), 0, "args: {:?}", args);
+            assert_eq!(plain.matches('\r').count(), 0, "args: {:?}", args);
+        }
+        let config = integration_test_utils::make_config_from_args(&["--raw"]);
+        let output = integration_test_utils::run_delta(&input, &config);
+        let plain = strip_ansi_codes(&output);
+        assert_eq!(plain.matches('\r').count(), 80);
+    }
+
+    #[test]
+    fn test_large_line_ending_change_color_only_and_raw() {
+        let input = make_large_line_ending_diff(40, "\n", "\r\n");
+        let config = integration_test_utils::make_config_from_args(&["--color-only"]);
+        let output = integration_test_utils::run_delta(&input, &config);
+        let plain = strip_ansi_codes(&output);
+        assert!(!plain.contains("line endings changed"));
+        assert_eq!(plain.lines().count(), input.lines().count());
+        assert!(plain.contains("line 0␍␊"));
+
+        let config = integration_test_utils::make_config_from_args(&["--raw"]);
+        let output = integration_test_utils::run_delta(&input, &config);
+        let plain = strip_ansi_codes(&output);
+        assert!(!plain.contains("line endings changed"));
+        assert_eq!(plain.matches('\r').count(), 40);
+    }
+
+    #[test]
+    fn test_large_ending_state_resets_between_hunks() {
+        let mut input = make_large_line_ending_diff(40, "\n", "\r\n");
+        input.push_str("@@ -50,3 +50,3 @@\n a\r\n-b\r\n+b\r\n c\r\n");
+        let config = integration_test_utils::make_config_from_args(&[]);
+        let output = integration_test_utils::run_delta(&input, &config);
+        let plain = strip_ansi_codes(&output);
+        assert_eq!(plain.matches("line endings changed").count(), 1);
+        assert_eq!(plain.matches('␍').count(), 1);
+        assert_eq!(plain.matches('␊').count(), 2);
+        assert!(!plain.contains("b␍"));
+        assert!(!plain.contains("b␊"));
     }
 
     #[test]

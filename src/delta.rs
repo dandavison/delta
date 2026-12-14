@@ -2,7 +2,7 @@ use std::borrow::Cow;
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, Write};
 
-use bytelines::ByteLines;
+use crate::utils::byte_lines::ByteLines;
 
 use crate::ansi;
 use crate::cli;
@@ -90,9 +90,26 @@ pub enum Source {
 // | HunkMinus   | flush, emit | flush, emit | flush, emit | flush, emit | push        | push     |
 // | HunkPlus    | flush, emit | flush, emit | flush, emit | flush, emit | flush, push | push     |
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LineEnding {
+    Lf,
+    CrLf,
+}
+
+impl LineEnding {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            LineEnding::Lf => "\n",
+            LineEnding::CrLf => "\r\n",
+        }
+    }
+}
+
 pub struct StateMachine<'a> {
     pub line: String,
     pub raw_line: String,
+    /// The line ending of the input line currently being handled.
+    pub line_ending: LineEnding,
     pub state: State,
     pub source: Source,
     pub minus_file: String,
@@ -141,6 +158,7 @@ impl<'a> StateMachine<'a> {
         Self {
             line: "".to_string(),
             raw_line: "".to_string(),
+            line_ending: LineEnding::Lf,
             state: State::Unknown,
             source: Source::Unknown,
             minus_file: "".to_string(),
@@ -270,19 +288,29 @@ impl<'a> StateMachine<'a> {
     }
 
     fn ingest_line(&mut self, raw_line_bytes: &[u8]) {
-        self.raw_line = String::from_utf8_lossy(raw_line_bytes).into_owned();
-        // When a file has \r\n line endings, git sometimes adds ANSI escape sequences between the
-        // \r and \n, in which case byte_lines does not remove the \r. Remove it now. [EndCRLF]
+        let (content_bytes, mut line_ending) = match raw_line_bytes {
+            [content @ .., b'\r', b'\n'] => (content, LineEnding::CrLf),
+            [content @ .., b'\n'] => (content, LineEnding::Lf),
+            _ => (raw_line_bytes, LineEnding::Lf),
+        };
+        self.raw_line = String::from_utf8_lossy(content_bytes).into_owned();
+        // When a file has \r\n line endings, git sometimes inserts ANSI escape sequences between
+        // the \r and \n, so the \r is not immediately before the \n. Recognize that \r as part of
+        // the line ending too, and remove it from the line content. [EndCRLF]
         // TODO: Limit the number of characters we examine when looking for the \r?
-        if let Some(cr_index) = self.raw_line.rfind('\r') {
-            if ansi::measure_text_width(&self.raw_line[cr_index + 1..]) == 0 {
-                self.raw_line = format!(
-                    "{}{}",
-                    &self.raw_line[..cr_index],
-                    &self.raw_line[cr_index + 1..]
-                );
+        if line_ending == LineEnding::Lf {
+            if let Some(cr_index) = self.raw_line.rfind('\r') {
+                if ansi::measure_text_width(&self.raw_line[cr_index + 1..]) == 0 {
+                    self.raw_line = format!(
+                        "{}{}",
+                        &self.raw_line[..cr_index],
+                        &self.raw_line[cr_index + 1..]
+                    );
+                    line_ending = LineEnding::CrLf;
+                }
             }
         }
+        self.line_ending = line_ending;
         if self.config.max_line_length > 0
             && self.raw_line.len() > self.config.max_line_length
             // Do not truncate long hunk headers
@@ -307,6 +335,14 @@ impl<'a> StateMachine<'a> {
             && !self.config.color_only
     }
 
+    /// Add the original line ending to a prepared line (which ends in `\n`).
+    pub fn insert_line_ending(&self, line: &mut String) {
+        if self.line_ending == LineEnding::CrLf && line.ends_with('\n') {
+            line.pop();
+            line.push_str("\r\n");
+        }
+    }
+
     /// Emit unchanged any line that delta does not handle.
     pub fn emit_line_unchanged(&mut self) -> std::io::Result<bool> {
         self.painter.emit()?;
@@ -320,7 +356,12 @@ impl<'a> StateMachine<'a> {
         } else {
             format_raw_line(&self.raw_line, self.config)
         };
-        writeln!(self.painter.writer, "{}", formatted)?;
+        write!(
+            self.painter.writer,
+            "{}{}",
+            formatted,
+            self.line_ending.as_str()
+        )?;
         let handled_line = true;
         Ok(handled_line)
     }
@@ -368,6 +409,8 @@ where
             }
         }
         let line = ansi::strip_ansi_codes(&String::from_utf8_lossy(&lookahead[index]));
+        let line = line.strip_suffix('\n').unwrap_or(&line);
+        let line = line.strip_suffix('\r').unwrap_or(line);
         index += 1;
         match line.bytes().next() {
             Some(b'-') => {

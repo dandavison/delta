@@ -28,7 +28,7 @@ use std::ffi::{OsStr, OsString};
 use std::io::{self, BufRead, Cursor, ErrorKind, IsTerminal, Write};
 use std::process::{self, Command, Stdio};
 
-use bytelines::ByteLinesReader;
+use crate::utils::byte_lines::ByteLinesReader;
 
 use crate::cli::Call;
 use crate::config::delta_unreachable;

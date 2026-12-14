@@ -92,21 +92,33 @@ impl StateMachine<'_> {
         }
         self.state = match new_state {
             Some(HunkMinus(diff_type, raw_line)) => {
+                let new_subhunk = !matches!(self.state, HunkMinus(_, _));
                 if let HunkPlus(_, _) = self.state {
                     // We have just entered a new subhunk; process the previous one
                     // and flush the line buffers.
                     self.painter.paint_buffered_minus_and_plus_lines();
                 }
+                if new_subhunk {
+                    self.painter.reset_hunk_line_endings();
+                }
                 let n_parents = diff_type.n_parents();
-                let line = prepare(&self.line, n_parents, self.config);
+                let mut line = prepare(&self.line, n_parents, self.config);
+                self.insert_line_ending(&mut line);
+                self.painter.note_minus_line_ending(self.line_ending);
                 let state = HunkMinus(diff_type, raw_line);
                 self.painter.minus_lines.push((line, state.clone()));
                 self.minus_line_counter.count_line();
                 state
             }
             Some(HunkPlus(diff_type, raw_line)) => {
+                let new_subhunk = !matches!(self.state, HunkMinus(_, _) | HunkPlus(_, _));
+                if new_subhunk {
+                    self.painter.reset_hunk_line_endings();
+                }
                 let n_parents = diff_type.n_parents();
-                let line = prepare(&self.line, n_parents, self.config);
+                let mut line = prepare(&self.line, n_parents, self.config);
+                self.insert_line_ending(&mut line);
+                self.painter.note_plus_line_ending(self.line_ending);
                 let state = HunkPlus(diff_type, raw_line);
                 self.painter.plus_lines.push((line, state.clone()));
                 state
@@ -121,7 +133,10 @@ impl StateMachine<'_> {
                 } else {
                     diff_type.n_parents()
                 };
-                let line = prepare(&self.line, n_parents, self.config);
+                let mut line = prepare(&self.line, n_parents, self.config);
+                if self.config.raw {
+                    self.insert_line_ending(&mut line);
+                }
                 let state = State::HunkZero(diff_type, raw_line);
                 self.painter.paint_zero_line(&line, state.clone());
                 self.minus_line_counter.count_line();
@@ -162,7 +177,13 @@ impl StateMachine<'_> {
                 self.painter
                     .output_buffer
                     .push_str(&tabs::expand(&self.raw_line, &self.config.tab_cfg));
-                self.painter.output_buffer.push('\n');
+                if self.config.raw {
+                    self.painter
+                        .output_buffer
+                        .push_str(self.line_ending.as_str());
+                } else {
+                    self.painter.output_buffer.push('\n');
+                }
                 State::HunkZero(Unified, None)
             }
         };
