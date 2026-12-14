@@ -530,6 +530,65 @@ commit 94907c0f136f46dc46ffae2dc92dca9af7eb7c2e
     }
 
     #[test]
+    fn test_line_ending_changed_to_crlf_is_shown_on_added_line() {
+        for args in [&[][..], &["--side-by-side"], &["--color-only"]] {
+            let t = DeltaTest::with_args(args).with_input(GIT_DIFF_LINE_ENDING_LF_TO_CRLF);
+            assert!(!t.raw_output.contains('\r'), "{:?}", args);
+            assert_eq!(t.output.matches('␍').count(), 1, "{:?}", args);
+            let line = t.output.lines().find(|l| l.contains('␍')).unwrap();
+            assert!(line.contains("two␍"), "{:?}: {}", args, line);
+            assert!(!line.contains("-two"), "{:?}: {}", args, line);
+        }
+    }
+
+    #[test]
+    fn test_line_ending_changed_from_crlf_is_shown_on_removed_line() {
+        let t = DeltaTest::with_args(&["--keep-plus-minus-markers"])
+            .with_input(GIT_DIFF_LINE_ENDING_CRLF_TO_LF);
+        assert!(!t.raw_output.contains('\r'));
+        assert_eq!(t.output.matches('␍').count(), 1);
+        assert!(t.output.contains("\n-two␍\n"));
+    }
+
+    #[test]
+    fn test_line_ending_change_is_shown_with_emph_style() {
+        let config =
+            integration_test_utils::make_config_from_args(&["--plus-emph-style", "bold yellow"]);
+        let output = integration_test_utils::run_delta(GIT_DIFF_LINE_ENDING_LF_TO_CRLF, &config);
+        let line = output.lines().find(|l| l.contains('␍')).unwrap();
+        assert!(line.contains("\x1b[1;33m␍"), "{:?}", line);
+    }
+
+    #[test]
+    fn test_line_ending_change_is_shown_in_git_colored_input() {
+        let t = DeltaTest::with_args(&["--keep-plus-minus-markers"])
+            .with_input(GIT_DIFF_LINE_ENDING_LF_TO_CRLF_WITH_ANSI_ESCAPE_SEQUENCES);
+        assert!(!t.raw_output.contains('\r'));
+        assert_eq!(t.output.matches('␍').count(), 1);
+        assert!(t.output.contains("\n+two␍\n"));
+    }
+
+    #[test]
+    fn test_crlf_line_endings_are_not_shown_when_unchanged() {
+        let t = DeltaTest::with_args(&[]).with_input(GIT_DIFF_CRLF_FILE_WITH_CHANGED_LINE);
+        assert!(!t.raw_output.contains('\r'));
+        assert!(!t.output.contains('␍'));
+    }
+
+    #[test]
+    fn test_line_ending_with_two_carriage_returns_writes_no_carriage_return() {
+        let t = DeltaTest::with_args(&[]).with_input(GIT_DIFF_LINE_ENDING_CR_CR_LF);
+        assert!(!t.raw_output.contains('\r'));
+    }
+
+    #[test]
+    fn test_crlf_line_ending_of_unpaired_added_line_is_not_shown() {
+        let t = DeltaTest::with_args(&[]).with_input(GIT_DIFF_ADDED_CRLF_LINE_IN_LF_FILE);
+        assert!(!t.raw_output.contains('\r'));
+        assert!(!t.output.contains('␍'));
+    }
+
+    #[test]
     fn test_commit_decoration_style_omit() {
         _do_test_commit_style_no_decoration(&[
             "--commit-style",
@@ -2514,6 +2573,78 @@ Date:   Thu May 14 11:13:17 2020 -0400
      println!(\"existing line\");[m\r
 [32m+[m[32m    println!(\"added line\");[m[41m\r[m
  }[m\r
+";
+
+    const GIT_DIFF_LINE_ENDING_LF_TO_CRLF: &str = "\
+diff --git a/a.txt b/a.txt
+index 4cb29ea..b9e2346 100644
+--- a/a.txt
++++ b/a.txt
+@@ -1,3 +1,3 @@
+ one
+-two
++two\r
+ three
+";
+
+    const GIT_DIFF_LINE_ENDING_CRLF_TO_LF: &str = "\
+diff --git a/a.txt b/a.txt
+index b9e2346..4cb29ea 100644
+--- a/a.txt
++++ b/a.txt
+@@ -1,3 +1,3 @@
+ one
+-two\r
++two
+ three
+";
+
+    const GIT_DIFF_LINE_ENDING_LF_TO_CRLF_WITH_ANSI_ESCAPE_SEQUENCES: &str = "\
+\x1b[1mdiff --git a/a.txt b/a.txt\x1b[m
+\x1b[1mindex 4cb29ea..b9e2346 100644\x1b[m
+\x1b[1m--- a/a.txt\x1b[m
+\x1b[1m+++ b/a.txt\x1b[m
+\x1b[36m@@ -1,3 +1,3 @@\x1b[m
+ one\x1b[m
+\x1b[31m-two\x1b[m
+\x1b[32m+\x1b[m\x1b[32mtwo\x1b[m\x1b[41m\r\x1b[m
+ three\x1b[m
+";
+
+    const GIT_DIFF_LINE_ENDING_CR_CR_LF: &str = "\
+diff --git a/a.txt b/a.txt
+index 4cb29ea..b9e2346 100644
+--- a/a.txt
++++ b/a.txt
+@@ -1,3 +1,3 @@
+ one
+-two
++two\r\r
+ three
+";
+
+    const GIT_DIFF_CRLF_FILE_WITH_CHANGED_LINE: &str = "\
+diff --git a/a.txt b/a.txt
+index 1fd7a4b..5c3a9e2 100644
+--- a/a.txt
++++ b/a.txt
+@@ -1,3 +1,3 @@
+ one\r
+-two\r
++twenty-two\r
+ three\r
+";
+
+    const GIT_DIFF_ADDED_CRLF_LINE_IN_LF_FILE: &str = "\
+diff --git a/a.txt b/a.txt
+index 4cb29ea..0d6c2b1 100644
+--- a/a.txt
++++ b/a.txt
+@@ -1,3 +1,4 @@
+ one
+ two
++two and a half\r
+ three
 ";
 
     const DIFF_IN_DIFF: &str = "\
