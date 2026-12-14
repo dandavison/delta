@@ -12,7 +12,7 @@ use crate::utils::bat::output::{OutputType, PagingMode};
 pub fn show_themes(dark: bool, light: bool, color_mode: ColorMode) -> std::io::Result<()> {
     use std::io::BufReader;
 
-    use bytelines::ByteLines;
+    use crate::utils::byte_lines::ByteLines;
 
     use super::sample_diff::DIFF;
 

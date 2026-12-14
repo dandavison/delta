@@ -98,7 +98,7 @@ impl StateMachine<'_> {
                     self.painter.paint_buffered_minus_and_plus_lines();
                 }
                 let n_parents = diff_type.n_parents();
-                let line = prepare(&self.line, n_parents, self.config);
+                let line = self.prepare_minus_or_plus_line(n_parents);
                 let state = HunkMinus(diff_type, raw_line);
                 self.painter.minus_lines.push((line, state.clone()));
                 self.minus_line_counter.count_line();
@@ -106,7 +106,7 @@ impl StateMachine<'_> {
             }
             Some(HunkPlus(diff_type, raw_line)) => {
                 let n_parents = diff_type.n_parents();
-                let line = prepare(&self.line, n_parents, self.config);
+                let line = self.prepare_minus_or_plus_line(n_parents);
                 let state = HunkPlus(diff_type, raw_line);
                 self.painter.plus_lines.push((line, state.clone()));
                 state
@@ -150,7 +150,7 @@ impl StateMachine<'_> {
                     && self.painter.plus_lines.is_empty()
                     && matches!(
                         self.painter.minus_lines.last(),
-                        Some((line, HunkMinus(Unified, _))) if line == "- \n"
+                        Some((line, HunkMinus(Unified, _))) if line == "- \n" || line == "- \r\n"
                     );
                 if signature_separator {
                     self.painter.minus_lines.pop();
@@ -168,6 +168,16 @@ impl StateMachine<'_> {
         };
         self.painter.emit()?;
         Ok(true)
+    }
+
+    /// Like `prepare`, but keep the \r of a \r\n line ending, so that the painter can show a
+    /// change to a line ending. See `Painter::paint_buffered_minus_and_plus_lines`.
+    fn prepare_minus_or_plus_line(&self, n_parents: usize) -> String {
+        let mut line = prepare(&self.line, n_parents, self.config);
+        if self.line_ends_with_cr {
+            line.insert(line.len() - 1, '\r');
+        }
+        line
     }
 }
 

@@ -58,7 +58,7 @@ fn _show_syntax_themes(
     writer: &mut dyn Write,
     stdin: Option<&Vec<u8>>,
 ) -> std::io::Result<()> {
-    use bytelines::ByteLines;
+    use crate::utils::byte_lines::ByteLines;
     use std::io::BufReader;
     let input = match stdin {
         Some(stdin_data) => &stdin_data[..],

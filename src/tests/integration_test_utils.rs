@@ -5,7 +5,7 @@ use std::fs::File;
 use std::io::{BufReader, Write};
 use std::path::Path;
 
-use bytelines::ByteLines;
+use crate::utils::byte_lines::ByteLines;
 use itertools::Itertools;
 
 use crate::ansi;

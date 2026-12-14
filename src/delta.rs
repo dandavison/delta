@@ -2,7 +2,7 @@ use std::borrow::Cow;
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, Write};
 
-use bytelines::ByteLines;
+use crate::utils::byte_lines::ByteLines;
 
 use crate::ansi;
 use crate::cli;
@@ -93,6 +93,8 @@ pub enum Source {
 pub struct StateMachine<'a> {
     pub line: String,
     pub raw_line: String,
+    /// Whether the input line ended with \r\n. The \r is not in `line` or `raw_line`.
+    pub line_ends_with_cr: bool,
     pub state: State,
     pub source: Source,
     pub minus_file: String,
@@ -141,6 +143,7 @@ impl<'a> StateMachine<'a> {
         Self {
             line: "".to_string(),
             raw_line: "".to_string(),
+            line_ends_with_cr: false,
             state: State::Unknown,
             source: Source::Unknown,
             minus_file: "".to_string(),
@@ -271,9 +274,14 @@ impl<'a> StateMachine<'a> {
 
     fn ingest_line(&mut self, raw_line_bytes: &[u8]) {
         self.raw_line = String::from_utf8_lossy(raw_line_bytes).into_owned();
-        // When a file has \r\n line endings, git sometimes adds ANSI escape sequences between the
-        // \r and \n, in which case byte_lines does not remove the \r. Remove it now. [EndCRLF]
+        // Remove the \r of a \r\n line ending. Then remove one more \r if only ANSI escape
+        // sequences follow it: git sometimes adds them between the \r and \n, and a line may end
+        // with \r\r\n. [EndCRLF]
         // TODO: Limit the number of characters we examine when looking for the \r?
+        self.line_ends_with_cr = self.raw_line.ends_with('\r');
+        if self.line_ends_with_cr {
+            self.raw_line.pop();
+        }
         if let Some(cr_index) = self.raw_line.rfind('\r') {
             if ansi::measure_text_width(&self.raw_line[cr_index + 1..]) == 0 {
                 self.raw_line = format!(
@@ -281,6 +289,7 @@ impl<'a> StateMachine<'a> {
                     &self.raw_line[..cr_index],
                     &self.raw_line[cr_index + 1..]
                 );
+                self.line_ends_with_cr = true;
             }
         }
         if self.config.max_line_length > 0

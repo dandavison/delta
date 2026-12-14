@@ -262,6 +262,7 @@ impl<'p> Painter<'p> {
         if self.minus_lines.is_empty() && self.plus_lines.is_empty() {
             return;
         }
+        show_changed_line_endings(&mut self.minus_lines, &mut self.plus_lines, self.config);
         paint_minus_and_plus_lines(
             MinusPlus::new(&self.minus_lines, &self.plus_lines),
             &mut self.line_numbers_data,
@@ -732,6 +733,53 @@ fn unified_line_numbers_data<'a, 'p>(
     config: &config::Config,
 ) -> Option<&'a mut LineNumbersData<'p>> {
     line_numbers_data.as_mut().filter(|_| config.line_numbers)
+}
+
+/// A removed or added line ending with \r\n arrives here with its \r (see
+/// `prepare_minus_or_plus_line`). Remove each \r, but where a removed line and the added line it
+/// is paired with differ in whether they end with \r, show the \r as a visible character on the
+/// line that has it, so that edit inference highlights it as a change. A \r is never written to
+/// the output: a terminal would move the cursor to the start of the line.
+fn show_changed_line_endings(
+    minus_lines: &mut [(String, State)],
+    plus_lines: &mut [(String, State)],
+    config: &config::Config,
+) {
+    let strip_cr = |lines: &mut [(String, State)]| -> Vec<bool> {
+        lines
+            .iter_mut()
+            .map(|(line, _)| {
+                let ends_with_cr = line.ends_with("\r\n");
+                if ends_with_cr {
+                    line.remove(line.len() - 2);
+                }
+                ends_with_cr
+            })
+            .collect()
+    };
+    let minus_ends_with_cr = strip_cr(minus_lines);
+    let plus_ends_with_cr = strip_cr(plus_lines);
+    let all_equal = minus_ends_with_cr
+        .iter()
+        .chain(&plus_ends_with_cr)
+        .all_equal();
+    if all_equal {
+        return;
+    }
+    let minus = minus_lines.to_vec();
+    let plus = plus_lines.to_vec();
+    let (_, line_alignment) = get_diff_style_sections(&MinusPlus::new(&minus, &plus), config);
+    for (minus_index, plus_index) in line_alignment {
+        let (Some(m), Some(p)) = (minus_index, plus_index) else {
+            continue;
+        };
+        let line = match (minus_ends_with_cr[m], plus_ends_with_cr[p]) {
+            (true, false) => &mut minus_lines[m].0,
+            (false, true) => &mut plus_lines[p].0,
+            _ => continue,
+        };
+        line.insert(line.len() - 1, '␍');
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
