@@ -294,14 +294,18 @@ index 1111111..2222222 100644
         let commit_regex = ["--commit-regex", r"^[0-9a-f]{7,} "];
         let default = make_config_from_args(&[]);
         let with_commit_regex = make_config_from_args(&commit_regex);
-        assert_eq!(
-            run_delta(blame, &with_commit_regex),
-            run_delta(blame, &default)
-        );
-        assert_eq!(
-            visible_metadata_records(blame, &commit_regex),
-            visible_metadata_records(blame, &[])
-        );
+        // The regex matches from the second line, after the boundary commit, or
+        // from the first.
+        for input in [blame, blame.split_once('\n').unwrap().1] {
+            assert_eq!(
+                run_delta(input, &with_commit_regex),
+                run_delta(input, &default)
+            );
+            assert_eq!(
+                visible_metadata_records(input, &commit_regex),
+                visible_metadata_records(input, &[])
+            );
+        }
     }
 
     #[test]
