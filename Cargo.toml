@@ -27,8 +27,6 @@ bat = { version = "0.26.0", default-features = false, features = [
 bitflags = "2.2.1"
 box_drawing = "0.1.2"
 bytelines = { version = "2.5.0", default-features = false }
-chrono = "0.4.26"
-chrono-humanize = "0.2.2"
 clap_complete = "4.4.4"
 clap = { version = "4.3.14", features = [
     "derive",
@@ -43,6 +41,7 @@ dirs = "6.0.0"
 git2 = { version = "0.20.0", default-features = false, features = [] }
 grep-cli = "0.1.8"
 itertools = "0.10.5"
+jiff = { version = "1", default-features = false, features = ["std"] }
 lazy_static = "1.4"
 log = { version = "0.4", optional = true }
 palette = "0.7.2"
