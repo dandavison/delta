@@ -36,16 +36,18 @@ The TUI shows a stack of views. The first is the one you started in: `git log`, 
 
 So from `git log` you can go `right` into a commit, `right` into a folded file, `enter` into your editor at a line, and then `left` back out to the log.
 
+A patch opens with its files folded, one row each, which `tab` or `right` unfolds. `start-folded = false` opens them unfolded, and `start-folded = auto` folds only `git log -p` and a patch of more than one file that does not fit on the screen.
+
 Other basics: `j` / `k` move by line and `ctrl+down` / `ctrl+up` by file, hunk or commit; `tab` folds; `s` stages and `u` unstages; `q` goes back, and quits from the first view. `?` lists the keys that apply to the row under the cursor.
 
 ## Configuration
 
-The TUI is configured in git config, beside delta's own options: in your `[delta]` section, or in a `[delta "feature"]` section of your own. For example, to open every diff as a list of its files, one row each, which `tab` or `right` unfolds, and to fold each file to the row of delta's file header with its name rather than to its `git diff --stat` row:
+The TUI is configured in git config, beside delta's own options: in your `[delta]` section, or in a `[delta "feature"]` section of your own. For example, to fold a patch only when it does not fit on the screen, and to fold each file to the row of delta's file header with its name rather than to its `git diff --stat` row:
 
 ```gitconfig
 [delta]
-    # Open every patch with its files folded.
-    start-folded = true
+    # Fold a patch of more than one file that does not fit on the screen.
+    start-folded = auto
     # Fold each file to delta's row with its name.
     file-folded-style = file-style
 ```
@@ -84,8 +86,6 @@ A fuller config, with ideas for making the TUI look nice. Each part is explained
     log-args = --date=relative
     log-args = --pretty=commit-format
     show-args = --pretty=commit-format-full
-    # Open every patch with its files folded.
-    start-folded = true
     # A view of your own; use H to bind features, views, and commands to keys.
     view = ignore-whitespace {command} -w
 
@@ -493,7 +493,7 @@ In git config, the TUI's settings are options in delta's config that delta itsel
 [delta]
     features = tui
 [delta "tui"]
-    start-folded = true
+    start-folded = auto
     file-folded-style = file-style
 ```
 
@@ -542,7 +542,7 @@ Values below are the defaults except where marked as an example.
     hide = vendor
     # Open a patch with its files folded: true, false, or auto, which folds a
     # patch of more than one file that does not fit on the screen, and git log -p.
-    start-folded = auto
+    start-folded = true
     # The row a folded file shows: diffstat, its `git diff --stat` row, or
     # file-style, the row of delta's file header with its name.
     file-folded-style = diffstat
