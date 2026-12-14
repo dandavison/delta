@@ -116,7 +116,7 @@ A binding is rebound in the TUI config by the name in the last column, e.g. `bin
 | `ctrl+j` / `ctrl+k`, `ctrl+down` / `ctrl+up` | down / up, stopping only at file headers, hunk headers and commits | `root.move_down` / `root.move_up` |
 | `alt+j` / `alt+k`, `alt+down` / `alt+up` | next / previous section at the same level | `root.move_next_section` / `root.move_prev_section` |
 | `alt+h`, `alt+left` | the file or commit containing the cursor | `root.move_parent_section` |
-| `space` / `backspace`, `pagedown` / `pageup` | page down / up | `root.full_page_down` / `root.full_page_up` |
+| `space`, `pagedown` / `pageup` | page down / up | `root.full_page_down` / `root.full_page_up` |
 | `ctrl+d` / `ctrl+u` | half page down / up | `root.half_page_down` / `root.half_page_up` |
 | `g g` / `G` | top / bottom | `root.move_top` / `root.move_bottom` |
 | `ctrl+e` / `ctrl+y` | scroll down / up without moving the cursor | `root.scroll_view_down` / `root.scroll_view_up` |
@@ -164,7 +164,7 @@ These run the git command again and render the view again.
 | key | action | binding |
 |---|---|---|
 | `:` | edit the git command | `root.edit_git_command` |
-| `d` | hide the file under the cursor | `root.hide_file` |
+| `backspace` | hide the file under the cursor | `root.hide_file` |
 | `&` | set which files to show | `root.file_patterns` |
 | `U` | set the diff context | `root.diff_context` |
 | `+` / `-` | wider / narrower diff context | `root.wider_diff_context` / `root.narrower_diff_context` |
@@ -190,6 +190,7 @@ These run the git command again and render the view again.
 | key | action | binding |
 |---|---|---|
 | `y` | copy the commit's hash | `root.copy_hash` |
+| `d` | diff from the commit under the cursor to `HEAD` | `root.diff_to_head` |
 | `Y` | list branches and tags | `root.show_refs` |
 | `B` | blame the file of the diff line under the cursor | `root.blame` |
 | `h` `?` | help | `root.help_menu` |
@@ -270,7 +271,7 @@ You can write comment threads on the lines of a diff or a file. Use them to revi
 | `K` | delete the comment | `root.discard` |
 | `@` | send a message to a coding agent | `root.message_agent` |
 
-In the comment box, `enter` or `ctrl+s` saves, `shift+enter` or `ctrl+j` starts a new line, `ctrl+z` and `ctrl+shift+z` undo and redo, and `esc` closes the box, asking first if you have changed the text. Inside tmux, `shift+enter` works only with tmux's `extended-keys` option on. Comments are rendered as markdown. `up` and `down` move through a thread one comment at a time.
+In the comment box, `enter` or `ctrl+s` saves, `@@` saves and asks a coding agent to respond (see [Coding agents](#coding-agents)), `shift+enter` or `ctrl+j` starts a new line, `ctrl+z` and `ctrl+shift+z` undo and redo, and `esc` closes the box, asking first if you have changed the text. Inside tmux, `shift+enter` works only with tmux's `extended-keys` option on. Comments are rendered as markdown. `up` and `down` move through a thread one comment at a time.
 
 A thread stays on its line when the code changes. If the line is edited, the thread is marked as having a changed line. If the line is deleted, the thread is marked outdated.
 
@@ -301,6 +302,8 @@ delta does not start coding agents. You run an agent yourself, for example in an
 1. Give the agent the instructions printed by `delta --agent-instructions`, for example as a skill.
 2. Ask the agent to listen for messages from delta. It runs `delta tui threads listen`, which waits for a message. The agent listens to the worktree or directory it runs in; if the TUI is in another one, tell the agent which.
 3. In the TUI, press `@` on a thread, or anywhere else to send a message about the whole review or file, and type your message. The agent's progress and its reply appear in the thread. The thread's border pulses until the agent replies.
+
+The quickest way to ask an agent about a line is to write your comment and finish it by typing `@@`: this saves the comment and asks the agent to respond to it, in one step. A pasted `@@` is text.
 
 `@<name>` in a message sends it only to the agent that listens with `--agent <name>`. Typing `/` in the empty `@` prompt lists prompts to send: `walkthrough`, `review`, and prompts of your own. In a prompt, `{range}` is replaced with the review's commit range. A prompt starting with `@` is read from that file:
 
@@ -335,15 +338,13 @@ By default, each thread is drawn in a box, in a light or a dark theme for delta'
 `H` lists these, `plus-minus-markers` (which keeps the `+`/`-` at the start of each line, for copying a diff as a patch; delta calls it `keep-plus-minus-markers`), and every feature defined in your git config as `[delta "name"]` (see TUI config), in a column beside your shell commands and views. The keys for using the list are under Keys; a key you give a feature there is saved in git config. Or set them yourself:
 
 ```gitconfig
-# These are the defaults. Keys set here replace all of them.
 [delta]
-    feature-key = side-by-side S
-    feature-key = line-numbers L
-    feature-key = difftastic *
-    feature-key = render-markdown #
+    feature-key = side-by-side e
+    feature-key = line-numbers none
+    feature-key = my-command ctrl+p
 ```
 
-A feature key is a character, or a key with modifiers written as bindings write keys, such as `ctrl+p`. A feature key replaces any default binding of the same key. If a binding you set with `bind` uses the same key, or a key sequence that starts with it, the TUI shows an error and leaves out the feature key.
+A feature key set here is used in place of that feature's default key; the other defaults stay. `none` removes a feature's default key. Giving a feature a key that another feature has by default takes it from that feature. A feature key is a character, or a key with modifiers written as bindings write keys, such as `ctrl+p`. A feature key replaces any default binding of the same key. If a binding you set with `bind` uses the same key, or a key sequence that starts with it, the feature key is left out; the TUI shows an error if you set the feature key yourself.
 
 ## Color themes
 
