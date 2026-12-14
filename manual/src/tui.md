@@ -20,11 +20,12 @@ In git config:
     diff = delta tui
     show = delta tui
     log = delta tui
+    status = delta tui
 [sequence]
     editor = delta tui sequence-editor
 ```
 
-With this, `git diff`, `git show`, `git log` and `git rebase -i` open in the TUI. `delta tui` on its own opens the status view.
+With this, `git diff`, `git show`, `git log` and `git rebase -i` open in the TUI, and `git status` opens its status view. `delta tui` on its own also opens the status view.
 
 ## Getting around
 
@@ -224,7 +225,7 @@ A menu opens with its key, lists what is in it, and closes with `q`, `esc` or `l
 
 ### Interactive rebase list
 
-With `sequence.editor` set as in Setup, `git rebase -i` opens its instruction list in the TUI. `r i` and `delta tui rebase <upstream>` open it directly; `r i` with no commit under the cursor opens the log to choose one. Commits are listed newest first, as in the log.
+With `sequence.editor` set as in Setup, `git rebase -i` opens its instruction list in the TUI. `r i` and `delta tui rebase <upstream>` open it directly; `r i` with no commit under the cursor opens the log to choose one. Commits are listed newest first, each drawn as the log draws it, with its action in front. Every action but pick is bold red, as each rewrites history.
 
 | key | action | binding |
 |---|---|---|
@@ -325,7 +326,7 @@ A repository's comments are stored in a SQLite database at `<git dir>/delta/delt
 
 ### Comment styles
 
-Comments are drawn with these delta options, which can be set in `[delta]` or in a feature: `comment-style`, `comment-author-style`, `comment-timestamp-style`, `comment-timestamp-format`, `comment-count-style`, `comment-decoration-style`, `comment-link-style`, `comment-editor-style`, `comment-editor-decoration-style`, `comment-draft-style`, `comment-pending-style`, `comment-submitted-style`, `comment-local-only-style`, `comment-pulse-style` and `comment-pulse-timeout` (seconds). `delta tui --show-config` lists them with their values.
+By default, each thread is drawn in a box, in a light or a dark theme for delta's light or dark mode. Comments are drawn with these delta options, which can be set in `[delta]` or in a feature: `comment-style`, `comment-author-style`, `comment-timestamp-style`, `comment-timestamp-format`, `comment-count-style`, `comment-decoration-style`, `comment-link-style`, `comment-editor-style`, `comment-editor-decoration-style`, `comment-draft-style`, `comment-pending-style`, `comment-submitted-style`, `comment-local-only-style`, `comment-pulse-style` and `comment-pulse-timeout` (seconds). `delta tui --show-config` lists them with their values.
 
 ## delta features
 
@@ -417,7 +418,7 @@ The key opens the view on top of the one it is pressed on, as `right` opens a co
 
 In a log, the cursor stops on each commit and `right` opens it. To do this, the TUI needs to find the first line of each commit. No configuration is needed if that line starts with `commit <hash>` or with the hash. This is true of git's built-in formats except `email`, with or without `--oneline` and `--graph`, and of a format of your own that starts with `%h` or `%H`.
 
-If you use a format of your own whose first line starts with something else, `right` on a commit shows "No commit to open". Set `commit-regex` to a regular expression that matches the first line of each commit and no other line. The TUI takes the first word after the match as the commit hash. For example, for a format whose first line is `▸ <hash> …`:
+If you use a format of your own whose first line starts with something else, the log opens with an error saying that no commits were found. Set `commit-regex` to a regular expression that matches the first line of each commit and no other line. The TUI takes the first word after the match as the commit hash. For example, for a format whose first line is `▸ <hash> …`:
 
 ```gitconfig
 [pretty]
