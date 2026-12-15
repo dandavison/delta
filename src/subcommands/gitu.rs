@@ -116,16 +116,11 @@ fn run(args: &Args) -> Res<i32> {
     let env = crate::env::DeltaEnv::init();
     let opt = delta_options(&env, GitConfig::try_create(&env));
     tell_gitu_about_delta(&mut config, &opt);
-    // The deltas gitu runs write to pipes, and in-process option helpers run while gitu owns the
-    // terminal, so neither may ask the terminal its background; this one asked above (unless git
-    // config sets light or dark) before gitu took over, and records the result (or "" if none) so
-    // later reads never re-query.
-    let mode = match opt.computed.terminal_color_mode {
-        Some(crate::color::ColorMode::Dark) => "dark",
-        Some(crate::color::ColorMode::Light) => "light",
-        None => "",
-    };
-    env::set_var(crate::env::DELTA_TERMINAL_COLOR_MODE, mode);
+    // The deltas gitu runs, and in-process option helpers that run while gitu owns the terminal,
+    // must not ask the terminal its background.
+    if let Some(mode) = crate::options::theme::terminal_color_mode_for_child_deltas(&opt) {
+        env::set_var(crate::env::DELTA_TERMINAL_COLOR_MODE, mode);
+    }
     let config = Arc::new(config);
 
     panic::set_hook(Box::new(move |panic_info| {
