@@ -48,7 +48,7 @@ log = { version = "0.4", optional = true }
 palette = "0.7.2"
 pathdiff = "0.2.1"
 pulldown-cmark = { version = "0.12.1", default-features = false, optional = true }
-delta-mdcat = { version = "0.1.0", default-features = false, features = ["regex-onig"], optional = true }
+delta-mdcat = { version = "0.1.2", default-features = false, features = ["regex-onig"], optional = true }
 regex = "1.7.1"
 rgi = { version = "0.1.2", optional = true }
 serde_json = "1.0.96"
