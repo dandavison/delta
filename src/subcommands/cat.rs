@@ -46,6 +46,19 @@ pub struct CatArgs {
     #[arg(long = "color", value_name = "WHEN", value_enum, default_value_t = ColorWhen::Auto)]
     pub color: ColorWhen,
 
+    /// Render a markdown file, rather than syntax-highlighting its source. On by default, unless
+    /// the features contain -render-markdown. Markdown is rendered only with color, and not with
+    /// --lines or --highlight-lines.
+    #[arg(
+        long = "render-markdown",
+        action = clap::ArgAction::Set,
+        num_args(0..=1),
+        require_equals(true),
+        default_missing_value("true"),
+        value_name = "BOOL"
+    )]
+    pub render_markdown: Option<bool>,
+
     /// Files to display (reads stdin when empty or "-").
     pub files: Vec<PathBuf>,
 }
