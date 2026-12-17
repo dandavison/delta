@@ -145,9 +145,12 @@ pub fn set_options(
     }
     theme::set_color_mode(opt);
     let mode = Some(opt.computed.color_mode).filter(|mode| {
-        git_config
-            .as_ref()
-            .is_some_and(|git_config| git_config.has_feature(mode_feature_name(*mode)))
+        git_config.as_ref().is_some_and(|git_config| {
+            git_config.has_feature(mode_feature_name(*mode))
+                || git_config
+                    .get::<String>(&format!("delta.{}-features", mode_feature_name(*mode)))
+                    .is_some()
+        })
     });
     if mode.is_some() {
         opt.features = features_arg;
@@ -807,7 +810,11 @@ fn collect_user_descendants<'a>(
         if !visited.insert(cur.clone()) {
             continue;
         }
-        if let Some(children) = git_config.get::<String>(&format!("delta.{cur}.features")) {
+        let mut child_lists = vec![git_config.get::<String>(&format!("delta.{cur}.features"))];
+        if matches!(cur.as_str(), "dark" | "light") {
+            child_lists.push(git_config.get::<String>(&format!("delta.{cur}-features")));
+        }
+        for children in child_lists.into_iter().flatten() {
             for child in split_feature_string(&children) {
                 if active_features.iter().any(|f| f == child)
                     && descendants.insert(child.to_owned())
@@ -946,6 +953,24 @@ fn gather_features_recursively(
                 opt,
                 Some(git_config),
             );
+        }
+    }
+    // `dark-features` / `light-features` in [delta] list features for that mode, as
+    // `features` in [delta "dark"] / [delta "light"] does.
+    if matches!(feature, "dark" | "light") {
+        if let Some(child_features) = git_config.get::<String>(&format!("delta.{feature}-features"))
+        {
+            for child_feature in split_feature_string(&child_features) {
+                gather_features_recursively(
+                    child_feature,
+                    Origin::User,
+                    features,
+                    named,
+                    builtin_features,
+                    opt,
+                    Some(git_config),
+                );
+            }
         }
     }
     gather_builtin_features_from_flags_in_gitconfig(

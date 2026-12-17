@@ -31,4 +31,12 @@ To use different settings or themes on dark and light backgrounds, put them in `
     features = hoopoe
 ```
 
+Equivalently, list the features for each mode in the `[delta]` section itself with `dark-features` and `light-features`:
+
+```gitconfig
+[delta]
+    dark-features = collared-trogon
+    light-features = hoopoe
+```
+
 Delta decides whether the background is dark or light from `dark` or `light` in your config or on the command line, else from your terminal's background, else from your `syntax-theme`, else dark. Neither `[delta "dark"]` nor `[delta "light"]` (nor any feature it lists) can change that decision, even if it sets `dark`, `light`, or a `syntax-theme` for the other mode. Options directly in the active mode section rank above `[delta]` and builtin feature sections, and below the command line. `--features`, or `DELTA_FEATURES` without a leading `+`, replaces it, as it replaces `features`. Any delta option or feature can go in these sections, not only a theme.
