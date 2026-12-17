@@ -314,10 +314,21 @@ pub fn log_commit_regex() -> &'static Regex {
     })
 }
 
-/// The commit hash on a commit-header line, found with `--commit-regex` or, if
-/// that finds none, with `log_commit_regex`.
+/// The first line of each stash in `git stash list`, which is `git log -g
+/// --format="%gd: %gs"`. Its hash, if any, is that of the commit the stash was
+/// made on, so the stash is named by its reflog selector instead.
+pub fn stash_list_regex() -> &'static Regex {
+    static REGEX: OnceLock<Regex> = OnceLock::new();
+    REGEX.get_or_init(|| Regex::new(r"^(?<commit>stash@\{[^}]+\}): ").unwrap())
+}
+
+/// The commit on a commit-header line: the hash found with `--commit-regex`
+/// or, if that finds none, with `log_commit_regex`, or else the stash a `git
+/// stash list` line names.
 pub fn commit_id<'a>(commit_regex: &Regex, line: &'a str) -> Option<&'a str> {
-    hash_located_by(commit_regex, line).or_else(|| hash_located_by(log_commit_regex(), line))
+    hash_located_by(commit_regex, line)
+        .or_else(|| hash_located_by(log_commit_regex(), line))
+        .or_else(|| Some(stash_list_regex().captures(line)?.name("commit")?.as_str()))
 }
 
 /// What the regex's group named `commit` matched or, if it has none, the first
