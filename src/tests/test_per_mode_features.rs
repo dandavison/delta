@@ -23,6 +23,15 @@ const PER_MODE: &str = r#"
 "#;
 
 fn options(args: &[&str], delta_features: Option<&str>, git_config: &str) -> cli::Opt {
+    options_with_bat_theme(args, delta_features, git_config, None)
+}
+
+fn options_with_bat_theme(
+    args: &[&str],
+    delta_features: Option<&str>,
+    git_config: &str,
+    bat_theme: Option<&str>,
+) -> cli::Opt {
     use std::sync::atomic::{AtomicUsize, Ordering};
     static N: AtomicUsize = AtomicUsize::new(0);
     let path = std::env::temp_dir().join(format!(
@@ -34,6 +43,7 @@ fn options(args: &[&str], delta_features: Option<&str>, git_config: &str) -> cli
     let opt = integration_test_utils::make_options_from_args_and_git_config_with_custom_env(
         DeltaEnv {
             features: delta_features.map(str::to_string),
+            bat_theme: bat_theme.map(str::to_string),
             ..DeltaEnv::default()
         },
         args,
@@ -367,4 +377,29 @@ fn a_builtin_feature_can_be_enabled_in_a_mode_section() {
     let via_flag = "[delta \"dark\"]\n    side-by-side = true\n";
     assert!(options(&["--dark"], None, via_flag).computed.side_by_side);
     assert!(!options(&["--light"], None, via_flag).computed.side_by_side);
+}
+
+/// `dark-features` / `light-features` in [delta] list features for that mode only, like
+/// `features` in [delta "dark"] / [delta "light"], and a theme they select overrides
+/// $BAT_THEME just as one selected by `features` does.
+#[test]
+fn dark_and_light_features_apply_only_in_their_mode_and_override_bat_theme() {
+    let git_config = r#"
+[delta]
+    dark-features = my-dark
+    light-features = my-light
+[delta "my-dark"]
+    plus-style = my-dark
+    syntax-theme = Nord
+[delta "my-light"]
+    plus-style = my-light
+    syntax-theme = GitHub
+"#;
+    let dark_opt = options_with_bat_theme(&["--dark"], None, git_config, Some("foo"));
+    assert_eq!(dark_opt.plus_style, "my-dark");
+    assert_eq!(dark_opt.syntax_theme.as_deref(), Some("Nord"));
+
+    let light_opt = options_with_bat_theme(&["--light"], None, git_config, Some("foo"));
+    assert_eq!(light_opt.plus_style, "my-light");
+    assert_eq!(light_opt.syntax_theme.as_deref(), Some("GitHub"));
 }
