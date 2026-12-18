@@ -10,9 +10,10 @@ impl StateMachine<'_> {
     pub fn handle_commit_meta_header_line(&mut self) -> std::io::Result<bool> {
         // `commit-regex` chooses the lines drawn in `commit-style`. For a host
         // asking for records, the first line of each commit in a `git log` with
-        // or without `--oneline` and `--graph` also starts a commit, passed
-        // through undrawn with its record. A line of `git blame` output starts
-        // with a hash too, but is never a commit header.
+        // or without `--oneline` and `--graph`, or of each stash in `git stash
+        // list`, also starts a commit, passed through undrawn with its record.
+        // A line of `git blame` output starts with a hash too, but is never a
+        // commit header.
         let styled = self.config.commit_regex.is_match(&self.line);
         if !styled && !self.is_unstyled_log_commit_line() {
             return Ok(false);
