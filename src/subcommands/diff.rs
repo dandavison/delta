@@ -47,7 +47,7 @@ pub fn build_diff_cmd(
         {
             (
                 SubCmdKind::GitDiff,
-                vec!["git", "diff", "--no-index", "--color"],
+                vec!["git", "diff", "--no-index", "--no-ext-diff", "--color"],
             )
         }
         _ => (
@@ -150,8 +150,17 @@ mod main_tests {
     use std::io::Cursor;
 
     use super::diff_args_set_unified_context;
+    use std::path::Path;
 
     use rstest::rstest;
+
+    #[test]
+    fn test_diff_cmd_ignores_external_diff_config() {
+        let config = crate::tests::integration_test_utils::make_config_from_args(&["/etc/passwd"]);
+        let cmd = super::build_diff_cmd(Path::new("/dev/null"), Path::new("/etc/passwd"), &config)
+            .unwrap();
+        assert!(cmd.args.iter().any(|arg| arg == "--no-ext-diff"));
+    }
 
     #[rstest]
     #[case(&["-u"], true)]
