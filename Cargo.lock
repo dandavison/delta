@@ -243,12 +243,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7f30e7476521f6f8af1a1c4c0b8cc94f0bee37d91763d0ca2665f299b6cd8aec"
 
 [[package]]
-name = "bytelines"
-version = "2.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1297656b3c221f5251560da47ce530d981345d3dabe822067c18ecb36e67aacb"
-
-[[package]]
 name = "bytemuck"
 version = "1.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1062,7 +1056,6 @@ dependencies = [
  "bat",
  "bitflags",
  "box_drawing",
- "bytelines",
  "chrono",
  "chrono-humanize",
  "clap",

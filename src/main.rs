@@ -28,8 +28,6 @@ use std::ffi::{OsStr, OsString};
 use std::io::{self, BufRead, Cursor, ErrorKind, IsTerminal, Write};
 use std::process::{self, Command, Stdio};
 
-use bytelines::ByteLinesReader;
-
 use crate::cli::Call;
 use crate::config::delta_unreachable;
 use crate::delta::delta;
@@ -250,7 +248,7 @@ pub fn run_app(
             };
         }
         RunAction::File(reader) => {
-            let res = delta(reader.byte_lines(), &mut writer, &config);
+            let res = delta(reader, &mut writer, &config);
             if let Err(error) = res {
                 match error.kind() {
                     ErrorKind::BrokenPipe => return Ok(0),
@@ -279,7 +277,7 @@ pub fn run_app(
             return Ok(config.error_exit_code);
         }
 
-        let res = delta(io::stdin().lock().byte_lines(), &mut writer, &config);
+        let res = delta(io::stdin().lock(), &mut writer, &config);
 
         if let Err(error) = res {
             match error.kind() {
@@ -325,7 +323,7 @@ pub fn run_app(
             .unwrap_or_else(|| panic!("Failed to open stdout"));
         let cmd_stdout_buf = io::BufReader::new(cmd_stdout);
 
-        let res = delta(cmd_stdout_buf.byte_lines(), &mut writer, &config);
+        let res = delta(cmd_stdout_buf, &mut writer, &config);
 
         if let Err(error) = res {
             let _ = cmd.wait(); // for clippy::zombie_processes

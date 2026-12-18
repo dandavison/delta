@@ -922,6 +922,26 @@ pub mod tests {
     }
 
     #[test]
+    fn test_side_by_side_hunk_with_crlf_empty_unchanged_line() {
+        // The empty unchanged line has lost its leading space, and has a CRLF line ending.
+        let input = "\
+diff --git a/a.txt b/a.txt
+index 1111111..2222222 100644
+--- a/a.txt
++++ b/a.txt
+@@ -1,2 +1,2 @@
+\r
+-two\r
++TWO\r
+";
+        let side_by_side =
+            DeltaTest::with_args(&["--side-by-side", "--width", "40"]).with_input(input);
+        DeltaTest::with_args(&["--side-by-side=hunk", "--width", "40"])
+            .with_input(input)
+            .expect(&format!("\n{}", side_by_side.output));
+    }
+
+    #[test]
     fn test_side_by_side_hunk_with_min_width_wider_than_terminal_is_unified() {
         let unified = DeltaTest::with_args(&["--side-by-side=99999", "--width", "40"])
             .with_input(MIXED_ADDED_AND_NEW_FILE_DIFF);

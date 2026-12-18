@@ -127,6 +127,8 @@ pub struct Config {
     pub plus_file: Option<PathBuf>,
     pub plus_non_emph_style: Style,
     pub plus_style: Style,
+    /// With --raw, delta keeps the CR of CR LF line endings in its output.
+    pub raw: bool,
     pub relative_paths: bool,
     pub show_themes: bool,
     pub side_by_side_data: side_by_side::SideBySideData,
@@ -432,6 +434,7 @@ impl From<cli::Opt> for Config {
             plus_style: styles["plus-style"],
             git_minus_style: styles["git-minus-style"],
             git_plus_style: styles["git-plus-style"],
+            raw: opt.raw,
             relative_paths: opt.relative_paths,
             show_themes: opt.show_themes,
             side_by_side: opt.computed.side_by_side && !handlers::hunk::is_word_diff(),
