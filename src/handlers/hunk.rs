@@ -2,13 +2,13 @@ use std::cmp::min;
 
 use lazy_static::lazy_static;
 
-use crate::cli;
 use crate::config::{delta_unreachable, Config};
 use crate::delta::{DiffType, InMergeConflict, MergeParents, State, StateMachine};
 use crate::paint::{prepare, prepare_raw_line};
 use crate::style;
 use crate::utils::process::{self, CallingProcess};
 use crate::utils::tabs;
+use crate::{ansi, cli};
 
 // HACK: WordDiff should probably be a distinct top-level line state
 pub fn is_word_diff() -> bool {
@@ -50,6 +50,15 @@ impl StateMachine<'_> {
                 | State::HunkMinus(_, _)
                 | State::HunkPlus(_, _)
         )
+    }
+
+    pub fn is_colored_word_diff_hunk_line(&self) -> bool {
+        is_word_diff()
+            && self.test_hunk_line()
+            && ansi::string_starts_with_ansi_style_sequence(&self.raw_line)
+            && [self.config.git_minus_style, self.config.git_plus_style]
+                .iter()
+                .any(|style| style.is_applied_to(&self.raw_line))
     }
 
     /// Handle a hunk line, i.e. a minus line, a plus line, or an unchanged line.
@@ -452,6 +461,34 @@ Custom signature\n\n";
     (red)aaa(green)bbb(normal)
 ",
                 );
+        }
+
+        #[test]
+        fn test_color_words_preserves_colored_patch_content() {
+            let input = concat!(
+                "\x1b[1mdiff --git a/outer.patch b/outer.patch\x1b[m\n",
+                "\x1b[1m--- /dev/null\x1b[m\n",
+                "\x1b[1m+++ b/outer.patch\x1b[m\n",
+                "\x1b[36m@@ -0,0 +1,4 @@\x1b[m\n",
+                "\x1b[32mdiff --git a/inner b/inner\x1b[m\n",
+                "\x1b[32m--- a/inner\x1b[m\n",
+                "\x1b[32m+++ b/inner\x1b[m\n",
+                "\x1b[32m@@ -1 +1 @@\x1b[m\n",
+                "\x1b[1mdiff --git a/second b/second\x1b[m\n",
+                "\x1b[1m--- a/second\x1b[m\n",
+                "\x1b[1m+++ b/second\x1b[m\n",
+                "\x1b[36m@@ -1 +1 @@\x1b[m\n",
+                "\x1b[31mold\x1b[m\x1b[32mnew\x1b[m\n",
+            );
+
+            DeltaTest::with_args(&[])
+                .with_calling_process("git diff --color-words")
+                .with_input(input)
+                .expect_contains("diff --git a/inner b/inner")
+                .expect_contains("--- a/inner")
+                .expect_contains("+++ b/inner")
+                .expect_contains("@@ -1 +1 @@")
+                .expect_contains("\nsecond\n");
         }
 
         #[test]

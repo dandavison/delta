@@ -225,6 +225,11 @@ impl<'a> StateMachine<'a> {
             self.release_held_header_rows()?;
         }
 
+        if self.is_colored_word_diff_hunk_line() {
+            self.handle_hunk_line()?;
+            return Ok(());
+        }
+
         // Every method named handle_* must return std::io::Result<bool>.
         // The bool indicates whether the line has been handled by that
         // method (in which case no subsequent handlers are permitted to
