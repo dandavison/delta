@@ -292,15 +292,16 @@ impl<'p> Painter<'p> {
     }
 
     /// The buffered lines end in "\r\n" or "\n". With --raw, keep the line endings as they are.
-    /// Otherwise, if the subhunk's lines do not all have the same line ending, show that: when the
-    /// whole subhunk is in the buffers, by showing each CR as '␍', and otherwise by one note line
-    /// before the first painted added lines (side-by-side, before the row that contains them).
-    /// Then remove the CRs.
+    /// Otherwise remove the CRs, and show where the line endings of removed lines differ from
+    /// those of added lines: when the whole subhunk is in the buffers, by showing '␍' on each line
+    /// whose line ending differs from that of the line it is paired with, and otherwise by one note
+    /// line before the first painted added lines (side-by-side, before the row that contains them).
     ///
     /// The note does not say which lines have which line ending, and it describes the added lines
     /// painted so far: it is wrong if later added lines have a line ending that earlier ones did
     /// not. With --color-only, which must emit one line per input line, there is no note, so a
-    /// subhunk longer than the buffers does not show line endings.
+    /// subhunk longer than the buffers does not show line endings. A removed or added line that is
+    /// not paired with another line shows no '␍'.
     fn show_line_endings(&mut self, subhunk_ends: bool) {
         if self.config.raw {
             return;
@@ -308,10 +309,12 @@ impl<'p> Painter<'p> {
         let endings = &mut self.subhunk_line_endings;
         endings.minus.add(&self.minus_lines);
         endings.plus.add(&self.plus_lines);
-        let mixed = endings.are_mixed();
-        let show_crs = mixed && subhunk_ends && !endings.partly_painted;
-        if mixed
-            && !show_crs
+        // A subhunk of a file with both line endings can have both on each side without any
+        // line ending having changed.
+        let differ = endings.minus != endings.plus;
+        let whole_subhunk = subhunk_ends && !endings.partly_painted;
+        if differ
+            && !whole_subhunk
             && !endings.noted
             && endings.minus.any()
             && !self.plus_lines.is_empty()
@@ -331,16 +334,40 @@ impl<'p> Painter<'p> {
                 self.minus_no_newline_marker = Some(marker + &note);
             }
         }
-        let cr_replacement = if show_crs { "␍\n" } else { "\n" };
-        for (line, _) in self
-            .minus_lines
-            .iter_mut()
-            .chain(self.plus_lines.iter_mut())
-        {
-            if line.ends_with("\r\n") {
-                line.truncate(line.len() - 2);
-                line.push_str(cr_replacement);
-            }
+        let strip_crs = |lines: &mut [(String, State)]| -> Vec<bool> {
+            lines
+                .iter_mut()
+                .map(|(line, _)| {
+                    let ends_with_cr = line.ends_with("\r\n");
+                    if ends_with_cr {
+                        line.remove(line.len() - 2);
+                    }
+                    ends_with_cr
+                })
+                .collect()
+        };
+        let minus_ends_with_cr = strip_crs(&mut self.minus_lines);
+        let plus_ends_with_cr = strip_crs(&mut self.plus_lines);
+        if !(endings.are_mixed() && whole_subhunk) {
+            return;
+        }
+        // Pair the lines as they will be painted, without their CRs, and show '␍' where the lines
+        // of a pair differ. This pairs the lines a second time, but only in a subhunk that has
+        // both line endings.
+        let minus = self.minus_lines.clone();
+        let plus = self.plus_lines.clone();
+        let (_, line_alignment) =
+            get_diff_style_sections(&MinusPlus::new(&minus, &plus), self.config);
+        for (minus_index, plus_index) in line_alignment {
+            let (Some(m), Some(p)) = (minus_index, plus_index) else {
+                continue;
+            };
+            let line = match (minus_ends_with_cr[m], plus_ends_with_cr[p]) {
+                (true, false) => &mut self.minus_lines[m].0,
+                (false, true) => &mut self.plus_lines[p].0,
+                _ => continue,
+            };
+            line.insert(line.len() - 1, '␍');
         }
     }
 
@@ -767,10 +794,6 @@ impl<'p> Painter<'p> {
     }
 }
 
-/// Remove initial -/+ character, expand tabs as spaces, and terminate with newline.
-// Terminating with newline character is necessary for many of the sublime syntax definitions to
-// highlight correctly.
-// See https://docs.rs/syntect/3.2.0/syntect/parsing/struct.SyntaxSetBuilder.html#method.add_from_folder
 /// The line endings of the removed and added lines of the subhunk being painted. A subhunk longer
 /// than the line buffers is painted in parts, so this is kept from one part to the next.
 #[derive(Default)]
@@ -789,7 +812,7 @@ impl SubhunkLineEndings {
     }
 }
 
-#[derive(Default)]
+#[derive(Default, PartialEq)]
 struct LineEndings {
     lf: bool,
     crlf: bool,
@@ -819,6 +842,10 @@ impl LineEndings {
     }
 }
 
+/// Remove initial -/+ character, expand tabs as spaces, and terminate with newline.
+// Terminating with newline character is necessary for many of the sublime syntax definitions to
+// highlight correctly.
+// See https://docs.rs/syntect/3.2.0/syntect/parsing/struct.SyntaxSetBuilder.html#method.add_from_folder
 pub fn prepare(line: &str, prefix_length: usize, config: &config::Config) -> String {
     if !line.is_empty() {
         // The prefix contains -/+/space characters, added by git. We removes them now so they

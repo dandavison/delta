@@ -274,10 +274,14 @@ impl<'a> StateMachine<'a> {
 
     fn ingest_line(&mut self, raw_line_bytes: &[u8]) {
         self.raw_line = String::from_utf8_lossy(raw_line_bytes).into_owned();
-        // Remove the CR of a CR LF line ending, recording that it was there. Git sometimes adds
-        // ANSI escape sequences between the CR and the LF. [EndCRLF]
+        // Remove the CR of a CR LF line ending, recording that it was there. Then remove one more
+        // CR if only ANSI escape sequences follow it: git sometimes adds them between the CR and
+        // the LF, and a line may end with CR CR LF. [EndCRLF]
         // TODO: Limit the number of characters we examine when looking for the \r?
-        self.line_ends_with_cr = false;
+        self.line_ends_with_cr = self.raw_line.ends_with('\r');
+        if self.line_ends_with_cr {
+            self.raw_line.pop();
+        }
         if let Some(cr_index) = self.raw_line.rfind('\r') {
             if ansi::measure_text_width(&self.raw_line[cr_index + 1..]) == 0 {
                 self.raw_line.remove(cr_index);
