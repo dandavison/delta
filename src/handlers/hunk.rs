@@ -265,7 +265,9 @@ fn new_line_state(
     let (prefix_char, prefix, in_merge_conflict) = match diff_type.clone() {
         Unified => (new_line.chars().next(), None, None),
         Combined(Number(n_parents), in_merge_conflict) => {
-            let prefix = &new_line[..min(n_parents, new_line.len())];
+            // A hunk line's prefix is ASCII, so a line whose prefix would end inside a
+            // multi-byte character is not a hunk line.
+            let prefix = new_line.get(..min(n_parents, new_line.len()))?;
             let prefix_char = match prefix.chars().find(|c| c == &'-' || c == &'+') {
                 Some(c) => Some(c),
                 None => match prefix.chars().find(|c| c != &' ') {
@@ -434,6 +436,50 @@ Custom signature\n\n";
         .expect_contains("(red)--(normal)")
         .expect_contains("(red)-- (normal)")
         .expect_raw_contains("\n-- \nCustom signature\n\n");
+    }
+
+    // `git log -p --cc --format=%s`: the subject of the next commit follows the merge commit's
+    // combined diff hunk directly, without the indentation of the default format.
+    const COMBINED_DIFF_FOLLOWED_BY_MULTIBYTE_LINE: &str = "\
+merge
+
+diff --cc f
+index 797be14,0c02ccc..db3c03a
+--- a/f
++++ b/f
+@@@ -1,3 -1,3 +1,3 @@@
+  a
+- Y
+ -X
+++Z
+  c
+✨ add Y
+";
+
+    #[test]
+    fn test_line_starting_with_multibyte_char_after_combined_diff_hunk() {
+        for args in [&[][..], &["--side-by-side"]] {
+            let output = run_delta(
+                COMBINED_DIFF_FOLLOWED_BY_MULTIBYTE_LINE,
+                &make_config_from_args(args),
+            );
+            assert!(
+                strip_ansi_codes(&output)
+                    .lines()
+                    .any(|line| line == "✨ add Y"),
+                "args: {:?}\n{}",
+                args,
+                output
+            );
+        }
+        let output = run_delta(
+            COMBINED_DIFF_FOLLOWED_BY_MULTIBYTE_LINE,
+            &make_config_from_args(&["--color-only"]),
+        );
+        assert_eq!(
+            strip_ansi_codes(&output),
+            COMBINED_DIFF_FOLLOWED_BY_MULTIBYTE_LINE
+        );
     }
 
     mod word_diff {

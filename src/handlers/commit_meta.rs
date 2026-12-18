@@ -11,9 +11,13 @@ impl StateMachine<'_> {
         // `commit-regex` chooses the lines drawn in `commit-style`. For a host
         // asking for records, the first line of each commit in a `git log` with
         // or without `--oneline` and `--graph` also starts a commit, passed
-        // through undrawn with its record.
+        // through undrawn with its record. A line of `git blame` output starts
+        // with a hash too, but is never a commit header.
         let styled = self.config.commit_regex.is_match(&self.line);
         if !styled && !self.is_unstyled_log_commit_line() {
+            return Ok(false);
+        }
+        if parse_git_blame_line(&self.line, &self.config.blame_timestamp_format).is_some() {
             return Ok(false);
         }
         let mut handled_line = false;
@@ -38,9 +42,7 @@ impl StateMachine<'_> {
     }
 
     fn is_unstyled_log_commit_line(&self) -> bool {
-        self.painter.diff_line_metadata.is_some()
-            && log_commit_regex().is_match(&self.line)
-            && parse_git_blame_line(&self.line, &self.config.blame_timestamp_format).is_none()
+        self.painter.diff_line_metadata.is_some() && log_commit_regex().is_match(&self.line)
     }
 
     fn _handle_commit_meta_header_line(&mut self) -> std::io::Result<()> {
@@ -280,6 +282,30 @@ index 1111111..2222222 100644
     fn test_no_commit_record_on_a_blame_line() {
         let blame = "ea82f2d0 (Dan Davison       2021-08-22 18:20:19 -0700 120) fn f() {}\n";
         assert!(!visible_metadata_records(blame, &[]).contains("⟦1;C;"));
+    }
+
+    #[test]
+    fn test_blame_output_is_unchanged_by_a_commit_regex_matching_its_hashes() {
+        let blame = "\
+^ea82f2d (Dan Davison 2021-08-22 18:20:19 -0700 1) fn f() {}
+1b2c3d4e (Dan Davison 2021-08-23 18:20:19 -0700 2) fn g() {}
+1b2c3d4e (Dan Davison 2021-08-23 18:20:19 -0700 3) fn h() {}
+";
+        let commit_regex = ["--commit-regex", r"^[0-9a-f]{7,} "];
+        let default = make_config_from_args(&[]);
+        let with_commit_regex = make_config_from_args(&commit_regex);
+        // The regex matches from the second line, after the boundary commit, or
+        // from the first.
+        for input in [blame, blame.split_once('\n').unwrap().1] {
+            assert_eq!(
+                run_delta(input, &with_commit_regex),
+                run_delta(input, &default)
+            );
+            assert_eq!(
+                visible_metadata_records(input, &commit_regex),
+                visible_metadata_records(input, &[])
+            );
+        }
     }
 
     #[test]

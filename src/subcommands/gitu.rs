@@ -974,7 +974,7 @@ mod tests {
 
     /// A feature holding TUI settings: a setting, a style, a command and the command's key.
     const TUI_FEATURE: &str = "[delta \"tui\"]\n\
-                               \tstart-folded = true\n\
+                               \tstart-folded = auto\n\
                                \thash-style = red\n\
                                \tcommand = hello echo hello\n\
                                \tfeature-key = hello t\n";
@@ -985,7 +985,7 @@ mod tests {
     }
 
     fn holds_the_tui_feature(config: &Config) -> bool {
-        config.general.start_folded
+        config.general.start_folded == config::StartFolded::Auto
             && is_red(&config.style.hash)
             && config.general.commands.get("hello").map(String::as_str) == Some("echo hello")
             && config
@@ -1013,7 +1013,7 @@ mod tests {
     #[test]
     fn test_the_tuis_settings_in_a_feature_not_in_force_are_not() {
         let config = tui_config_with(TUI_FEATURE, None);
-        assert!(!config.general.start_folded);
+        assert_ne!(config.general.start_folded, config::StartFolded::Auto);
         assert!(!is_red(&config.style.hash));
         assert!(config.general.commands.is_empty());
         assert!(!config

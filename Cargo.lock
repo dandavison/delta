@@ -571,9 +571,9 @@ dependencies = [
 
 [[package]]
 name = "delta-mdcat"
-version = "0.1.1"
+version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1d17d294ec75aee93e6eec70e3008af4568927f466ca92c89dbb1784bdbf6da2"
+checksum = "21e7c45255825e85cbaf6b5a4c6d6793a283dea7443224f4a85f5d4b66703134"
 dependencies = [
  "anstyle",
  "base64",
@@ -590,9 +590,9 @@ dependencies = [
 
 [[package]]
 name = "delta-tui"
-version = "0.1.38"
+version = "0.1.40"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e9723abf7e1164132e81cc477e5295ae40bf41e075494dd70d2dee223a1b9018"
+checksum = "5a54d43f3bfb317a3a2841b74259e11bf9908b1113438cb3ec66598f8900da21"
 dependencies = [
  "anstyle-parse",
  "arboard",
@@ -1047,7 +1047,7 @@ dependencies = [
 
 [[package]]
 name = "git-delta"
-version = "0.23.0"
+version = "0.24.0"
 dependencies = [
  "ansi_colours",
  "ansi_term",
