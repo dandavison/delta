@@ -166,6 +166,9 @@ impl StateMachine<'_> {
                 self.painter
                     .output_buffer
                     .push_str(&tabs::expand(&self.raw_line, &self.config.tab_cfg));
+                if self.line_ends_with_cr && self.config.raw {
+                    self.painter.output_buffer.push('\r');
+                }
                 self.painter.output_buffer.push('\n');
                 State::HunkZero(Unified, None)
             }

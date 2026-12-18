@@ -374,6 +374,7 @@ where
             }
         }
         let line = ansi::strip_ansi_codes(&String::from_utf8_lossy(&lookahead[index]));
+        let line = line.strip_suffix('\r').unwrap_or(&line);
         index += 1;
         match line.bytes().next() {
             Some(b'-') => {

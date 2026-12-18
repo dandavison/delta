@@ -639,7 +639,10 @@ index 0000001..0000002 100644
 
     #[test]
     fn test_raw_output_keeps_line_endings() {
-        let input = diff_with_changed_lines(&["a", "b\r"], &["a\r", "c\r"]);
+        let input = format!(
+            "{}not a hunk line\r\n",
+            diff_with_changed_lines(&["a", "b\r"], &["a\r", "c\r"])
+        );
         let config = integration_test_utils::make_config_from_args(&["--raw"]);
         let output = integration_test_utils::run_delta(&input, &config);
         assert_eq!(strip_ansi_codes(&output), input);
