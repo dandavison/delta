@@ -63,6 +63,15 @@ fn main() -> std::io::Result<()> {
     {
         process::exit(subcommands::gitu::main(std::env::args_os().skip(2)));
     }
+    // `delta` typed alone in a git repository opens the TUI's status screen. With input piped to it,
+    // or outside a git repository, it is the plain renderer, as always.
+    #[cfg(feature = "gitu")]
+    if std::env::args_os().len() == 1
+        && io::stdin().is_terminal()
+        && git2::Repository::open_from_env().is_ok()
+    {
+        process::exit(subcommands::gitu::main(std::iter::empty()));
+    }
     #[cfg(feature = "gitu")]
     if let Some(message) = subcommands::gitu::misplaced_tui(std::env::args_os()) {
         eprintln!("{message}");

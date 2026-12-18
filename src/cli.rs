@@ -30,7 +30,7 @@ const TERM_FALLBACK_WIDTH: usize = 79;
 #[command(
     name = "delta",
     about = "A viewer for git and diff output. \
-             `delta tui` (experimental) runs it in interactive mode.",
+             `delta tui` (experimental), or `delta` alone in a git repository, runs it in interactive mode.",
     version,
     color = ColorChoice::Always,
     // output is wrapped by delta later:

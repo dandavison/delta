@@ -1,8 +1,8 @@
 # Full --help output
 
 ```txt
-A viewer for git and diff output. `delta tui` (experimental) runs it in
-interactive mode.
+A viewer for git and diff output. `delta tui` (experimental), or `delta`
+alone in a git repository, runs it in interactive mode.
 
 Usage: delta [OPTIONS] [MINUS_FILE] [PLUS_FILE]
 
