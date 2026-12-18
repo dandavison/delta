@@ -417,6 +417,8 @@ Custom signature\n\n";
         .expect_raw_contains("\n-- \nCustom signature\n\n");
     }
 
+    // `git log -p --cc --format=%s`: the subject of the next commit follows the merge commit's
+    // combined diff hunk directly, without the indentation of the default format.
     const COMBINED_DIFF_FOLLOWED_BY_MULTIBYTE_LINE: &str = "\
 merge
 
