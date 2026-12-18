@@ -3,19 +3,16 @@ use std::borrow::Cow;
 use super::draw;
 use crate::delta::{State, StateMachine};
 use crate::features;
-use crate::features::diff_line_metadata::{
-    commit_id, log_commit_regex, stash_list_regex, write_with_header_osc,
-};
+use crate::features::diff_line_metadata::{commit_id, log_commit_regex, write_with_header_osc};
 use crate::handlers::blame::parse_git_blame_line;
 
 impl StateMachine<'_> {
     pub fn handle_commit_meta_header_line(&mut self) -> std::io::Result<bool> {
         // `commit-regex` chooses the lines drawn in `commit-style`. For a host
         // asking for records, the first line of each commit in a `git log` with
-        // or without `--oneline` and `--graph`, or of each stash in `git stash
-        // list`, also starts a commit, passed through undrawn with its record.
-        // A line of `git blame` output starts with a hash too, but is never a
-        // commit header.
+        // or without `--oneline` and `--graph` also starts a commit, passed
+        // through undrawn with its record. A line of `git blame` output starts
+        // with a hash too, but is never a commit header.
         let styled = self.config.commit_regex.is_match(&self.line);
         if !styled && !self.is_unstyled_log_commit_line() {
             return Ok(false);
@@ -45,8 +42,7 @@ impl StateMachine<'_> {
     }
 
     fn is_unstyled_log_commit_line(&self) -> bool {
-        self.painter.diff_line_metadata.is_some()
-            && (log_commit_regex().is_match(&self.line) || stash_list_regex().is_match(&self.line))
+        self.painter.diff_line_metadata.is_some() && log_commit_regex().is_match(&self.line)
     }
 
     fn _handle_commit_meta_header_line(&mut self) -> std::io::Result<()> {
@@ -277,16 +273,28 @@ index 1111111..2222222 100644
 
     #[test]
     fn test_commit_record_on_the_rows_of_a_stash_list() {
-        // `git stash list` is `git log -g --format="%gd: %gs"`; its hash is
-        // that of the commit the stash was made on, so the stash is named.
-        let list = "\
+        // A stash is stated by its selector: the hash on its row is the commit
+        // it was made on.
+        let stash_list = "\
 stash@{0}: WIP on main: 8a9c3f2 A commit
-stash@{1}: On feature: a message
+stash@{1}: On feature: A message
+stash@{2 days ago}: On main: Another message
 ";
-        assert_snapshot!(visible_metadata_records(list, &[]), @r"
+        assert_snapshot!(visible_metadata_records(stash_list, &[]), @r"
         ⟦1;C;;;stash@{0}⟧stash@{0}: WIP on main: 8a9c3f2 A commit
-        ⟦1;C;;;stash@{1}⟧stash@{1}: On feature: a message
+        ⟦1;C;;;stash@{1}⟧stash@{1}: On feature: A message
+        ⟦1;C;;;stash@{2 days ago}⟧stash@{2 days ago}: On main: Another message
         ");
+    }
+
+    #[test]
+    fn test_stash_list_is_unchanged_when_no_host_negotiated() {
+        let stash_list = "stash@{0}: WIP on main: 8a9c3f2 A commit\n";
+        let config = make_config_from_args(&[]);
+        assert_eq!(
+            crate::ansi::strip_ansi_codes(&run_delta(stash_list, &config)),
+            stash_list
+        );
     }
 
     #[test]
