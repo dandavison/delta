@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 use std::collections::{HashMap, VecDeque};
-use std::io::{BufRead, Split, Write};
+use std::io::{BufRead, Write};
 
 use crate::ansi;
 use crate::cli;
@@ -13,6 +13,7 @@ use crate::handlers::hunk_header::{AmbiguousDiffMinusCounter, ParsedHunkHeader};
 use crate::handlers::{self, merge_conflict};
 use crate::paint::Painter;
 use crate::style::DecorationStyle;
+use crate::utils::byte_lines::ByteLines;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum State {
@@ -166,15 +167,14 @@ impl<'a> StateMachine<'a> {
     where
         I: BufRead,
     {
-        // Split on LF only, so that a line's CR LF ending can be detected. See ingest_line.
-        let mut lines = input.split(b'\n');
+        let mut lines = ByteLines::new(input);
         // Lines read ahead of the line being handled, see look_ahead_at_hunk.
         let mut lookahead: VecDeque<Vec<u8>> = VecDeque::new();
         loop {
             if let Some(raw_line_bytes) = lookahead.pop_front() {
                 self.handle_line(&raw_line_bytes)?;
             } else if let Some(Ok(raw_line_bytes)) = lines.next() {
-                self.handle_line(&raw_line_bytes)?;
+                self.handle_line(raw_line_bytes)?;
             } else {
                 break;
             }
@@ -256,7 +256,7 @@ impl<'a> StateMachine<'a> {
     /// With --side-by-side=hunk, decide whether the hunk whose header was just read is displayed
     /// side-by-side. Lines read ahead to decide are queued in `lookahead`, to be handled as usual
     /// afterwards.
-    fn look_ahead_at_hunk<I>(&mut self, lines: &mut Split<I>, lookahead: &mut VecDeque<Vec<u8>>)
+    fn look_ahead_at_hunk<I>(&mut self, lines: &mut ByteLines<I>, lookahead: &mut VecDeque<Vec<u8>>)
     where
         I: BufRead,
     {
@@ -357,7 +357,7 @@ impl<'a> StateMachine<'a> {
 fn hunk_removes_and_adds_lines<I>(
     minus_length: usize,
     plus_length: usize,
-    lines: &mut Split<I>,
+    lines: &mut ByteLines<I>,
     lookahead: &mut VecDeque<Vec<u8>>,
 ) -> bool
 where
@@ -373,7 +373,7 @@ where
     {
         if index == lookahead.len() {
             match lines.next() {
-                Some(Ok(raw_line_bytes)) => lookahead.push_back(raw_line_bytes),
+                Some(Ok(raw_line_bytes)) => lookahead.push_back(raw_line_bytes.to_vec()),
                 _ => break,
             }
         }
