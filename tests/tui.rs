@@ -101,18 +101,29 @@ fn test_delta_with_no_arguments_outside_a_git_repository_says_how_to_use_delta()
     let mut tui = pty::Tui::spawn(
         &dir,
         &[],
-        &[(
-            "GIT_CEILING_DIRECTORIES",
-            dir.parent().unwrap().to_str().unwrap(),
-        )],
+        &[
+            (
+                "GIT_CEILING_DIRECTORIES",
+                dir.parent().unwrap().to_str().unwrap(),
+            ),
+            // A pager that waits for q, even with nothing to show.
+            ("DELTA_PAGER", "less -R"),
+            ("LESS", ""),
+        ],
     );
-    let said = tui.wait_for(
-        "The main way to use delta",
-        std::time::Duration::from_secs(10),
-    );
-    tui.quit(std::time::Duration::from_secs(10));
+    let exited = tui.exits_within(std::time::Duration::from_secs(10));
     std::fs::remove_dir_all(&dir).unwrap();
-    assert!(said, "delta did not say how to use it:\n{}", tui.output());
+    assert!(
+        tui.output()
+            .contains("To use delta you should normally be in a git repo"),
+        "delta did not say how to use it:\n{}",
+        tui.output()
+    );
+    assert!(
+        exited,
+        "delta did not exit without waiting for a key:\n{}",
+        tui.output()
+    );
 }
 
 #[cfg(unix)]
@@ -199,6 +210,11 @@ mod pty {
         /// Types q, and whether delta exits within `timeout`; it is killed if not.
         pub fn quit(&mut self, timeout: Duration) -> bool {
             self.input.write_all(b"q").unwrap();
+            self.exits_within(timeout)
+        }
+
+        /// Whether delta exits within `timeout`; it is killed if not.
+        pub fn exits_within(&mut self, timeout: Duration) -> bool {
             let start = Instant::now();
             while start.elapsed() < timeout {
                 if self.child.try_wait().unwrap().is_some() {
