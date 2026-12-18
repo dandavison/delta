@@ -195,7 +195,7 @@ pub fn run_app(
     }
 
     // Build the diff command or open the input file before spawning the pager so errors
-    // (e.g. missing file, directory, broken symlinks, or invalid --diff-args) exit immediately
+    // (e.g. missing file, directory, broken symlinks, invalid --diff-args, or no input) exit immediately
     // without opening an empty pager.
     let action = match call {
         Call::Cat(_, cat_args) => RunAction::Cat(cat_args),
@@ -220,7 +220,18 @@ pub fn run_app(
             }
         }
         Call::SubCommand(_, subcmd) => RunAction::SubCommand(subcmd),
-        Call::Delta(_) => RunAction::Stdin,
+        Call::Delta(_) => {
+            if io::stdin().is_terminal() {
+                eprintln!(
+                    "\
+                        To use delta you should normally be in a git repo, or pipe some input to it. \
+                        See https://github.com/dandavison/delta#get-started. \
+                        You can also use `delta cat`, or `delta rgi`, or diff two files: `delta file_A file_B`."
+                );
+                return Ok(config.error_exit_code);
+            }
+            RunAction::Stdin
+        }
         Call::Help(_) | Call::Version(_) => delta_unreachable("handled earlier"),
     };
 
@@ -275,16 +286,6 @@ pub fn run_app(
 
     if subcmd.is_none() {
         // Default delta run: read input from stdin, write to stdout or pager (pager started already^).
-
-        if io::stdin().is_terminal() {
-            eprintln!(
-                "\
-                    To use delta you should normally be in a git repo, or pipe some input to it. \
-                    See https://github.com/dandavison/delta#get-started. \
-                    You can also use `delta cat`, or `delta rgi`, or diff two files: `delta file_A file_B`."
-            );
-            return Ok(config.error_exit_code);
-        }
 
         let res = delta(io::stdin().lock(), &mut writer, &config);
 
