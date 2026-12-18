@@ -638,6 +638,40 @@ index 0000001..0000002 100644
     }
 
     #[test]
+    fn test_line_ending_change_is_shown_only_on_the_changed_line() {
+        let input = diff_with_changed_lines(&["a\r", "b\r", "c\r"], &["A\r", "B\r", "c"]);
+        for args in [&[][..], &["--side-by-side"], &["--color-only"]] {
+            let config = integration_test_utils::make_config_from_args(args);
+            let output = strip_ansi_codes(&integration_test_utils::run_delta(&input, &config));
+            assert_eq!(output.matches('␍').count(), 1, "{:?}:\n{}", args, output);
+            assert!(output.contains("c␍"), "{:?}:\n{}", args, output);
+        }
+    }
+
+    #[test]
+    fn test_unchanged_mixed_line_endings_in_a_large_block_are_not_noted() {
+        let mixed = |prefix: &str| -> Vec<String> {
+            (0..100)
+                .map(|i| format!("{prefix}{i}{}", if i % 2 == 0 { "\r" } else { "" }))
+                .collect()
+        };
+        let input = diff_with_changed_lines(&as_strs(&mixed("a")), &as_strs(&mixed("b")));
+        let config = integration_test_utils::make_config_from_args(&[]);
+        let output = strip_ansi_codes(&integration_test_utils::run_delta(&input, &config));
+        assert!(!output.contains("Line endings"), "{}", output);
+    }
+
+    #[test]
+    fn test_line_ending_with_two_carriage_returns_writes_no_carriage_return() {
+        let input = diff_with_changed_lines(&["a"], &["a\r\r"]);
+        for args in [&[][..], &["--side-by-side"], &["--color-only"]] {
+            let config = integration_test_utils::make_config_from_args(args);
+            let output = integration_test_utils::run_delta(&input, &config);
+            assert!(!output.contains('\r'), "{:?}:\n{:?}", args, output);
+        }
+    }
+
+    #[test]
     fn test_raw_output_keeps_line_endings() {
         let input = format!(
             "{}not a hunk line\r\n",
