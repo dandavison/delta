@@ -3,23 +3,28 @@ use std::borrow::Cow;
 use super::draw;
 use crate::delta::{State, StateMachine};
 use crate::features;
-use crate::features::diff_line_metadata::{commit_id, write_with_header_osc};
+use crate::features::diff_line_metadata::{commit_id, log_commit_regex, write_with_header_osc};
+use crate::handlers::blame::parse_git_blame_line;
 
 impl StateMachine<'_> {
-    #[inline]
-    fn test_commit_meta_header_line(&self) -> bool {
-        self.config.commit_regex.is_match(&self.line)
-    }
-
     pub fn handle_commit_meta_header_line(&mut self) -> std::io::Result<bool> {
-        if !self.test_commit_meta_header_line() {
+        // `commit-regex` chooses the lines drawn in `commit-style`. For a host
+        // asking for records, the first line of each commit in a `git log` with
+        // or without `--oneline` and `--graph` also starts a commit, passed
+        // through undrawn with its record. A line of `git blame` output starts
+        // with a hash too, but is never a commit header.
+        let styled = self.config.commit_regex.is_match(&self.line);
+        if !styled && !self.is_unstyled_log_commit_line() {
+            return Ok(false);
+        }
+        if parse_git_blame_line(&self.line, &self.config.blame_timestamp_format).is_some() {
             return Ok(false);
         }
         let mut handled_line = false;
         self.painter.paint_buffered_minus_and_plus_lines();
         self.handle_pending_line_with_diff_name()?;
         self.state = State::CommitMeta;
-        if self.should_handle() {
+        if styled && self.should_handle() {
             self.painter.emit()?;
             self._handle_commit_meta_header_line()?;
             handled_line = true
@@ -34,6 +39,10 @@ impl StateMachine<'_> {
             }
         }
         Ok(handled_line)
+    }
+
+    fn is_unstyled_log_commit_line(&self) -> bool {
+        self.painter.diff_line_metadata.is_some() && log_commit_regex().is_match(&self.line)
     }
 
     fn _handle_commit_meta_header_line(&mut self) -> std::io::Result<()> {
@@ -80,10 +89,7 @@ impl StateMachine<'_> {
         let Some(metadata) = self.painter.diff_line_metadata.as_ref() else {
             return String::new();
         };
-        let Some(marker) = self.config.commit_regex.find(&self.line) else {
-            return String::new();
-        };
-        commit_id(&self.line, marker.end())
+        commit_id(&self.config.commit_regex, &self.line)
             .map_or(String::new(), |commit| metadata.osc_for_commit(commit))
     }
 }
@@ -141,6 +147,165 @@ Date:   Mon Jan 1 00:00:00 2024 +0000
             A commit
         "
         );
+    }
+
+    #[test]
+    fn test_commit_record_on_the_rows_of_a_oneline_graph_log() {
+        // Records only: the rows are drawn as they came, so a commit
+        // decoration does not draw a box around each one.
+        let log = "\
+* 8a9c3f2 (HEAD -> main) Merge branch 'feature'
+|\\
+| * 1b2c3d4 deadbeef in the subject
+* | 2c3d4e5 Another commit
+|/
+* 3d4e5f6
+";
+        assert_snapshot!(
+            visible_metadata_records(log, &["--commit-decoration-style", "box"]),
+            @r"
+        ⟦1;C;;;8a9c3f2⟧* 8a9c3f2 (HEAD -> main) Merge branch 'feature'
+        |\
+        ⟦1;C;;;1b2c3d4⟧| * 1b2c3d4 deadbeef in the subject
+        ⟦1;C;;;2c3d4e5⟧* | 2c3d4e5 Another commit
+        |/
+        ⟦1;C;;;3d4e5f6⟧* 3d4e5f6
+        "
+        );
+    }
+
+    #[test]
+    fn test_commit_record_on_the_commit_rows_of_a_graph_log() {
+        let log = "\
+* commit 8a9c3f2b1d4e5f60718293a4b5c6d7e8f9012345
+| Author: Someone <someone@example.com>
+|
+|     deadbeef0 is in the message, not a commit
+|
+* commit 1b2c3d4e5f60718293a4b5c6d7e8f9012345678
+";
+        assert_snapshot!(visible_metadata_records(log, &[]), @r"
+        ⟦1;C;;;8a9c3f2b1d4e5f60718293a4b5c6d7e8f9012345⟧* commit 8a9c3f2b1d4e5f60718293a4b5c6d7e8f9012345
+        | Author: Someone <someone@example.com>
+        |
+        |     deadbeef0 is in the message, not a commit
+        |
+        ⟦1;C;;;1b2c3d4e5f60718293a4b5c6d7e8f9012345678⟧* commit 1b2c3d4e5f60718293a4b5c6d7e8f9012345678
+        ");
+    }
+
+    #[test]
+    fn test_commit_record_on_a_oneline_row_after_a_patch() {
+        let log = "\
+8a9c3f2 Change a
+diff --git a/a b/a
+index 1111111..2222222 100644
+--- a/a
++++ b/a
+@@ -1 +1 @@
+-x
++y
+1b2c3d4 Change b
+";
+        let output = visible_metadata_records(log, &["--commit-decoration-style", "box"]);
+        assert!(
+            output.contains("⟦1;C;;;8a9c3f2⟧8a9c3f2 Change a\n"),
+            "{}",
+            output
+        );
+        assert!(
+            output.contains("⟦1;C;;;1b2c3d4⟧1b2c3d4 Change b\n"),
+            "{}",
+            output
+        );
+    }
+
+    #[test]
+    fn test_commit_record_on_oneline_rows_that_a_commit_regex_matches() {
+        // The rows are drawn in commit-style; the commit is not the word after
+        // the match.
+        let log = "* 8a9c3f2 (HEAD -> main) A commit\n| * 1b2c3d4 Another commit\n";
+        assert_snapshot!(
+            visible_metadata_records(
+                log,
+                &["--commit-regex", r"^([*|/\\ ]+ )?([0-9a-f]{5,40}|commit) "]
+            ),
+            @r"
+        ⟦1;C;;;8a9c3f2⟧* 8a9c3f2 (HEAD -> main) A commit
+        ⟦1;C;;;1b2c3d4⟧| * 1b2c3d4 Another commit
+        "
+        );
+    }
+
+    #[test]
+    fn test_commit_record_from_the_commit_group_of_commit_regex() {
+        // In this format no word follows the hash.
+        let log = "Fix a bug [8a9c3f2]\n    The body\n";
+        assert_snapshot!(
+            visible_metadata_records(log, &["--commit-regex", r"\[(?<commit>[0-9a-f]{7,})\]$"]),
+            @r"
+        ⟦1;C;;;8a9c3f2⟧Fix a bug [8a9c3f2]
+            The body
+        "
+        );
+    }
+
+    #[test]
+    fn test_commit_record_on_the_rows_of_a_custom_format_in_a_graph_log() {
+        let log = "\
+*
+|
+| ▸ 8a9c3f2 Ann 2 days ago (HEAD -> main)
+|
+|     A commit
+";
+        assert_snapshot!(
+            visible_metadata_records(log, &["--commit-regex", r"^([*|\\/ ]*▸|commit )"]),
+            @r"
+        *
+        |
+        ⟦1;C;;;8a9c3f2⟧| ▸ 8a9c3f2 Ann 2 days ago (HEAD -> main)
+        |
+        |     A commit
+        "
+        );
+    }
+
+    #[test]
+    fn test_oneline_rows_are_unchanged_when_no_host_negotiated() {
+        let log = "* 8a9c3f2 (HEAD -> main) A commit\n* 1b2c3d4 Another commit\n";
+        let config = make_config_from_args(&["--commit-decoration-style", "box"]);
+        assert_eq!(crate::ansi::strip_ansi_codes(&run_delta(log, &config)), log);
+    }
+
+    #[test]
+    fn test_no_commit_record_on_a_blame_line() {
+        let blame = "ea82f2d0 (Dan Davison       2021-08-22 18:20:19 -0700 120) fn f() {}\n";
+        assert!(!visible_metadata_records(blame, &[]).contains("⟦1;C;"));
+    }
+
+    #[test]
+    fn test_blame_output_is_unchanged_by_a_commit_regex_matching_its_hashes() {
+        let blame = "\
+^ea82f2d (Dan Davison 2021-08-22 18:20:19 -0700 1) fn f() {}
+1b2c3d4e (Dan Davison 2021-08-23 18:20:19 -0700 2) fn g() {}
+1b2c3d4e (Dan Davison 2021-08-23 18:20:19 -0700 3) fn h() {}
+";
+        let commit_regex = ["--commit-regex", r"^[0-9a-f]{7,} "];
+        let default = make_config_from_args(&[]);
+        let with_commit_regex = make_config_from_args(&commit_regex);
+        // The regex matches from the second line, after the boundary commit, or
+        // from the first.
+        for input in [blame, blame.split_once('\n').unwrap().1] {
+            assert_eq!(
+                run_delta(input, &with_commit_regex),
+                run_delta(input, &default)
+            );
+            assert_eq!(
+                visible_metadata_records(input, &commit_regex),
+                visible_metadata_records(input, &[])
+            );
+        }
     }
 
     #[test]

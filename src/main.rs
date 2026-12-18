@@ -175,17 +175,8 @@ pub fn run_app(
         subcommands::show_config::show_config(opt, &mut stdout)?;
         return Ok(0);
     }
-    let render_markdown_enabled = opt.features.as_deref().is_some_and(|f| {
-        let mut enabled = false;
-        for token in f.split_whitespace() {
-            if token == "render-markdown" || token == "+render-markdown" {
-                enabled = true;
-            } else if token == "-render-markdown" {
-                enabled = false;
-            }
-        }
-        enabled
-    });
+    // On unless the features turn it off.
+    let render_markdown_feature = !opt.computed.features_kept_out.contains("render-markdown");
     let color_mode = opt.computed.color_mode;
     let config = config::Config::from(opt);
 
@@ -246,7 +237,7 @@ pub fn run_app(
             return match subcommands::cat::run(
                 &cat_args,
                 &config,
-                render_markdown_enabled,
+                cat_args.render_markdown.unwrap_or(render_markdown_feature),
                 color_mode,
                 writer,
             ) {

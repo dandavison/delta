@@ -138,6 +138,9 @@ pub struct Opt {
         value_name = "REGEX"
     )]
     /// Regular expression used to identify the commit line when parsing git output.
+    ///
+    /// `delta tui` takes the commit from what a group named `commit` matched, or else from the word
+    /// after the match.
     pub commit_regex: String,
 
     #[arg(long = "commit-style", default_value = "raw", value_name = "STYLE")]
@@ -308,8 +311,6 @@ pub struct Opt {
     /// Style string for the file section.
     ///
     /// See STYLES section. The style 'omit' can be used to remove the file section from the output.
-    /// The special attribute 'diffstat' makes delta tui head each file with its `git diff --stat`
-    /// row; delta itself ignores it.
     pub file_style: String,
 
     #[arg(long = "file-transformation", value_name = "SED_CMD")]
@@ -1167,9 +1168,9 @@ A feature name may not contain whitespace. You can activate multiple features:
 {l}[delta]
 {l}    features = my-highlight-styles-colors-feature my-line-number-styles-feature
 
-If more than one feature sets the same option, the last one wins, with two exceptions. A section with the same name as a builtin feature, such as [delta "side-by-side"], beats every other feature while that builtin feature is in effect. And what a switch feature (side-by-side, line-numbers, keep-plus-minus-markers, navigate, hyperlinks) sets besides its own option, such as side-by-side's line-number formats, is a default that any of your features beats.
+If more than one feature sets the same option, the last one wins, except that what a switch feature (side-by-side, line-numbers, keep-plus-minus-markers, navigate, hyperlinks) sets besides its own option, such as side-by-side's line-number formats, is a default that any of your features beats.
 
-If an option is present in the [delta] section, then features are not considered at all. The exception is a switch feature named in --features or DELTA_FEATURES, which is the same as its flag: DELTA_FEATURES=+side-by-side turns side-by-side on even if [delta] has side-by-side = false.
+An option set in the [delta] section beats every feature of your own, even one named in --features or DELTA_FEATURES. So does an option set in the section for the current mode ([delta "dark"] or [delta "light"]), or in a section with the same name as a builtin feature in effect, such as [delta "side-by-side"]; these two beat [delta]. A builtin feature named on the command line beats all of these: delta --raw shows raw file headers even if [delta] sets file-style, and DELTA_FEATURES=+side-by-side turns side-by-side on even if [delta] has side-by-side = false.
 
 If you want an option to be fully overridable by a feature and also have a non default value when no features are used, then you need to define a "default" feature and include it in the main delta configuration.
 
