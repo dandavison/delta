@@ -126,27 +126,37 @@ pub trait GetOptionValue {
                 keeps_place.then(|| builtin(feature)).flatten()
             })
         };
+        // The user's own settings: active mode sections (`[delta "dark"]`, `[delta "light"]`),
+        // then user sections of active builtin features (`[delta "side-by-side"]`, etc.), then
+        // top-level `[delta]`.
+        let user_config = || {
+            in_order()
+                .filter(|feature| is_mode_feature(feature) && !from_command_line(feature))
+                .find_map(user_section)
+                .or_else(|| {
+                    in_order()
+                        .filter(|feature| is_builtin(feature) && !from_command_line(feature))
+                        .find_map(user_section)
+                })
+                .or_else(top_level_delta)
+        };
         // Precedence (below CLI flags, which are checked before `get_option_value`):
-        // 1. Command-line features (`--features`, `DELTA_FEATURES`)
-        // 2. Active mode sections (`[delta "dark"]`, `[delta "light"]`, etc.)
-        // 3. User sections of active builtin features (`[delta "side-by-side"]`, etc.)
-        // 4. Top-level `[delta]`
-        // 5. Remaining active features in priority order (mode children > builtin children > delta.features)
-        // 6. Builtin feature defaults
+        // 1. Command-line features (`--features`, `DELTA_FEATURES`), in order; but the user's own
+        //    settings beat a feature that is not builtin
+        // 2. The user's own settings
+        // 3. Remaining active features in priority order (mode children > builtin children > delta.features)
+        // 4. Builtin feature defaults
         in_order()
             .filter(from_command_line)
-            .find_map(in_place)
-            .or_else(|| {
-                in_order()
-                    .filter(|feature| is_mode_feature(feature) && !from_command_line(feature))
-                    .find_map(user_section)
+            .find_map(|feature| {
+                let value = in_place(feature)?;
+                Some(if is_builtin(&feature) {
+                    value
+                } else {
+                    user_config().unwrap_or(value)
+                })
             })
-            .or_else(|| {
-                in_order()
-                    .filter(|feature| is_builtin(feature) && !from_command_line(feature))
-                    .find_map(user_section)
-            })
-            .or_else(top_level_delta)
+            .or_else(user_config)
             .or_else(|| {
                 in_order()
                     .filter(|feature| !from_command_line(feature))
