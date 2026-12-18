@@ -57,6 +57,17 @@ mod tests {
     }
 
     #[test]
+    fn test_renamed_file_with_changes_and_quoted_paths() {
+        // With core.quotepath (the default), git quotes non-ASCII paths in the
+        // rename lines as well as in the ---/+++ lines. The file header is
+        // printed once, without the quotes.
+        let t = DeltaTest::with_args(&[])
+            .with_input(RENAMED_FILE_WITH_CHANGES_AND_QUOTED_PATHS_INPUT)
+            .expect_contains_once("\nrenamed: \\303\\274.txt ⟶   \\303\\266.txt\n");
+        assert_eq!(t.output.matches('⟶').count(), 1, "{}", t.output);
+    }
+
+    #[test]
     fn test_recognized_file_type() {
         // In addition to the background color, the code has language syntax highlighting.
         let config = integration_test_utils::make_config_from_args(&[]);
@@ -2700,6 +2711,20 @@ index 2c8b440f..d1c1b0f3 100644
    sha256 '3fbcc4904c88f68d24c8b479784a1aba37f2d78b1162d21f6fc85a58ffcc0e0f'
  
 ";
+
+    const RENAMED_FILE_WITH_CHANGES_AND_QUOTED_PATHS_INPUT: &str = r#"diff --git "a/\303\274.txt" "b/\303\266.txt"
+similarity index 80%
+rename from "\303\274.txt"
+rename to "\303\266.txt"
+index 0ddd0f3..b8cb000 100644
+--- "a/\303\274.txt"
++++ "b/\303\266.txt"
+@@ -2,3 +2,4 @@ l1
+ l2
+ l3
+ l4
++l5
+"#;
 
     const DIFF_UNIFIED_TWO_FILES: &str = "\
 --- one.rs	2019-11-20 06:16:08.000000000 +0100
