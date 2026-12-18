@@ -279,9 +279,9 @@ pub fn run_app(
         if io::stdin().is_terminal() {
             eprintln!(
                 "\
-                    The main way to use delta is to configure it as the pager for git: \
-                    see https://github.com/dandavison/delta#get-started. \
-                    You can also use delta to diff two files: `delta file_A file_B`."
+                    To use delta you should normally be in a git repo, or pipe some input to it. \
+                    See https://github.com/dandavison/delta#get-started. \
+                    You can also use `delta cat`, or `delta rgi`, or diff two files: `delta file_A file_B`."
             );
             return Ok(config.error_exit_code);
         }
