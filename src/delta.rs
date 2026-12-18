@@ -1,8 +1,6 @@
 use std::borrow::Cow;
 use std::collections::{HashMap, VecDeque};
-use std::io::{BufRead, Write};
-
-use crate::utils::byte_lines::ByteLines;
+use std::io::{BufRead, Split, Write};
 
 use crate::ansi;
 use crate::cli;
@@ -90,26 +88,11 @@ pub enum Source {
 // | HunkMinus   | flush, emit | flush, emit | flush, emit | flush, emit | push        | push     |
 // | HunkPlus    | flush, emit | flush, emit | flush, emit | flush, emit | flush, push | push     |
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LineEnding {
-    Lf,
-    CrLf,
-}
-
-impl LineEnding {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            LineEnding::Lf => "\n",
-            LineEnding::CrLf => "\r\n",
-        }
-    }
-}
-
 pub struct StateMachine<'a> {
     pub line: String,
     pub raw_line: String,
-    /// The line ending of the input line currently being handled.
-    pub line_ending: LineEnding,
+    /// Whether the input line ended with CR LF. The CR is not in `line` or `raw_line`.
+    pub line_ends_with_cr: bool,
     pub state: State,
     pub source: Source,
     pub minus_file: String,
@@ -140,7 +123,7 @@ pub struct StateMachine<'a> {
     pub hunk_side_by_side: Option<bool>,
 }
 
-pub fn delta<I>(lines: ByteLines<I>, writer: &mut dyn Write, config: &Config) -> std::io::Result<()>
+pub fn delta<I>(input: I, writer: &mut dyn Write, config: &Config) -> std::io::Result<()>
 where
     I: BufRead,
 {
@@ -150,7 +133,7 @@ where
     if !handshake.is_empty() {
         writer.write_all(handshake.as_bytes())?;
     }
-    StateMachine::new(writer, config).consume(lines)
+    StateMachine::new(writer, config).consume(input)
 }
 
 impl<'a> StateMachine<'a> {
@@ -158,7 +141,7 @@ impl<'a> StateMachine<'a> {
         Self {
             line: "".to_string(),
             raw_line: "".to_string(),
-            line_ending: LineEnding::Lf,
+            line_ends_with_cr: false,
             state: State::Unknown,
             source: Source::Unknown,
             minus_file: "".to_string(),
@@ -179,17 +162,19 @@ impl<'a> StateMachine<'a> {
         }
     }
 
-    pub(crate) fn consume<I>(&mut self, mut lines: ByteLines<I>) -> std::io::Result<()>
+    pub(crate) fn consume<I>(&mut self, input: I) -> std::io::Result<()>
     where
         I: BufRead,
     {
+        // Split on LF only, so that a line's CR LF ending can be detected. See ingest_line.
+        let mut lines = input.split(b'\n');
         // Lines read ahead of the line being handled, see look_ahead_at_hunk.
         let mut lookahead: VecDeque<Vec<u8>> = VecDeque::new();
         loop {
             if let Some(raw_line_bytes) = lookahead.pop_front() {
                 self.handle_line(&raw_line_bytes)?;
             } else if let Some(Ok(raw_line_bytes)) = lines.next() {
-                self.handle_line(raw_line_bytes)?;
+                self.handle_line(&raw_line_bytes)?;
             } else {
                 break;
             }
@@ -271,7 +256,7 @@ impl<'a> StateMachine<'a> {
     /// With --side-by-side=hunk, decide whether the hunk whose header was just read is displayed
     /// side-by-side. Lines read ahead to decide are queued in `lookahead`, to be handled as usual
     /// afterwards.
-    fn look_ahead_at_hunk<I>(&mut self, lines: &mut ByteLines<I>, lookahead: &mut VecDeque<Vec<u8>>)
+    fn look_ahead_at_hunk<I>(&mut self, lines: &mut Split<I>, lookahead: &mut VecDeque<Vec<u8>>)
     where
         I: BufRead,
     {
@@ -288,29 +273,17 @@ impl<'a> StateMachine<'a> {
     }
 
     fn ingest_line(&mut self, raw_line_bytes: &[u8]) {
-        let (content_bytes, mut line_ending) = match raw_line_bytes {
-            [content @ .., b'\r', b'\n'] => (content, LineEnding::CrLf),
-            [content @ .., b'\n'] => (content, LineEnding::Lf),
-            _ => (raw_line_bytes, LineEnding::Lf),
-        };
-        self.raw_line = String::from_utf8_lossy(content_bytes).into_owned();
-        // When a file has \r\n line endings, git sometimes inserts ANSI escape sequences between
-        // the \r and \n, so the \r is not immediately before the \n. Recognize that \r as part of
-        // the line ending too, and remove it from the line content. [EndCRLF]
+        self.raw_line = String::from_utf8_lossy(raw_line_bytes).into_owned();
+        // Remove the CR of a CR LF line ending, recording that it was there. Git sometimes adds
+        // ANSI escape sequences between the CR and the LF. [EndCRLF]
         // TODO: Limit the number of characters we examine when looking for the \r?
-        if line_ending == LineEnding::Lf {
-            if let Some(cr_index) = self.raw_line.rfind('\r') {
-                if ansi::measure_text_width(&self.raw_line[cr_index + 1..]) == 0 {
-                    self.raw_line = format!(
-                        "{}{}",
-                        &self.raw_line[..cr_index],
-                        &self.raw_line[cr_index + 1..]
-                    );
-                    line_ending = LineEnding::CrLf;
-                }
+        self.line_ends_with_cr = false;
+        if let Some(cr_index) = self.raw_line.rfind('\r') {
+            if ansi::measure_text_width(&self.raw_line[cr_index + 1..]) == 0 {
+                self.raw_line.remove(cr_index);
+                self.line_ends_with_cr = true;
             }
         }
-        self.line_ending = line_ending;
         if self.config.max_line_length > 0
             && self.raw_line.len() > self.config.max_line_length
             // Do not truncate long hunk headers
@@ -335,14 +308,6 @@ impl<'a> StateMachine<'a> {
             && !self.config.color_only
     }
 
-    /// Add the original line ending to a prepared line (which ends in `\n`).
-    pub fn insert_line_ending(&self, line: &mut String) {
-        if self.line_ending == LineEnding::CrLf && line.ends_with('\n') {
-            line.pop();
-            line.push_str("\r\n");
-        }
-    }
-
     /// Emit unchanged any line that delta does not handle.
     pub fn emit_line_unchanged(&mut self) -> std::io::Result<bool> {
         self.painter.emit()?;
@@ -356,12 +321,12 @@ impl<'a> StateMachine<'a> {
         } else {
             format_raw_line(&self.raw_line, self.config)
         };
-        write!(
-            self.painter.writer,
-            "{}{}",
-            formatted,
-            self.line_ending.as_str()
-        )?;
+        let cr = if self.line_ends_with_cr && self.config.raw {
+            "\r"
+        } else {
+            ""
+        };
+        writeln!(self.painter.writer, "{formatted}{cr}")?;
         let handled_line = true;
         Ok(handled_line)
     }
@@ -388,7 +353,7 @@ impl<'a> StateMachine<'a> {
 fn hunk_removes_and_adds_lines<I>(
     minus_length: usize,
     plus_length: usize,
-    lines: &mut ByteLines<I>,
+    lines: &mut Split<I>,
     lookahead: &mut VecDeque<Vec<u8>>,
 ) -> bool
 where
@@ -404,13 +369,11 @@ where
     {
         if index == lookahead.len() {
             match lines.next() {
-                Some(Ok(raw_line_bytes)) => lookahead.push_back(raw_line_bytes.to_vec()),
+                Some(Ok(raw_line_bytes)) => lookahead.push_back(raw_line_bytes),
                 _ => break,
             }
         }
         let line = ansi::strip_ansi_codes(&String::from_utf8_lossy(&lookahead[index]));
-        let line = line.strip_suffix('\n').unwrap_or(&line);
-        let line = line.strip_suffix('\r').unwrap_or(line);
         index += 1;
         match line.bytes().next() {
             Some(b'-') => {

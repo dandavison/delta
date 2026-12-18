@@ -1,6 +1,5 @@
 #[cfg(not(tarpaulin_include))]
 pub mod bat;
-pub mod byte_lines;
 pub mod git;
 pub mod helpwrap;
 pub mod path;

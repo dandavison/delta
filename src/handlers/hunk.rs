@@ -73,7 +73,7 @@ impl StateMachine<'_> {
         if self.painter.minus_lines.len() > self.config.line_buffer_size
             || self.painter.plus_lines.len() > self.config.line_buffer_size
         {
-            self.painter.paint_buffered_minus_and_plus_lines();
+            self.painter.paint_full_line_buffers();
         }
         if let State::HunkHeader(_, parsed_hunk_header, line, raw_line) = &self.state.clone() {
             self.emit_hunk_header_line(parsed_hunk_header, line, raw_line)?;
@@ -92,33 +92,21 @@ impl StateMachine<'_> {
         }
         self.state = match new_state {
             Some(HunkMinus(diff_type, raw_line)) => {
-                let new_subhunk = !matches!(self.state, HunkMinus(_, _));
                 if let HunkPlus(_, _) = self.state {
                     // We have just entered a new subhunk; process the previous one
                     // and flush the line buffers.
                     self.painter.paint_buffered_minus_and_plus_lines();
                 }
-                if new_subhunk {
-                    self.painter.reset_hunk_line_endings();
-                }
                 let n_parents = diff_type.n_parents();
-                let mut line = prepare(&self.line, n_parents, self.config);
-                self.insert_line_ending(&mut line);
-                self.painter.note_minus_line_ending(self.line_ending);
+                let line = self.prepare_with_line_ending(n_parents);
                 let state = HunkMinus(diff_type, raw_line);
                 self.painter.minus_lines.push((line, state.clone()));
                 self.minus_line_counter.count_line();
                 state
             }
             Some(HunkPlus(diff_type, raw_line)) => {
-                let new_subhunk = !matches!(self.state, HunkMinus(_, _) | HunkPlus(_, _));
-                if new_subhunk {
-                    self.painter.reset_hunk_line_endings();
-                }
                 let n_parents = diff_type.n_parents();
-                let mut line = prepare(&self.line, n_parents, self.config);
-                self.insert_line_ending(&mut line);
-                self.painter.note_plus_line_ending(self.line_ending);
+                let line = self.prepare_with_line_ending(n_parents);
                 let state = HunkPlus(diff_type, raw_line);
                 self.painter.plus_lines.push((line, state.clone()));
                 state
@@ -133,10 +121,11 @@ impl StateMachine<'_> {
                 } else {
                     diff_type.n_parents()
                 };
-                let mut line = prepare(&self.line, n_parents, self.config);
-                if self.config.raw {
-                    self.insert_line_ending(&mut line);
-                }
+                let line = if self.config.raw {
+                    self.prepare_with_line_ending(n_parents)
+                } else {
+                    prepare(&self.line, n_parents, self.config)
+                };
                 let state = State::HunkZero(diff_type, raw_line);
                 self.painter.paint_zero_line(&line, state.clone());
                 self.minus_line_counter.count_line();
@@ -165,7 +154,7 @@ impl StateMachine<'_> {
                     && self.painter.plus_lines.is_empty()
                     && matches!(
                         self.painter.minus_lines.last(),
-                        Some((line, HunkMinus(Unified, _))) if line == "- \n"
+                        Some((line, HunkMinus(Unified, _))) if line == "- \n" || line == "- \r\n"
                     );
                 if signature_separator {
                     self.painter.minus_lines.pop();
@@ -177,18 +166,21 @@ impl StateMachine<'_> {
                 self.painter
                     .output_buffer
                     .push_str(&tabs::expand(&self.raw_line, &self.config.tab_cfg));
-                if self.config.raw {
-                    self.painter
-                        .output_buffer
-                        .push_str(self.line_ending.as_str());
-                } else {
-                    self.painter.output_buffer.push('\n');
-                }
+                self.painter.output_buffer.push('\n');
                 State::HunkZero(Unified, None)
             }
         };
         self.painter.emit()?;
         Ok(true)
+    }
+
+    /// Like `prepare`, but keeping the CR of a CR LF line ending: "line\r\n".
+    fn prepare_with_line_ending(&self, n_parents: usize) -> String {
+        let mut line = prepare(&self.line, n_parents, self.config);
+        if self.line_ends_with_cr {
+            line.insert(line.len() - 1, '\r');
+        }
+        line
     }
 }
 

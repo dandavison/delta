@@ -49,7 +49,7 @@ impl<'a> ReusableHighlightLines<'a> {
 
 use crate::cli;
 use crate::config::{self, delta_unreachable, Config};
-use crate::delta::{DiffType, InMergeConflict, LineEnding, MergeParents, State};
+use crate::delta::{DiffType, InMergeConflict, MergeParents, State};
 use crate::features::diff_line_metadata::DiffLineMetadata;
 use crate::features::hyperlinks;
 use crate::features::line_numbers::{self, LineNumbersData};
@@ -64,47 +64,6 @@ use crate::{edits, utils, utils::tabs};
 
 pub type LineSections<'a, S> = Vec<(S, &'a str)>;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct LineEndingsSeen {
-    pub lf: bool,
-    pub crlf: bool,
-}
-
-impl LineEndingsSeen {
-    fn insert(&mut self, ending: LineEnding) {
-        match ending {
-            LineEnding::Lf => self.lf = true,
-            LineEnding::CrLf => self.crlf = true,
-        }
-    }
-
-    fn is_empty(&self) -> bool {
-        !self.lf && !self.crlf
-    }
-
-    fn describe(&self) -> String {
-        match (self.lf, self.crlf) {
-            (true, false) => format!("{} (LF)", LINE_FEED_SYMBOL),
-            (false, true) => format!("{}{} (CRLF)", CARRIAGE_RETURN_SYMBOL, LINE_FEED_SYMBOL),
-            (true, true) => format!(
-                "mixed {} / {}{}",
-                LINE_FEED_SYMBOL, CARRIAGE_RETURN_SYMBOL, LINE_FEED_SYMBOL
-            ),
-            (false, false) => String::new(),
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default)]
-pub struct HunkLineEndings {
-    pub minus: LineEndingsSeen,
-    pub plus: LineEndingsSeen,
-    pub minus_count: usize,
-    pub plus_count: usize,
-    pub is_large: bool,
-    pub annotation_emitted: bool,
-}
-
 pub struct Painter<'p> {
     pub minus_lines: Vec<(String, State)>,
     pub plus_lines: Vec<(String, State)>,
@@ -112,6 +71,7 @@ pub struct Painter<'p> {
     // `minus_lines` are painted, so that they are painted together with the plus lines that
     // follow it.
     pub minus_no_newline_marker: Option<String>,
+    pub subhunk_line_endings: SubhunkLineEndings,
     pub writer: &'p mut dyn Write,
     pub syntax: &'p SyntaxReference,
     pub highlighter: Option<ReusableHighlightLines<'p>>,
@@ -131,7 +91,6 @@ pub struct Painter<'p> {
     pub merge_conflict_commit_names: merge_conflict::MergeConflictCommitNames,
     // The OSC 1717 records of the lines in `merge_conflict_lines`, when emitted.
     pub merge_conflict_records: merge_conflict::MergeConflictRecords,
-    pub hunk_line_endings: HunkLineEndings,
 }
 
 // How the background of a line is filled up to the end
@@ -210,6 +169,7 @@ impl<'p> Painter<'p> {
             minus_lines: Vec::new(),
             plus_lines: Vec::new(),
             minus_no_newline_marker: None,
+            subhunk_line_endings: SubhunkLineEndings::default(),
             output_buffer: String::new(),
             syntax: default_syntax,
             highlighter: None,
@@ -221,7 +181,6 @@ impl<'p> Painter<'p> {
             merge_conflict_lines: merge_conflict::MergeConflictLines::new(),
             merge_conflict_commit_names: merge_conflict::MergeConflictCommitNames::new(),
             merge_conflict_records: merge_conflict::MergeConflictRecords::new(),
-            hunk_line_endings: HunkLineEndings::default(),
         }
     }
 
@@ -301,55 +260,23 @@ impl<'p> Painter<'p> {
         }
     }
 
-    pub fn reset_hunk_line_endings(&mut self) {
-        self.hunk_line_endings = HunkLineEndings::default();
+    /// Paint the buffered lines of a subhunk that has ended.
+    pub fn paint_buffered_minus_and_plus_lines(&mut self) {
+        self.paint_buffered_lines(true);
+        self.subhunk_line_endings = SubhunkLineEndings::default();
     }
 
-    pub fn note_minus_line_ending(&mut self, ending: LineEnding) {
-        self.note_line_ending(false, ending);
+    /// Paint the buffered lines of a subhunk that continues after them, to empty the buffers.
+    pub fn paint_full_line_buffers(&mut self) {
+        self.paint_buffered_lines(false);
+        self.subhunk_line_endings.partly_painted = true;
     }
 
-    pub fn note_plus_line_ending(&mut self, ending: LineEnding) {
-        self.note_line_ending(true, ending);
-    }
-
-    fn note_line_ending(&mut self, plus: bool, ending: LineEnding) {
-        if self.config.raw {
+    fn paint_buffered_lines(&mut self, subhunk_ends: bool) {
+        if self.minus_lines.is_empty() && self.plus_lines.is_empty() {
             return;
         }
-        let limit = self.config.line_buffer_size;
-        let state = &mut self.hunk_line_endings;
-        if plus {
-            state.plus.insert(ending);
-            state.plus_count += 1;
-            if state.plus_count > limit {
-                state.is_large = true;
-            }
-        } else {
-            state.minus.insert(ending);
-            state.minus_count += 1;
-            if state.minus_count > limit {
-                state.is_large = true;
-            }
-        }
-    }
-
-    fn push_line_ending_annotation(&mut self) {
-        let annotation = format!(
-            "line endings changed: removed {} → added {}",
-            self.hunk_line_endings.minus.describe(),
-            self.hunk_line_endings.plus.describe()
-        );
-        let annotation = if self.config.file_style.is_omitted {
-            annotation
-        } else {
-            self.config.file_style.paint(annotation).to_string()
-        };
-        self.output_buffer.push_str(&annotation);
-        self.output_buffer.push('\n');
-    }
-
-    fn paint_buffered_lines_both(&mut self) {
+        self.show_line_endings(subhunk_ends);
         paint_minus_and_plus_lines(
             MinusPlus::new(&self.minus_lines, &self.plus_lines),
             &mut self.line_numbers_data,
@@ -360,73 +287,60 @@ impl<'p> Painter<'p> {
             self.minus_no_newline_marker.take().as_deref(),
             self.config,
         );
-    }
-
-    pub fn paint_buffered_minus_and_plus_lines(&mut self) {
-        if self.minus_lines.is_empty() && self.plus_lines.is_empty() {
-            return;
-        }
-        if self.config.raw {
-            self.paint_buffered_lines_both();
-        } else if self.hunk_line_endings.is_large {
-            self.paint_buffered_large_changed_block();
-        } else {
-            // Small changed block: when minus and plus lines disagree about line endings, show
-            // per-line markers.
-            let show_line_endings = line_endings_differ(&[&self.minus_lines, &self.plus_lines]);
-            normalize_line_endings_for_display(&mut self.minus_lines, show_line_endings);
-            normalize_line_endings_for_display(&mut self.plus_lines, show_line_endings);
-            self.paint_buffered_lines_both();
-        }
         self.minus_lines.clear();
         self.plus_lines.clear();
     }
 
-    fn paint_buffered_large_changed_block(&mut self) {
-        let state = self.hunk_line_endings;
-        let endings_differ =
-            !state.minus.is_empty() && !state.plus.is_empty() && state.minus != state.plus;
-        // --color-only must not add lines to the output, so use inline markers there instead of
-        // a synthetic annotation line.
-        let show_markers = self.config.color_only && endings_differ;
-        normalize_line_endings_for_display(&mut self.minus_lines, show_markers);
-        normalize_line_endings_for_display(&mut self.plus_lines, show_markers);
-
-        let annotate = !self.config.color_only && endings_differ && !state.annotation_emitted;
-        if !annotate {
-            self.paint_buffered_lines_both();
+    /// The buffered lines end in "\r\n" or "\n". With --raw, keep the line endings as they are.
+    /// Otherwise, if the subhunk's lines do not all have the same line ending, show that: when the
+    /// whole subhunk is in the buffers, by showing each CR as '␍', and otherwise by one note line
+    /// before the first painted added lines (side-by-side, before the row that contains them).
+    /// Then remove the CRs.
+    ///
+    /// The note does not say which lines have which line ending, and it describes the added lines
+    /// painted so far: it is wrong if later added lines have a line ending that earlier ones did
+    /// not. With --color-only, which must emit one line per input line, there is no note, so a
+    /// subhunk longer than the buffers does not show line endings.
+    fn show_line_endings(&mut self, subhunk_ends: bool) {
+        if self.config.raw {
             return;
         }
-        self.hunk_line_endings.annotation_emitted = true;
-        let mut marker = self.minus_no_newline_marker.take();
-        if !self.minus_lines.is_empty() {
-            let empty_plus: Vec<(String, State)> = Vec::new();
-            paint_minus_and_plus_lines(
-                MinusPlus::new(&self.minus_lines, &empty_plus),
-                &mut self.line_numbers_data,
-                &mut self.diff_line_metadata.as_mut(),
-                &mut self.highlighter,
-                &mut self.output_buffer,
-                self.side_by_side,
-                marker.take().as_deref(),
-                self.config,
+        let endings = &mut self.subhunk_line_endings;
+        endings.minus.add(&self.minus_lines);
+        endings.plus.add(&self.plus_lines);
+        let mixed = endings.are_mixed();
+        let show_crs = mixed && subhunk_ends && !endings.partly_painted;
+        if mixed
+            && !show_crs
+            && !endings.noted
+            && endings.minus.any()
+            && !self.plus_lines.is_empty()
+            && !self.config.color_only
+        {
+            let note = format!(
+                "\\ Line endings: {} → {}\n",
+                endings.minus.describe(),
+                endings.plus.describe()
             );
-            self.minus_lines.clear();
+            endings.noted = true;
+            // Side-by-side, removed and added lines are painted in the same rows.
+            if self.side_by_side {
+                self.output_buffer.push_str(&note);
+            } else {
+                let marker = self.minus_no_newline_marker.take().unwrap_or_default();
+                self.minus_no_newline_marker = Some(marker + &note);
+            }
         }
-        self.push_line_ending_annotation();
-        if !self.plus_lines.is_empty() {
-            let empty_minus: Vec<(String, State)> = Vec::new();
-            paint_minus_and_plus_lines(
-                MinusPlus::new(&empty_minus, &self.plus_lines),
-                &mut self.line_numbers_data,
-                &mut self.diff_line_metadata.as_mut(),
-                &mut self.highlighter,
-                &mut self.output_buffer,
-                self.side_by_side,
-                marker.take().as_deref(),
-                self.config,
-            );
-            self.plus_lines.clear();
+        let cr_replacement = if show_crs { "␍\n" } else { "\n" };
+        for (line, _) in self
+            .minus_lines
+            .iter_mut()
+            .chain(self.plus_lines.iter_mut())
+        {
+            if line.ends_with("\r\n") {
+                line.truncate(line.len() - 2);
+                line.push_str(cr_replacement);
+            }
         }
     }
 
@@ -857,6 +771,54 @@ impl<'p> Painter<'p> {
 // Terminating with newline character is necessary for many of the sublime syntax definitions to
 // highlight correctly.
 // See https://docs.rs/syntect/3.2.0/syntect/parsing/struct.SyntaxSetBuilder.html#method.add_from_folder
+/// The line endings of the removed and added lines of the subhunk being painted. A subhunk longer
+/// than the line buffers is painted in parts, so this is kept from one part to the next.
+#[derive(Default)]
+pub struct SubhunkLineEndings {
+    minus: LineEndings,
+    plus: LineEndings,
+    partly_painted: bool,
+    noted: bool,
+}
+
+impl SubhunkLineEndings {
+    fn are_mixed(&self) -> bool {
+        let lf = self.minus.lf || self.plus.lf;
+        let crlf = self.minus.crlf || self.plus.crlf;
+        lf && crlf
+    }
+}
+
+#[derive(Default)]
+struct LineEndings {
+    lf: bool,
+    crlf: bool,
+}
+
+impl LineEndings {
+    fn add(&mut self, lines: &[(String, State)]) {
+        for (line, _) in lines {
+            if line.ends_with("\r\n") {
+                self.crlf = true;
+            } else {
+                self.lf = true;
+            }
+        }
+    }
+
+    fn any(&self) -> bool {
+        self.lf || self.crlf
+    }
+
+    fn describe(&self) -> &'static str {
+        match (self.lf, self.crlf) {
+            (true, false) => "LF",
+            (false, true) => "CRLF",
+            _ => "LF and CRLF",
+        }
+    }
+}
+
 pub fn prepare(line: &str, prefix_length: usize, config: &config::Config) -> String {
     if !line.is_empty() {
         // The prefix contains -/+/space characters, added by git. We removes them now so they
@@ -867,64 +829,6 @@ pub fn prepare(line: &str, prefix_length: usize, config: &config::Config) -> Str
         line
     } else {
         "\n".to_string()
-    }
-}
-
-/// Visible representation of CR, used only when line endings differ between diff lines.
-pub const CARRIAGE_RETURN_SYMBOL: &str = "␍";
-/// Visible representation of LF, used only when line endings differ between diff lines.
-pub const LINE_FEED_SYMBOL: &str = "␊";
-
-fn line_ending_of_prepared_line(line: &str) -> Option<LineEnding> {
-    if line.ends_with("\r\n") {
-        Some(LineEnding::CrLf)
-    } else if line.ends_with('\n') {
-        Some(LineEnding::Lf)
-    } else {
-        None
-    }
-}
-
-pub fn line_endings_differ(groups: &[&[(String, State)]]) -> bool {
-    let mut has_lf = false;
-    let mut has_crlf = false;
-    for group in groups {
-        for (line, _) in *group {
-            match line_ending_of_prepared_line(line) {
-                Some(LineEnding::Lf) => has_lf = true,
-                Some(LineEnding::CrLf) => has_crlf = true,
-                None => {}
-            }
-        }
-    }
-    has_lf && has_crlf
-}
-
-/// Prepare buffered lines for painting: remove their original line terminator, optionally append
-/// a visible line-ending marker, and terminate with LF so that CRLF is not emitted by default.
-pub fn normalize_line_endings_for_display(lines: &mut [(String, State)], show_line_endings: bool) {
-    for (line, _) in lines {
-        let line_ending = line_ending_of_prepared_line(line);
-        match line_ending {
-            Some(LineEnding::CrLf) => {
-                line.truncate(line.len() - 2);
-            }
-            Some(LineEnding::Lf) => {
-                line.pop();
-            }
-            None => {}
-        }
-        if show_line_endings {
-            match line_ending {
-                Some(LineEnding::CrLf) => {
-                    line.push_str(CARRIAGE_RETURN_SYMBOL);
-                    line.push_str(LINE_FEED_SYMBOL);
-                }
-                Some(LineEnding::Lf) => line.push_str(LINE_FEED_SYMBOL),
-                None => {}
-            }
-        }
-        line.push('\n');
     }
 }
 

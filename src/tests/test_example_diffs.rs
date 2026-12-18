@@ -520,187 +520,129 @@ commit 94907c0f136f46dc46ffae2dc92dca9af7eb7c2e
     }
 
     #[test]
-    fn test_line_endings_are_hidden_when_all_lines_match() {
-        for args in [&[][..], &["--side-by-side"][..], &["--color-only"][..]] {
-            let config = integration_test_utils::make_config_from_args(args);
-            let output = integration_test_utils::run_delta(
-                GIT_DIFF_SINGLE_HUNK_WITH_SEQUENCE_OF_CR_ESCAPE_SEQUENCES_LF,
-                &config,
-            );
-            let plain = strip_ansi_codes(&output);
-            assert_eq!(
-                plain.matches('\r').count(),
-                0,
-                "args: {:?}, output: {:?}",
-                args,
-                plain
-            );
-            assert!(!plain.contains('␍'), "args: {:?}", args);
-            assert!(!plain.contains('␊'), "args: {:?}", args);
-        }
-        // --raw still preserves the input bytes verbatim.
-        let config = integration_test_utils::make_config_from_args(&["--raw"]);
+    fn test_orphan_carriage_return_is_stripped() {
+        let config = integration_test_utils::make_config_from_args(&[]);
         let output = integration_test_utils::run_delta(
             GIT_DIFF_SINGLE_HUNK_WITH_SEQUENCE_OF_CR_ESCAPE_SEQUENCES_LF,
             &config,
         );
-        let plain = strip_ansi_codes(&output);
-        assert_eq!(plain.matches("\r\n").count(), 6);
+        assert!(output.bytes().all(|b: u8| b != b'\r'));
     }
 
-    #[test]
-    fn test_differing_line_endings_are_displayed() {
-        let lf_to_crlf = concat!(
-            "diff --git a/f b/f\n",
-            "index 1111111..2222222 100644\n",
-            "--- a/f\n",
-            "+++ b/f\n",
-            "@@ -1,3 +1,3 @@\n",
-            " a\n",
-            "-b\n",
-            "+b\r\n",
-            " c\n",
+    /// A diff of one file whose hunk removes `minus` and adds `plus`, after one unchanged line.
+    fn diff_with_changed_lines(minus: &[&str], plus: &[&str]) -> String {
+        let mut diff = format!(
+            "\
+diff --git a/f.txt b/f.txt
+index 0000001..0000002 100644
+--- a/f.txt
++++ b/f.txt
+@@ -1,{} +1,{} @@
+ unchanged\r
+",
+            minus.len() + 1,
+            plus.len() + 1
         );
-        let crlf_to_lf = lf_to_crlf
-            .replace("-b\n", "-b\r\n")
-            .replace("+b\r\n", "+b\n");
-        for input in [lf_to_crlf, crlf_to_lf.as_str()] {
-            for args in [&[][..], &["--side-by-side"][..], &["--color-only"][..]] {
-                let config = integration_test_utils::make_config_from_args(args);
-                let output = integration_test_utils::run_delta(input, &config);
-                let plain = strip_ansi_codes(&output);
-                assert_eq!(
-                    plain.matches('␍').count(),
-                    1,
-                    "args: {:?}, output: {:?}",
-                    args,
-                    plain
-                );
-                assert_eq!(
-                    plain.matches('␊').count(),
-                    2,
-                    "args: {:?}, output: {:?}",
-                    args,
-                    plain
-                );
-                assert!(
-                    plain.contains("b␊"),
-                    "args: {:?}, output: {:?}",
-                    args,
-                    plain
-                );
-                assert!(
-                    plain.contains("b␍␊"),
-                    "args: {:?}, output: {:?}",
-                    args,
-                    plain
-                );
-                assert!(
-                    !plain.contains("export TIMEOUT=30␊") && !plain.contains("export TIMEOUT=30␍"),
-                    "context line ending should be hidden (args: {:?}): {:?}",
-                    args,
-                    plain
-                );
-                assert_eq!(plain.matches('\r').count(), 0, "args: {:?}", args);
-            }
+        for line in minus {
+            diff.push_str(&format!("-{line}\n"));
         }
+        for line in plus {
+            diff.push_str(&format!("+{line}\n"));
+        }
+        diff
     }
 
-    fn make_large_line_ending_diff(n: usize, minus_ending: &str, plus_ending: &str) -> String {
-        let mut s = format!(
-            "diff --git a/f b/f\nindex 1111111..2222222 100644\n--- a/f\n+++ b/f\n@@ -1,{n} +1,{n} @@\n"
-        );
-        for i in 0..n {
-            s.push_str(&format!("-line {i}{minus_ending}"));
-        }
-        for i in 0..n {
-            s.push_str(&format!("+line {i}{plus_ending}"));
-        }
-        s
+    fn numbered_lines(line_ending: &str) -> Vec<String> {
+        (0..100).map(|i| format!("line {i}{line_ending}")).collect()
+    }
+
+    fn as_strs(lines: &[String]) -> Vec<&str> {
+        lines.iter().map(String::as_str).collect()
     }
 
     #[test]
-    fn test_large_line_ending_change_gets_single_annotation() {
-        for (minus_ending, plus_ending, removed, added) in [
-            ("\n", "\r\n", "␊ (LF)", "␍␊ (CRLF)"),
-            ("\r\n", "\n", "␍␊ (CRLF)", "␊ (LF)"),
-        ] {
-            let input = make_large_line_ending_diff(100, minus_ending, plus_ending);
-            for args in [&[][..], &["--side-by-side"][..]] {
-                let config = integration_test_utils::make_config_from_args(args);
-                let output = integration_test_utils::run_delta(&input, &config);
-                let plain = strip_ansi_codes(&output);
-                let annotation = format!("line endings changed: removed {removed} → added {added}");
-                assert_eq!(
-                    plain.matches("line endings changed").count(),
-                    1,
-                    "args: {:?}, output: {:?}",
-                    args,
-                    plain
-                );
-                assert!(
-                    plain.contains(&annotation),
-                    "args: {:?}, output: {:?}",
-                    args,
-                    plain
-                );
-                assert_eq!(plain.matches('␍').count(), 1, "args: {:?}", args);
-                assert_eq!(plain.matches('␊').count(), 2, "args: {:?}", args);
-                assert_eq!(plain.matches('\r').count(), 0, "args: {:?}", args);
-                assert!(!plain.contains("line 0␊") && !plain.contains("line 0␍"));
-                assert!(plain.contains("line 0"));
-                assert!(plain.contains("line 99"));
-            }
-        }
-    }
-
-    #[test]
-    fn test_large_matching_line_endings_stay_hidden() {
-        let input = make_large_line_ending_diff(40, "\r\n", "\r\n");
-        for args in [&[][..], &["--color-only"][..]] {
+    fn test_line_endings_are_hidden_when_changed_lines_agree() {
+        let input = diff_with_changed_lines(&["a\r", "b\r"], &["a\r", "c\r"]);
+        for args in [&[][..], &["--side-by-side"], &["--color-only"]] {
             let config = integration_test_utils::make_config_from_args(args);
             let output = integration_test_utils::run_delta(&input, &config);
-            let plain = strip_ansi_codes(&output);
-            assert!(!plain.contains("line endings changed"), "args: {:?}", args);
-            assert_eq!(plain.matches('␍').count(), 0, "args: {:?}", args);
-            assert_eq!(plain.matches('␊').count(), 0, "args: {:?}", args);
-            assert_eq!(plain.matches('\r').count(), 0, "args: {:?}", args);
+            assert!(!output.contains(['\r', '␍']), "{:?}:\n{}", args, output);
+            assert!(!output.contains("Line endings"), "{:?}:\n{}", args, output);
         }
-        let config = integration_test_utils::make_config_from_args(&["--raw"]);
-        let output = integration_test_utils::run_delta(&input, &config);
-        let plain = strip_ansi_codes(&output);
-        assert_eq!(plain.matches('\r').count(), 80);
     }
 
     #[test]
-    fn test_large_line_ending_change_color_only_and_raw() {
-        let input = make_large_line_ending_diff(40, "\n", "\r\n");
-        let config = integration_test_utils::make_config_from_args(&["--color-only"]);
-        let output = integration_test_utils::run_delta(&input, &config);
-        let plain = strip_ansi_codes(&output);
-        assert!(!plain.contains("line endings changed"));
-        assert_eq!(plain.lines().count(), input.lines().count());
-        assert!(plain.contains("line 0␍␊"));
-
-        let config = integration_test_utils::make_config_from_args(&["--raw"]);
-        let output = integration_test_utils::run_delta(&input, &config);
-        let plain = strip_ansi_codes(&output);
-        assert!(!plain.contains("line endings changed"));
-        assert_eq!(plain.matches('\r').count(), 40);
+    fn test_line_ending_changes_are_shown_on_each_line() {
+        for (minus, plus) in [(["a", "b"], ["a\r", "c"]), (["a\r", "b"], ["a", "c"])] {
+            let input = diff_with_changed_lines(&minus, &plus);
+            for args in [&[][..], &["--side-by-side"], &["--color-only"]] {
+                let config = integration_test_utils::make_config_from_args(args);
+                let output = strip_ansi_codes(&integration_test_utils::run_delta(&input, &config));
+                assert!(!output.contains('\r'), "{:?}:\n{}", args, output);
+                assert_eq!(output.matches('␍').count(), 1, "{:?}:\n{}", args, output);
+                assert!(output.contains("a␍"), "{:?}:\n{}", args, output);
+            }
+        }
     }
 
     #[test]
-    fn test_large_ending_state_resets_between_hunks() {
-        let mut input = make_large_line_ending_diff(40, "\n", "\r\n");
-        input.push_str("@@ -50,3 +50,3 @@\n a\r\n-b\r\n+b\r\n c\r\n");
+    fn test_line_ending_changes_in_a_large_block_are_shown_once() {
+        let (lf, crlf) = (numbered_lines(""), numbered_lines("\r"));
+        for (minus, plus, annotation) in [
+            (&lf, &crlf, "\\ Line endings: LF → CRLF"),
+            (&crlf, &lf, "\\ Line endings: CRLF → LF"),
+        ] {
+            let input = diff_with_changed_lines(&as_strs(minus), &as_strs(plus));
+            for args in [&[][..], &["--side-by-side"]] {
+                let config = integration_test_utils::make_config_from_args(args);
+                let output = strip_ansi_codes(&integration_test_utils::run_delta(&input, &config));
+                assert!(!output.contains(['\r', '␍']), "{:?}:\n{}", args, output);
+                assert_eq!(
+                    output.matches(annotation).count(),
+                    1,
+                    "{:?}:\n{}",
+                    args,
+                    output
+                );
+            }
+            let config = integration_test_utils::make_config_from_args(&[]);
+            let output = strip_ansi_codes(&integration_test_utils::run_delta(&input, &config));
+            let lines: Vec<&str> = output.lines().collect();
+            let annotation_line = lines.iter().position(|l| *l == annotation);
+            let last_removed_line = lines.iter().position(|l| *l == "line 99");
+            assert_eq!(
+                annotation_line,
+                last_removed_line.map(|i| i + 1),
+                "{}",
+                output
+            );
+
+            // --color-only must emit one line per input line.
+            let config = integration_test_utils::make_config_from_args(&["--color-only"]);
+            let output = integration_test_utils::run_delta(&input, &config);
+            assert_eq!(output.lines().count(), input.lines().count(), "{}", output);
+        }
+    }
+
+    #[test]
+    fn test_line_ending_annotation_is_not_repeated_for_later_files() {
+        let (lf, crlf) = (numbered_lines(""), numbered_lines("\r"));
+        let converted = diff_with_changed_lines(&as_strs(&lf), &as_strs(&crlf));
+        let edited = diff_with_changed_lines(&as_strs(&lf), &["changed"]).replace("f.txt", "g.txt");
         let config = integration_test_utils::make_config_from_args(&[]);
+        let output = strip_ansi_codes(&integration_test_utils::run_delta(
+            &format!("{converted}{edited}"),
+            &config,
+        ));
+        assert_eq!(output.matches("Line endings").count(), 1, "{}", output);
+    }
+
+    #[test]
+    fn test_raw_output_keeps_line_endings() {
+        let input = diff_with_changed_lines(&["a", "b\r"], &["a\r", "c\r"]);
+        let config = integration_test_utils::make_config_from_args(&["--raw"]);
         let output = integration_test_utils::run_delta(&input, &config);
-        let plain = strip_ansi_codes(&output);
-        assert_eq!(plain.matches("line endings changed").count(), 1);
-        assert_eq!(plain.matches('␍').count(), 1);
-        assert_eq!(plain.matches('␊').count(), 2);
-        assert!(!plain.contains("b␍"));
-        assert!(!plain.contains("b␊"));
+        assert_eq!(strip_ansi_codes(&output), input);
     }
 
     #[test]
