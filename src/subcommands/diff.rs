@@ -8,7 +8,7 @@ use crate::utils::git::retrieve_git_version;
 use crate::subcommands::{SubCmdKind, SubCommand};
 
 /// Build `git diff` command for the files provided on the command line. Fall back to
-/// `diff` if the supplied "files" use process substitution.
+/// `diff` for procfs files or for process substitution on older Git versions.
 pub fn build_diff_cmd(
     minus_file: &Path,
     plus_file: &Path,
@@ -39,25 +39,30 @@ pub fn build_diff_cmd(
 
     // https://stackoverflow.com/questions/22706714/why-does-git-diff-not-work-with-process-substitution
     // git <2.42 does not support process substitution
-    let (differ, mut diff_cmd) = match retrieve_git_version() {
-        Some(version)
-            if version >= (2, 42)
-                || !(via_process_substitution(&resolved_minus)
-                    || via_process_substitution(&resolved_plus)) =>
-        {
-            (
-                SubCmdKind::GitDiff,
-                vec!["git", "diff", "--no-index", "--color"],
-            )
-        }
-        _ => (
+    let use_plain_diff = is_zero_size_proc_file(&resolved_minus)
+        || is_zero_size_proc_file(&resolved_plus)
+        || match retrieve_git_version() {
+            Some(version) if version >= (2, 42) => false,
+            Some(_) => {
+                via_process_substitution(&resolved_minus)
+                    || via_process_substitution(&resolved_plus)
+            }
+            None => true,
+        };
+    let (differ, mut diff_cmd) = if use_plain_diff {
+        (
             SubCmdKind::Diff,
             if diff_args_set_unified_context(&diff_args) {
                 vec!["diff"]
             } else {
                 vec!["diff", "-U3"]
             },
-        ),
+        )
+    } else {
+        (
+            SubCmdKind::GitDiff,
+            vec!["git", "diff", "--no-index", "--color"],
+        )
     };
 
     diff_cmd.extend(
@@ -75,6 +80,18 @@ pub fn build_diff_cmd(
 
 fn via_process_substitution(f: &Path) -> bool {
     f.starts_with("/proc/self/fd/") || f.starts_with("/dev/fd/")
+}
+
+#[cfg(target_os = "linux")]
+fn is_zero_size_proc_file(path: &Path) -> bool {
+    !via_process_substitution(path)
+        && path.metadata().is_ok_and(|m| m.is_file() && m.len() == 0)
+        && path.canonicalize().is_ok_and(|p| p.starts_with("/proc"))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn is_zero_size_proc_file(_: &Path) -> bool {
+    false
 }
 
 /// If `path` is a symlink (and not a process-substitution fd), resolve it to its target so
@@ -172,6 +189,23 @@ mod main_tests {
     enum ExpectDiff {
         Yes,
         No,
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn test_diff_procfs_files() {
+        let mut writer = Cursor::new(Vec::new());
+        let args = [
+            "--no-gitconfig",
+            "/proc/sys/kernel/ostype",
+            "/proc/sys/kernel/osrelease",
+        ]
+        .map(OsString::from)
+        .to_vec();
+        assert_eq!(crate::run_app(args, Some(&mut writer)).unwrap(), 1);
+        assert!(String::from_utf8(writer.into_inner())
+            .unwrap()
+            .contains("Linux"));
     }
 
     #[cfg(not(target_os = "windows"))]
