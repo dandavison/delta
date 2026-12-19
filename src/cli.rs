@@ -153,6 +153,10 @@ pub struct Opt {
     #[arg(long = "dark")]
     /// Use default colors appropriate for a dark terminal background.
     ///
+    /// Without --dark or --light, delta asks the terminal for its background color (see
+    /// --detect-dark-light). Settings in a [delta "dark"] git config section apply when delta uses
+    /// dark colors.
+    ///
     /// For more control, see the style options and --syntax-theme.
     pub dark: bool,
 
@@ -166,6 +170,10 @@ pub struct Opt {
     /// Detect whether or not the terminal is dark or light by querying for its colors.
     ///
     /// Ignored if either `--dark` or `--light` is specified.
+    ///
+    /// If delta does not query the terminal, or gets no answer, it uses dark colors, or light ones
+    /// if --syntax-theme is a light theme. Programs that run delta in their own terminal, such as
+    /// lazygit, may not answer; use --dark or --light there.
     ///
     /// Querying the terminal for its colors requires "exclusive" access
     /// since delta reads/writes from the terminal and enables/disables raw mode.
@@ -553,6 +561,10 @@ pub struct Opt {
 
     #[arg(long = "light")]
     /// Use default colors appropriate for a light terminal background.
+    ///
+    /// Without --dark or --light, delta asks the terminal for its background color (see
+    /// --detect-dark-light). Settings in a [delta "light"] git config section apply when delta uses
+    /// light colors.
     ///
     /// For more control, see the style options and --syntax-theme.
     pub light: bool,
