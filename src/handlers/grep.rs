@@ -1072,6 +1072,18 @@ mod tests {
     }
 
     #[test]
+    fn test_parse_grep_rg_file_names_only_not_misparsed_as_path() {
+        // rg -l etc: every line is a file name, even with --json.
+        for option in ["-l", "--files-with-matches", "--files-without-match"] {
+            let fake_parent_grep_command = format!("/usr/local/bin/rg --json {option} pattern");
+            let _args = FakeParentArgs::for_scope(&fake_parent_grep_command);
+
+            assert_eq!(parse_grep_line("test-3"), None);
+            assert_eq!(parse_grep_line("src/co-7-fig.rs"), None);
+        }
+    }
+
+    #[test]
     fn test_parse_grep_heading_file_name_not_misparsed_as_path() {
         // git grep --heading: the file name is on its own line.
         let fake_parent_grep_command =
