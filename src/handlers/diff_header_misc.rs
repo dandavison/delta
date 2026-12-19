@@ -29,20 +29,33 @@ impl StateMachine<'_> {
                 return Ok(true);
             }
 
+            self.binary_file = true;
             if self.minus_file != "/dev/null" {
                 relativize_path_maybe(&mut self.minus_file, self.config);
-                self.minus_file.push_str(" (binary file)");
             }
             if self.plus_file != "/dev/null" {
                 relativize_path_maybe(&mut self.plus_file, self.config);
-                self.plus_file.push_str(" (binary file)");
             }
             return Ok(true);
         }
 
-        self.handle_additional_cases(match self.state {
-            State::DiffHeader(_) => self.state.clone(),
-            _ => State::DiffHeader(DiffType::Unified),
-        })
+        // A "Binary files ..." row in a git diff is about the current file:
+        // the paths are fresh, (re-)set at the `diff --git` line just above.
+        // An "Only in dir: file" row names a file delta never parses, so it
+        // carries no record -- and in this format (plain `diff -ur`; git
+        // never emits it) a binary row's paths may be the previous file's,
+        // since no `diff --git` line resets them between sections.
+        let osc = if self.test_diff_is_binary() && self.source == Source::GitDiff {
+            self.diff_header_osc()
+        } else {
+            String::new()
+        };
+        self.handle_additional_cases(
+            match self.state {
+                State::DiffHeader(_) => self.state.clone(),
+                _ => State::DiffHeader(DiffType::Unified),
+            },
+            osc,
+        )
     }
 }

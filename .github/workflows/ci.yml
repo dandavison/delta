@@ -3,8 +3,9 @@ name: CI
 on:
   push:
     branches:
-      - master
+      - main
   pull_request:
+  workflow_call:
 
 jobs:
   unit_tests:
@@ -50,7 +51,7 @@ jobs:
         shell: bash
         run: |
           if [[ "${{ matrix.job.use-cross }}" == "true" ]]; then
-            cross test --target ${{ matrix.job.target }} --verbose -- --nocapture
+            cross test --target ${{ matrix.job.target }} --bins --verbose -- --nocapture
           else
             cargo test --target ${{ matrix.job.target }} --verbose -- --nocapture
           fi

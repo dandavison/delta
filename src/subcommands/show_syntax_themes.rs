@@ -58,7 +58,6 @@ fn _show_syntax_themes(
     writer: &mut dyn Write,
     stdin: Option<&Vec<u8>>,
 ) -> std::io::Result<()> {
-    use bytelines::ByteLines;
     use std::io::BufReader;
     let input = match stdin {
         Some(stdin_data) => &stdin_data[..],
@@ -96,9 +95,7 @@ index f38589a..0f1bb83 100644
             title_style.paint(syntax_theme)
         )?;
         config.syntax_theme = Some(assets.get_theme(syntax_theme).clone());
-        if let Err(error) =
-            delta::delta(ByteLines::new(BufReader::new(&input[0..])), writer, &config)
-        {
+        if let Err(error) = delta::delta(BufReader::new(&input[0..]), writer, &config) {
             match error.kind() {
                 ErrorKind::BrokenPipe => std::process::exit(0),
                 _ => eprintln!("{error}"),

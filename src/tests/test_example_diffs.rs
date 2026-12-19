@@ -139,6 +139,27 @@ mod tests {
     }
 
     #[test]
+    fn test_removed_file_is_syntax_highlighted() {
+        // The plus file is /dev/null, so the language must come from the minus file.
+        // Use color-only so that we can refer to the line numbers from the input diff.
+        let config = integration_test_utils::make_config_from_args(&[
+            "--color-only",
+            "--minus-style",
+            "syntax",
+        ]);
+        let output = integration_test_utils::run_delta(REMOVED_RS_FILE, &config);
+        ansi_test_utils::assert_line_has_syntax_highlighted_substring(
+            &output,
+            6,
+            1,
+            "fn main() {}",
+            "main.rs",
+            State::HunkMinus(DiffType::Unified, None),
+            &config,
+        );
+    }
+
+    #[test]
     fn test_full_filename_used_to_detect_language() {
         let config = integration_test_utils::make_config_from_args(&[
             "--color-only",
@@ -261,6 +282,18 @@ index 0123456..1234567 100644
     }
 
     #[test]
+    fn test_diff_with_merge_conflict_is_side_by_side_under_side_by_side_hunk() {
+        // A combined diff hunk keeps the side-by-side layout.
+        let side_by_side = integration_test_utils::make_config_from_args(&["--side-by-side"]);
+        let side_by_side_hunk =
+            integration_test_utils::make_config_from_args(&["--side-by-side=hunk"]);
+        assert_eq!(
+            integration_test_utils::run_delta(DIFF_WITH_MERGE_CONFLICT, &side_by_side_hunk),
+            integration_test_utils::run_delta(DIFF_WITH_MERGE_CONFLICT, &side_by_side),
+        );
+    }
+
+    #[test]
     fn test_diff_with_merge_conflict_is_passed_on_unchanged_under_raw() {
         let config = integration_test_utils::make_config_from_args(&["--raw"]);
         let output = integration_test_utils::run_delta(DIFF_WITH_MERGE_CONFLICT, &config);
@@ -277,7 +310,35 @@ index 0123456..1234567 100644
                 r#"
             some_submodule
             ──────────────────────────────
+            ca030fd1a022..803be42ca46a (dirty)"#,
+            );
+    }
+
+    #[test]
+    fn test_simple_clean_submodule_diff() {
+        DeltaTest::with_args(&["--width", "30"])
+            .with_input(SUBMODULE_CLEAN)
+            .inspect()
+            .expect_after_skip(
+                1,
+                r#"
+            some_submodule
+            ──────────────────────────────
             ca030fd1a022..803be42ca46a"#,
+            );
+    }
+
+    #[test]
+    fn test_dirty_submodule_at_same_commit_diff() {
+        DeltaTest::with_args(&["--width", "30"])
+            .with_input(SUBMODULE_DIRTY_AT_SAME_COMMIT)
+            .inspect()
+            .expect_after_skip(
+                1,
+                r#"
+            some_submodule
+            ──────────────────────────────
+            ca030fd1a022 (dirty)"#,
             );
     }
 
@@ -468,6 +529,159 @@ commit 94907c0f136f46dc46ffae2dc92dca9af7eb7c2e
         assert!(output.bytes().all(|b: u8| b != b'\r'));
     }
 
+    /// A diff of one file whose hunk removes `minus` and adds `plus`, after one unchanged line.
+    fn diff_with_changed_lines(minus: &[&str], plus: &[&str]) -> String {
+        let mut diff = format!(
+            "\
+diff --git a/f.txt b/f.txt
+index 0000001..0000002 100644
+--- a/f.txt
++++ b/f.txt
+@@ -1,{} +1,{} @@
+ unchanged\r
+",
+            minus.len() + 1,
+            plus.len() + 1
+        );
+        for line in minus {
+            diff.push_str(&format!("-{line}\n"));
+        }
+        for line in plus {
+            diff.push_str(&format!("+{line}\n"));
+        }
+        diff
+    }
+
+    fn numbered_lines(line_ending: &str) -> Vec<String> {
+        (0..100).map(|i| format!("line {i}{line_ending}")).collect()
+    }
+
+    fn as_strs(lines: &[String]) -> Vec<&str> {
+        lines.iter().map(String::as_str).collect()
+    }
+
+    #[test]
+    fn test_line_endings_are_hidden_when_changed_lines_agree() {
+        let input = diff_with_changed_lines(&["a\r", "b\r"], &["a\r", "c\r"]);
+        for args in [&[][..], &["--side-by-side"], &["--color-only"]] {
+            let config = integration_test_utils::make_config_from_args(args);
+            let output = integration_test_utils::run_delta(&input, &config);
+            assert!(!output.contains(['\r', '␍']), "{:?}:\n{}", args, output);
+            assert!(!output.contains("Line endings"), "{:?}:\n{}", args, output);
+        }
+    }
+
+    #[test]
+    fn test_line_ending_changes_are_shown_on_each_line() {
+        for (minus, plus) in [(["a", "b"], ["a\r", "c"]), (["a\r", "b"], ["a", "c"])] {
+            let input = diff_with_changed_lines(&minus, &plus);
+            for args in [&[][..], &["--side-by-side"], &["--color-only"]] {
+                let config = integration_test_utils::make_config_from_args(args);
+                let output = strip_ansi_codes(&integration_test_utils::run_delta(&input, &config));
+                assert!(!output.contains('\r'), "{:?}:\n{}", args, output);
+                assert_eq!(output.matches('␍').count(), 1, "{:?}:\n{}", args, output);
+                assert!(output.contains("a␍"), "{:?}:\n{}", args, output);
+            }
+        }
+    }
+
+    #[test]
+    fn test_line_ending_changes_in_a_large_block_are_shown_once() {
+        let (lf, crlf) = (numbered_lines(""), numbered_lines("\r"));
+        for (minus, plus, annotation) in [
+            (&lf, &crlf, "\\ Line endings: LF → CRLF"),
+            (&crlf, &lf, "\\ Line endings: CRLF → LF"),
+        ] {
+            let input = diff_with_changed_lines(&as_strs(minus), &as_strs(plus));
+            for args in [&[][..], &["--side-by-side"]] {
+                let config = integration_test_utils::make_config_from_args(args);
+                let output = strip_ansi_codes(&integration_test_utils::run_delta(&input, &config));
+                assert!(!output.contains(['\r', '␍']), "{:?}:\n{}", args, output);
+                assert_eq!(
+                    output.matches(annotation).count(),
+                    1,
+                    "{:?}:\n{}",
+                    args,
+                    output
+                );
+            }
+            let config = integration_test_utils::make_config_from_args(&[]);
+            let output = strip_ansi_codes(&integration_test_utils::run_delta(&input, &config));
+            let lines: Vec<&str> = output.lines().collect();
+            let annotation_line = lines.iter().position(|l| *l == annotation);
+            let last_removed_line = lines.iter().position(|l| *l == "line 99");
+            assert_eq!(
+                annotation_line,
+                last_removed_line.map(|i| i + 1),
+                "{}",
+                output
+            );
+
+            // --color-only must emit one line per input line.
+            let config = integration_test_utils::make_config_from_args(&["--color-only"]);
+            let output = integration_test_utils::run_delta(&input, &config);
+            assert_eq!(output.lines().count(), input.lines().count(), "{}", output);
+        }
+    }
+
+    #[test]
+    fn test_line_ending_annotation_is_not_repeated_for_later_files() {
+        let (lf, crlf) = (numbered_lines(""), numbered_lines("\r"));
+        let converted = diff_with_changed_lines(&as_strs(&lf), &as_strs(&crlf));
+        let edited = diff_with_changed_lines(&as_strs(&lf), &["changed"]).replace("f.txt", "g.txt");
+        let config = integration_test_utils::make_config_from_args(&[]);
+        let output = strip_ansi_codes(&integration_test_utils::run_delta(
+            &format!("{converted}{edited}"),
+            &config,
+        ));
+        assert_eq!(output.matches("Line endings").count(), 1, "{}", output);
+    }
+
+    #[test]
+    fn test_line_ending_change_is_shown_only_on_the_changed_line() {
+        let input = diff_with_changed_lines(&["a\r", "b\r", "c\r"], &["A\r", "B\r", "c"]);
+        for args in [&[][..], &["--side-by-side"], &["--color-only"]] {
+            let config = integration_test_utils::make_config_from_args(args);
+            let output = strip_ansi_codes(&integration_test_utils::run_delta(&input, &config));
+            assert_eq!(output.matches('␍').count(), 1, "{:?}:\n{}", args, output);
+            assert!(output.contains("c␍"), "{:?}:\n{}", args, output);
+        }
+    }
+
+    #[test]
+    fn test_unchanged_mixed_line_endings_in_a_large_block_are_not_noted() {
+        let mixed = |prefix: &str| -> Vec<String> {
+            (0..100)
+                .map(|i| format!("{prefix}{i}{}", if i % 2 == 0 { "\r" } else { "" }))
+                .collect()
+        };
+        let input = diff_with_changed_lines(&as_strs(&mixed("a")), &as_strs(&mixed("b")));
+        let config = integration_test_utils::make_config_from_args(&[]);
+        let output = strip_ansi_codes(&integration_test_utils::run_delta(&input, &config));
+        assert!(!output.contains("Line endings"), "{}", output);
+    }
+
+    #[test]
+    fn test_line_ending_with_two_carriage_returns_writes_no_carriage_return() {
+        let input = diff_with_changed_lines(&["a"], &["a\r\r"]);
+        for args in [&[][..], &["--side-by-side"], &["--color-only"]] {
+            let config = integration_test_utils::make_config_from_args(args);
+            let output = integration_test_utils::run_delta(&input, &config);
+            assert!(!output.contains('\r'), "{:?}:\n{:?}", args, output);
+        }
+    }
+
+    #[test]
+    fn test_raw_output_keeps_line_endings() {
+        let input = format!(
+            "{}not a hunk line\r\n",
+            diff_with_changed_lines(&["a", "b\r"], &["a\r", "c\r"])
+        );
+        let config = integration_test_utils::make_config_from_args(&["--raw"]);
+        let output = integration_test_utils::run_delta(&input, &config);
+        assert_eq!(strip_ansi_codes(&output), input);
+    }
+
     #[test]
     fn test_commit_decoration_style_omit() {
         _do_test_commit_style_no_decoration(&[
@@ -530,6 +744,7 @@ commit 94907c0f136f46dc46ffae2dc92dca9af7eb7c2e
             "blue",
             "--commit-decoration-style",
             "blue box",
+            "--width=64",
         ]);
     }
 
@@ -688,6 +903,7 @@ commit 94907c0f136f46dc46ffae2dc92dca9af7eb7c2e │
             "yellow",
             "--commit-decoration-style",
             "yellow underline",
+            "--width=47",
         ]);
     }
 
@@ -996,6 +1212,7 @@ src/align.rs
             &["--color-only", "--dark"],
             &["--color-only", "--line-numbers"],
             &["--color-only", "--side-by-side"],
+            &["--color-only", "--side-by-side=hunk"],
             &["--color-only", "--diff-highlight"],
             &["--color-only", "--diff-so-fancy"],
             &["--color-only", "--navigate"],
@@ -1454,6 +1671,7 @@ src/align.rs:71: impl<'a> Alignment<'a> { │
             "raw",
             "--hunk-header-decoration-style",
             "box",
+            "--width=64",
         ]);
         let output = integration_test_utils::run_delta(GIT_DIFF_SINGLE_HUNK, &config);
         ansi_test_utils::assert_line_has_no_color(
@@ -1468,6 +1686,100 @@ src/align.rs:71: impl<'a> Alignment<'a> { │
 ────────────────────────────────────────────┘
 "
         ));
+    }
+
+    #[test]
+    fn test_decorations_are_not_wider_than_width() {
+        let output = DeltaTest::with_args(&["--width=30"])
+            .with_input(DIFF_WITH_LONG_FILE_PATH_AND_HUNK_HEADER)
+            .output;
+        assert_snapshot!(output, @r###"
+
+        src/handlers/a_long_file_name.rs
+        ──────────────────────────────
+
+        ─────────────────────────────┐
+        1: fn a_long_function_name(a │
+        n_argument: usize) {         │
+        ─────────────────────────────┘
+        a
+        b
+        c
+        d
+        "###);
+    }
+
+    #[test]
+    fn test_decorations_are_not_wider_than_width_ul_ol_and_box_ul() {
+        let output = DeltaTest::with_args(&[
+            "--width=30",
+            "--file-decoration-style",
+            "ul ol",
+            "--hunk-header-decoration-style",
+            "box ul",
+        ])
+        .with_input(DIFF_WITH_LONG_FILE_PATH_AND_HUNK_HEADER)
+        .output;
+        assert_snapshot!(output, @r###"
+
+        ──────────────────────────────
+        src/handlers/a_long_file_name.rs
+        ──────────────────────────────
+
+        ─────────────────────────────┐
+        1: fn a_long_function_name(a │
+        n_argument: usize) {         │
+        ─────────────────────────────┴
+        a
+        b
+        c
+        d
+        "###);
+    }
+
+    #[test]
+    fn test_box_decoration_wraps_text_that_fills_last_line() {
+        let output = DeltaTest::with_args(&["--width=18", "--file-decoration-style", "box"])
+            .with_input(DIFF_WITH_LONG_FILE_PATH_AND_HUNK_HEADER)
+            .output;
+        assert_snapshot!(output, @r###"
+
+        ─────────────────┐
+        src/handlers/a_l │
+        ong_file_name.rs │
+        ─────────────────┘
+
+        ─────────────────┐
+        1: fn a_long_fun │
+        ction_name(an_ar │
+        gument: usize) { │
+        ─────────────────┘
+        a
+        b
+        c
+        d
+        "###);
+    }
+
+    #[test]
+    fn test_decorations_extend_to_end_of_text_with_width_variable() {
+        let output = DeltaTest::with_args(&["--width=variable"])
+            .set_config(|c| c.available_terminal_width = 30)
+            .with_input(DIFF_WITH_LONG_FILE_PATH_AND_HUNK_HEADER)
+            .output;
+        assert_snapshot!(output, @r###"
+
+        src/handlers/a_long_file_name.rs
+        ────────────────────────────────
+
+        ─────────────────────────────────────────────────┐
+        1: fn a_long_function_name(an_argument: usize) { │
+        ─────────────────────────────────────────────────┘
+        a
+        b
+        c
+        d
+        "###);
     }
 
     #[test]
@@ -1917,6 +2229,33 @@ src/align.rs:71: impl<'a> Alignment<'a> { │
     }
 
     #[test]
+    fn test_file_mode_change_with_box_decoration() {
+        let output = DeltaTest::with_args(&["--file-decoration-style", "box"])
+            .with_input(GIT_DIFF_FILE_MODE_CHANGE_GAIN_EXECUTABLE_BIT)
+            .output;
+        assert_snapshot!(output, @r###"
+
+
+        ───────────────────────┐
+        src/delta.rs  (mode +x)│
+        ───────────────────────┘
+        "###);
+    }
+
+    #[test]
+    fn test_file_mode_change_with_width_variable() {
+        let output = DeltaTest::with_args(&["--width=variable"])
+            .with_input(GIT_DIFF_FILE_MODE_CHANGE_GAIN_EXECUTABLE_BIT)
+            .output;
+        assert_snapshot!(output, @r###"
+
+
+        src/delta.rs (mode +x)
+        ──────────────────────
+        "###);
+    }
+
+    #[test]
     fn test_file_mode_change_lose_executable_bit() {
         DeltaTest::with_args(&[])
             .with_input(GIT_DIFF_FILE_MODE_CHANGE_LOSE_EXECUTABLE_BIT)
@@ -2068,11 +2407,11 @@ src/align.rs:71: impl<'a> Alignment<'a> { │
         (blue)│(88)    (blue)│(231 52)(l(normal 52)eft, diag, up) =(normal 124) ((normal 52) (blue) │(28)    (blue)│(231 22)(l(normal 22)eft, diag, up) =(normal)
         (blue)│(88) 74 (blue)│(231 52)                    (blue)↵(blue) │(28) 74 (blue)│(231 22)                    (blue)↵(normal)
         (blue)│(88)    (blue)│(231 52)se(normal 52)lf.index(i, j + 1),(blue) │(28)    (blue)│(231 28)((normal 22)s(normal 22)elf.index(i, j + 1(reverse normal)→(normal)
-        (blue)│(88) 75 (blue)│(231 52)                    (blue)↵(blue) │(28)    (blue)│(normal)
-        (blue)│(88)    (blue)│(231 52)se(normal 52)lf.index(i, j),(normal 52)    (blue) │(28)    (blue)│(normal)
-        (blue)│(88) 76 (blue)│(231 52)                    (blue)↵(blue) │(28)    (blue)│(normal)
-        (blue)│(88)    (blue)│(231 52)se(normal 52)lf.index(i + 1, j),(blue) │(28)    (blue)│(normal)
-        (blue)│(88) 77 (blue)│(231 52)                );(normal 52)   (blue) │(28)    (blue)│(normal)
+        (blue)│(88) 75 (blue)│(231 52)                    (blue)↵(blue) │(238)    (blue)│(normal)
+        (blue)│(88)    (blue)│(231 52)se(normal 52)lf.index(i, j),(normal 52)    (blue) │(238)    (blue)│(normal)
+        (blue)│(88) 76 (blue)│(231 52)                    (blue)↵(blue) │(238)    (blue)│(normal)
+        (blue)│(88)    (blue)│(231 52)se(normal 52)lf.index(i + 1, j),(blue) │(238)    (blue)│(normal)
+        (blue)│(88) 77 (blue)│(231 52)                );(normal 52)   (blue) │(238)    (blue)│(normal)
         (blue)│(238) 78 (blue)│(231)                (81)let(231) (blue)↵(blue) │(238) 75 (blue)│(231)                (81)let(231) (blue)↵(normal)
         (blue)│(238)    (blue)│(231)ca(normal)ndidates = [       (blue) │(238)    (blue)│(231)ca(normal)ndidates = [
         (blue)│(238) 79 (blue)│(231)                    (blue)↵(blue) │(238) 76 (blue)│(231)                    (blue)↵(normal)
@@ -2137,6 +2476,52 @@ src/align.rs:71: impl<'a> Alignment<'a> { │
         "###);
     }
 
+    /// A diff whose context line is `context_line`, which need not be valid UTF-8, followed by an
+    /// added line "new line".
+    fn diff_with_context_line(context_line: &[u8]) -> Vec<u8> {
+        let mut input = b"diff --git a/file.txt b/file.txt\n\
+                          --- a/file.txt\n\
+                          +++ b/file.txt\n\
+                          @@ -1 +1,2 @@\n "
+            .to_vec();
+        input.extend(context_line);
+        input.extend(b"\n+new line\n");
+        input
+    }
+
+    #[test]
+    fn test_non_utf8_line_longer_than_max_syntax_length_followed_by_ansi_sequence() {
+        // https://github.com/dandavison/delta/issues/2316
+        let mut context_line = vec![0xa4; 20];
+        context_line.extend(b"\x1b[K");
+        let result = DeltaTest::with_args(&["--max-syntax-highlighting-length=10"])
+            .with_input_bytes(&diff_with_context_line(&context_line));
+        // As with valid UTF-8 lines, escape sequences in the input line are not passed through.
+        assert!(!result.raw_output.contains("\x1b[K"));
+        // Each invalid byte is shown as U+FFFD.
+        result.expect_contains(&format!("\n{}\nnew line\n", "\u{FFFD}".repeat(20)));
+    }
+
+    #[test]
+    fn test_non_utf8_line_with_no_max_line_length() {
+        DeltaTest::with_args(&["--max-line-length=0"])
+            .with_input_bytes(&diff_with_context_line(b"\xa4\xa4abc"))
+            .expect_contains("\n\u{FFFD}\u{FFFD}abc\nnew line\n");
+    }
+
+    #[test]
+    fn test_replacement_character_followed_by_ascii() {
+        // `\u{FFFD}J` once made delta's ANSI parser panic
+        // (https://github.com/dandavison/delta/pull/1117). The context line is not valid UTF-8 and
+        // becomes `\u{FFFD}J` when its invalid byte is replaced; the added line contains
+        // `\u{FFFD}J` itself.
+        let mut input = diff_with_context_line(b"\xffJ");
+        input.extend("+\u{FFFD}J\n".as_bytes());
+        DeltaTest::with_args(&[])
+            .with_input_bytes(&input)
+            .expect_contains("\n\u{FFFD}J\nnew line\n\u{FFFD}J\n");
+    }
+
     #[test]
     fn test_color_only_diff_filter_zero_style_bg() {
         let result =
@@ -2166,6 +2551,18 @@ src/align.rs:71: impl<'a> Alignment<'a> { │
  //         styled(!) zero lines can only be as long as the width fallback of 80
  panic!(); /*     if no tty can be queried, and delta crashes on longer lines: 81
 "#;
+
+    const DIFF_WITH_LONG_FILE_PATH_AND_HUNK_HEADER: &str = "\
+diff --git a/src/handlers/a_long_file_name.rs b/src/handlers/a_long_file_name.rs
+index 8e37a9e..6ce4863 100644
+--- a/src/handlers/a_long_file_name.rs
++++ b/src/handlers/a_long_file_name.rs
+@@ -1,3 +1,3 @@ fn a_long_function_name(an_argument: usize) {
+ a
+-b
++c
+ d
+";
 
     const GIT_DIFF_SINGLE_HUNK: &str = "\
 commit 94907c0f136f46dc46ffae2dc92dca9af7eb7c2e
@@ -2392,6 +2789,16 @@ index 2e73468..8d8b89d 100644
          }
 ";
 
+    const REMOVED_RS_FILE: &str = "\
+diff --git a/main.rs b/main.rs
+deleted file mode 100644
+index 1111111..0000000
+--- a/main.rs
++++ /dev/null
+@@ -1 +0,0 @@
+-fn main() {}
+";
+
     const MODIFIED_DOCKER_AND_RS_FILES: &str = "\
 diff --git a/Dockerfile b/Dockerfile
 index 0123456..1234567 100644
@@ -2525,6 +2932,25 @@ index ca030fd1a0..803be42ca4 160000
 @@ -1 +1 @@
 -Subproject commit ca030fd1a02225a6fc1a834c480276d9c97a8c6f
 +Subproject commit 803be42ca46af0fbc65b54a9abfb499389516939-dirty
+";
+
+    const SUBMODULE_CLEAN: &str = "\
+diff --git a/some_submodule b/some_submodule
+index ca030fd1a0..803be42ca4 160000
+--- a/some_submodule
++++ b/some_submodule
+@@ -1 +1 @@
+-Subproject commit ca030fd1a02225a6fc1a834c480276d9c97a8c6f
++Subproject commit 803be42ca46af0fbc65b54a9abfb499389516939
+";
+
+    const SUBMODULE_DIRTY_AT_SAME_COMMIT: &str = "\
+diff --git a/some_submodule b/some_submodule
+--- a/some_submodule
++++ b/some_submodule
+@@ -1 +1 @@
+-Subproject commit ca030fd1a02225a6fc1a834c480276d9c97a8c6f
++Subproject commit ca030fd1a02225a6fc1a834c480276d9c97a8c6f-dirty
 ";
 
     // See etc/examples/662-submodules
