@@ -458,6 +458,39 @@ fn double_dash_skips_cat_subcommand_and_diffs_files() {
     );
 }
 
+#[cfg(feature = "gitu")]
+#[test]
+fn test_tui_aliases_after_double_dash_are_file_names() {
+    let dir = TempDir::new();
+    std::fs::write(dir.path().join("--tui"), "old line\n").unwrap();
+    std::fs::write(dir.path().join("--gitu"), "new line\n").unwrap();
+
+    let out = delta()
+        .current_dir(dir.path())
+        .args([
+            "--no-gitconfig",
+            "--paging=never",
+            "--raw",
+            "--",
+            "--tui",
+            "--gitu",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        stdout.contains("old line") && stdout.contains("new line"),
+        "{}",
+        stdout
+    );
+}
+
 #[test]
 fn cat_exits_zero_on_broken_pipe() {
     use std::io::Read;
