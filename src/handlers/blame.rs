@@ -479,6 +479,17 @@ mod tests {
     }
 
     #[test]
+    fn test_blame_line_with_ignored_marker_and_blank_boundary_commit() {
+        // With `git blame -b`, an ignored line attributed to a boundary commit keeps its marker.
+        let line = "?        (Alice 2026-12-19 19:03:03 +0000 1) A";
+        let blame = parse_git_blame_line(line, "%Y-%m-%d %H:%M:%S %z").unwrap();
+        assert_eq!(blame.commit, "?");
+        assert_eq!(blame.author, "Alice");
+        assert_eq!(blame.line_number, 1);
+        assert_eq!(blame.code, " A");
+    }
+
+    #[test]
     fn test_format_blame_metadata_with_default_timestamp_output_format() {
         let format_data = make_format_data_with_placeholder("timestamp");
         let blame = make_blame_line_with_time("1996-12-19T16:39:57-08:00");
