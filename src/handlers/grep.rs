@@ -385,8 +385,18 @@ fn make_style_sections<'a>(
 ) -> StyleSectionSpecifier<'a> {
     let mut sections = Vec::new();
     let mut curr = 0;
-    for (start_, end_) in submatches {
-        let (start, end) = (*start_, *end_);
+    for &(start, end) in submatches {
+        // ripgrep's offsets are byte offsets, which can fall inside a multibyte character: for
+        // example `rg --json ""` reports an empty match at every byte. So skip empty matches and
+        // widen the others to character boundaries.
+        if start == end {
+            continue;
+        }
+        let start = line.floor_char_boundary(start).max(curr);
+        let end = line.ceil_char_boundary(end);
+        if start >= end {
+            continue;
+        }
         if start > curr {
             sections.push((non_match_style, &line[curr..start]))
         };

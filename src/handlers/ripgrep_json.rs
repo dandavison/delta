@@ -260,4 +260,21 @@ mod tests {
             }
         )
     }
+
+    #[test]
+    fn test_rg_json_empty_match_inside_multibyte_char() {
+        // Output of `rg --json "" foo.txt` where foo.txt contains "━\n". ripgrep reports an empty
+        // match at every byte offset, including offsets inside the 3-byte character.
+        let data = concat!(
+            r#"{"type":"begin","data":{"path":{"text":"foo.txt"}}}"#,
+            "\n",
+            r#"{"type":"match","data":{"path":{"text":"foo.txt"},"lines":{"text":"━\n"},"line_number":1,"absolute_offset":0,"submatches":[{"match":{"text":""},"start":0,"end":0},{"match":{"text":""},"start":1,"end":1},{"match":{"text":""},"start":2,"end":2},{"match":{"text":""},"start":3,"end":3}]}}"#,
+            "\n",
+            r#"{"type":"end","data":{"path":{"text":"foo.txt"},"binary_offset":null,"stats":{"elapsed":{"secs":0,"nanos":154667,"human":"0.000155s"},"searches":1,"searches_with_match":1,"bytes_searched":4,"bytes_printed":340,"matched_lines":1,"matches":4}}}"#,
+            "\n",
+        );
+        DeltaTest::with_args(&[])
+            .with_input(data)
+            .expect_contains("━");
+    }
 }

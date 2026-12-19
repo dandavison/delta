@@ -1,9 +1,12 @@
 // internal subcommands:
+pub mod cat;
 pub mod generate_completion;
 #[cfg(feature = "gitu")]
 pub mod gitu;
 pub mod list_syntax_themes;
 pub mod parse_ansi;
+#[cfg(feature = "rgi")]
+pub mod rgi;
 mod sample_diff;
 pub mod show_colors;
 pub mod show_config;

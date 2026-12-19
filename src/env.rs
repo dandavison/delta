@@ -46,14 +46,7 @@ impl DeltaEnv {
         let terminal_color_mode = env::var(DELTA_TERMINAL_COLOR_MODE).ok();
 
         let current_dir = env::current_dir().ok();
-        let pagers = (
-            env::var(DELTA_PAGER).ok(),
-            // We're using `bat::config::get_pager_executable` here instead of just returning
-            // the pager from the environment variables, because we want to make sure
-            // that the pager is a valid pager from env and handle the case of
-            // the PAGER being set to something invalid like "most" and "more".
-            bat::config::get_pager_executable(None),
-        );
+        let pagers = (env::var(DELTA_PAGER).ok(), pager_from_bat_pager_or_pager());
 
         Self {
             bat_theme,
@@ -69,6 +62,21 @@ impl DeltaEnv {
             pagers,
             terminal_color_mode,
         }
+    }
+}
+
+/// Return the pager command from BAT_PAGER or PAGER, including its arguments.
+///
+/// `bat::config::get_pager_executable` validates the command and substitutes `less` for pagers
+/// such as `more` and `most` that do not support colors, but it returns the executable only. So
+/// we return the full command from the environment unless bat substituted the executable.
+fn pager_from_bat_pager_or_pager() -> Option<String> {
+    let executable = bat::config::get_pager_executable(None)?;
+    match env::var("BAT_PAGER").or_else(|_| env::var("PAGER")) {
+        Ok(command) if shell_words::split(&command).ok()?.first() == Some(&executable) => {
+            Some(command)
+        }
+        _ => Some(executable),
     }
 }
 
@@ -125,5 +133,14 @@ pub mod tests {
         env::set_var("PAGER", "most");
         let env = DeltaEnv::init();
         assert_eq!(env.pagers.1, Some("less".into()));
+    }
+
+    #[test]
+    fn test_env_parsing_with_pager_with_arguments() {
+        let _guard = ENV_ACCESS.lock().unwrap();
+        let pager = r#"/bin/sh -c "head -10000 | cat""#;
+        env::set_var("PAGER", pager);
+        let env = DeltaEnv::init();
+        assert_eq!(env.pagers.1, Some(pager.into()));
     }
 }

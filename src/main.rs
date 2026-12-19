@@ -28,8 +28,6 @@ use std::ffi::{OsStr, OsString};
 use std::io::{self, BufRead, Cursor, ErrorKind, IsTerminal, Write};
 use std::process::{self, Command, Stdio};
 
-use bytelines::ByteLinesReader;
-
 use crate::cli::Call;
 use crate::config::delta_unreachable;
 use crate::delta::delta;
@@ -65,10 +63,26 @@ fn main() -> std::io::Result<()> {
     {
         process::exit(subcommands::gitu::main(std::env::args_os().skip(2)));
     }
+    // `delta` typed alone in a git repository opens the TUI's status screen. With input piped to it,
+    // or outside a git repository, it is the plain renderer, as always.
+    #[cfg(feature = "gitu")]
+    if std::env::args_os().len() == 1
+        && io::stdin().is_terminal()
+        && git2::Repository::open_from_env().is_ok()
+    {
+        process::exit(subcommands::gitu::main(std::iter::empty()));
+    }
     #[cfg(feature = "gitu")]
     if let Some(message) = subcommands::gitu::misplaced_tui(std::env::args_os()) {
         eprintln!("{message}");
         process::exit(2);
+    }
+    #[cfg(feature = "rgi")]
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| subcommands::rgi::is_rgi(&arg))
+    {
+        process::exit(subcommands::rgi::main(std::env::args_os().skip(2)));
     }
 
     // Do this first because both parsing all the input in `run_app()` and
@@ -116,6 +130,19 @@ pub fn run_app(
     }
     let opt = opt.unwrap_or_else(|| delta_unreachable("Opt is set"));
 
+    #[cfg(feature = "gitu")]
+    if opt.agent_instructions {
+        // FIXME: revert this. delta-gitu 0.1.27 does not have --agent-instructions, so until delta
+        // depends on one that does, delta --agent-instructions prints nothing and exits 0 instead
+        // of failing.
+        if !subcommands::gitu::has_agent_instructions() {
+            return Ok(0);
+        }
+        return Ok(subcommands::gitu::main([OsString::from(
+            "--agent-instructions",
+        )]));
+    }
+
     let subcommand_result = if let Some(shell) = opt.generate_completion {
         Some(subcommands::generate_completion::generate_completion_file(
             shell,
@@ -155,7 +182,58 @@ pub fn run_app(
         subcommands::show_config::show_config(opt, &mut stdout)?;
         return Ok(0);
     }
+    // On unless the features turn it off.
+    let render_markdown_feature = !opt.computed.features_kept_out.contains("render-markdown");
+    let color_mode = opt.computed.color_mode;
     let config = config::Config::from(opt);
+
+    enum RunAction {
+        Cat(subcommands::cat::CatArgs),
+        File(io::BufReader<std::fs::File>),
+        Stdin,
+        SubCommand(SubCommand),
+    }
+
+    // Build the diff command or open the input file before spawning the pager so errors
+    // (e.g. missing file, directory, broken symlinks, invalid --diff-args, or no input) exit immediately
+    // without opening an empty pager.
+    let action = match call {
+        Call::Cat(_, cat_args) => RunAction::Cat(cat_args),
+        Call::DeltaFile(_, path) => {
+            let file = match std::fs::File::open(&path) {
+                Ok(file) => file,
+                Err(err) => {
+                    eprintln!("{}: {err}", path.display());
+                    return Ok(config.error_exit_code);
+                }
+            };
+            if file.metadata().is_ok_and(|m| m.is_dir()) {
+                eprintln!("{}: Is a directory", path.display());
+                return Ok(config.error_exit_code);
+            }
+            RunAction::File(io::BufReader::new(file))
+        }
+        Call::DeltaDiff(_, minus, plus) => {
+            match subcommands::diff::build_diff_cmd(&minus, &plus, &config) {
+                Err(code) => return Ok(code),
+                Ok(val) => RunAction::SubCommand(val),
+            }
+        }
+        Call::SubCommand(_, subcmd) => RunAction::SubCommand(subcmd),
+        Call::Delta(_) => {
+            if io::stdin().is_terminal() {
+                eprintln!(
+                    "\
+                        To use delta you should normally be in a git repo, or pipe some input to it. \
+                        See https://github.com/dandavison/delta#get-started. \
+                        You can also use `delta cat`, or `delta rgi`, or diff two files: `delta file_A file_B`."
+                );
+                return Ok(config.error_exit_code);
+            }
+            RunAction::Stdin
+        }
+        Call::Help(_) | Call::Version(_) => delta_unreachable("handled earlier"),
+    };
 
     // The following block structure is because of `writer` and related lifetimes:
     let pager_cfg = (&config).into();
@@ -172,32 +250,44 @@ pub fn run_app(
         output_type.handle().unwrap()
     };
 
-    let subcmd = match call {
-        Call::DeltaDiff(_, minus, plus) => {
-            match subcommands::diff::build_diff_cmd(&minus, &plus, &config) {
-                Err(code) => return Ok(code),
-                Ok(val) => val,
-            }
+    let subcmd = match action {
+        RunAction::Cat(cat_args) => {
+            return match subcommands::cat::run(
+                &cat_args,
+                &config,
+                cat_args.render_markdown.unwrap_or(render_markdown_feature),
+                color_mode,
+                writer,
+            ) {
+                Ok(code) => Ok(code),
+                Err(error) if error.kind() == ErrorKind::BrokenPipe => Ok(0),
+                Err(error) => {
+                    eprintln!("{error}");
+                    Ok(config.error_exit_code)
+                }
+            };
         }
-        Call::SubCommand(_, subcmd) => subcmd,
-        Call::Delta(_) => SubCommand::none(),
-        Call::Help(_) | Call::Version(_) => delta_unreachable("help/version handled earlier"),
+        RunAction::File(reader) => {
+            let res = delta(reader, &mut writer, &config);
+            if let Err(error) = res {
+                match error.kind() {
+                    ErrorKind::BrokenPipe => return Ok(0),
+                    _ => {
+                        eprintln!("{error}");
+                        return Ok(config.error_exit_code);
+                    }
+                }
+            }
+            return Ok(0);
+        }
+        RunAction::Stdin => SubCommand::none(),
+        RunAction::SubCommand(subcmd) => subcmd,
     };
 
     if subcmd.is_none() {
         // Default delta run: read input from stdin, write to stdout or pager (pager started already^).
 
-        if io::stdin().is_terminal() {
-            eprintln!(
-                "\
-                    The main way to use delta is to configure it as the pager for git: \
-                    see https://github.com/dandavison/delta#get-started. \
-                    You can also use delta to diff two files: `delta file_A file_B`."
-            );
-            return Ok(config.error_exit_code);
-        }
-
-        let res = delta(io::stdin().lock().byte_lines(), &mut writer, &config);
+        let res = delta(io::stdin().lock(), &mut writer, &config);
 
         if let Err(error) = res {
             match error.kind() {
@@ -243,7 +333,7 @@ pub fn run_app(
             .unwrap_or_else(|| panic!("Failed to open stdout"));
         let cmd_stdout_buf = io::BufReader::new(cmd_stdout);
 
-        let res = delta(cmd_stdout_buf.byte_lines(), &mut writer, &config);
+        let res = delta(cmd_stdout_buf, &mut writer, &config);
 
         if let Err(error) = res {
             let _ = cmd.wait(); // for clippy::zombie_processes
@@ -313,4 +403,99 @@ pub fn run_app(
     }
 
     // `output_type` drop impl runs here
+}
+
+#[cfg(test)]
+mod main_tests {
+    use super::*;
+    use crate::tests::integration_test_utils::DeltaTest;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new() -> Self {
+            static COUNTER: AtomicUsize = AtomicUsize::new(0);
+            let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+            let path = std::env::temp_dir()
+                .join(format!("delta-single-file-test-{}-{n}", std::process::id()));
+            std::fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn test_single_file_arg_displays_diff() {
+        let patch = "\
+diff --git a/foo.txt b/foo.txt
+index 1234567..89abcdef 100644
+--- a/foo.txt
++++ b/foo.txt
+@@ -1 +1 @@
+-old
++new
+";
+        let dir = TempDir::new();
+        let patch_path = dir.0.join("test.patch");
+        std::fs::write(&patch_path, patch).unwrap();
+
+        let mut writer = Cursor::new(vec![]);
+        let exit_code = run_app(
+            vec![
+                OsString::from("--no-gitconfig"),
+                OsString::from("--true-color=always"),
+                OsString::from("--width=80"),
+                patch_path.as_os_str().to_os_string(),
+            ],
+            Some(&mut writer),
+        )
+        .unwrap();
+        assert_eq!(exit_code, 0);
+
+        let expected = DeltaTest::with_args(&["--true-color=always", "--width=80"])
+            .with_input(patch)
+            .raw_output;
+        let actual = String::from_utf8(writer.into_inner()).unwrap();
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_single_file_arg_missing_file_returns_error() {
+        let dir = TempDir::new();
+        let missing = dir.0.join("does-not-exist.patch");
+
+        let mut writer = Cursor::new(vec![]);
+        let exit_code = run_app(
+            vec![
+                OsString::from("--no-gitconfig"),
+                missing.as_os_str().to_os_string(),
+            ],
+            Some(&mut writer),
+        )
+        .unwrap();
+        assert_eq!(exit_code, 2);
+    }
+
+    #[test]
+    fn test_single_file_arg_directory_returns_error() {
+        let dir = TempDir::new();
+
+        let mut writer = Cursor::new(vec![]);
+        let exit_code = run_app(
+            vec![
+                OsString::from("--no-gitconfig"),
+                dir.0.as_os_str().to_os_string(),
+            ],
+            Some(&mut writer),
+        )
+        .unwrap();
+        assert_eq!(exit_code, 2);
+    }
 }

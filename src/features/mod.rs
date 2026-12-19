@@ -39,6 +39,10 @@ pub fn make_builtin_features() -> HashMap<String, BuiltinFeature> {
             diff_so_fancy::make_feature().into_iter().collect(),
         ),
         (
+            "difftastic".to_string(),
+            difftastic::make_feature().into_iter().collect(),
+        ),
+        (
             "hyperlinks".to_string(),
             hyperlinks::make_feature().into_iter().collect(),
         ),
@@ -89,6 +93,7 @@ pub mod color_only;
 pub mod diff_highlight;
 pub mod diff_line_metadata;
 pub mod diff_so_fancy;
+pub mod difftastic;
 pub mod hyperlinks;
 pub mod keep_plus_minus_markers;
 pub mod line_numbers;
@@ -104,11 +109,17 @@ pub mod tests {
     use crate::cli;
     use crate::env::DeltaEnv;
     use crate::features::make_builtin_features;
-    use crate::tests::integration_test_utils::make_options_from_args_and_git_config;
+    use crate::tests::integration_test_utils::{
+        make_options_from_args_and_git_config,
+        make_options_from_args_and_git_config_with_custom_env,
+    };
 
     #[test]
     fn test_builtin_features_have_flags_and_these_set_features() {
-        let builtin_features = make_builtin_features();
+        let mut builtin_features = make_builtin_features();
+        // difftastic is enabled only by name, in features: only delta's TUI shows changes as
+        // difftastic sees them, so delta has no flag for it.
+        builtin_features.remove("difftastic");
         let mut args = vec!["delta".to_string()];
         args.extend(builtin_features.keys().map(|s| format!("--{s}")));
         let opt = cli::Opt::from_iter_and_git_config(&DeltaEnv::default(), args, None);
@@ -121,6 +132,13 @@ pub mod tests {
         for feature in builtin_features.keys() {
             assert!(features.contains(feature.as_str()))
         }
+    }
+
+    #[test]
+    fn test_difftastic_is_a_builtin_feature_without_a_flag() {
+        assert!(make_builtin_features().contains_key("difftastic"));
+        let args = ["delta", "--difftastic"].map(String::from);
+        assert!(<cli::Opt as clap::Parser>::try_parse_from(args).is_err());
     }
 
     #[test]
@@ -361,7 +379,26 @@ pub mod tests {
             "blue"
         );
 
-        // Event with --features the main section overrides the feature.
+        // A feature in [delta] `features = ...` is overridden by [delta] itself.
+        let with_config_feature = b"
+[delta]
+    features = my-feature-1
+    minus-style = blue
+
+[delta \"my-feature-1\"]
+    minus-style = green
+";
+        assert_eq!(
+            make_options_from_args_and_git_config(
+                &[],
+                Some(with_config_feature),
+                Some(git_config_path)
+            )
+            .minus_style,
+            "blue"
+        );
+
+        // Even with --features the main section overrides the feature.
         assert_eq!(
             make_options_from_args_and_git_config(
                 &["--features", "my-feature-1"],
@@ -370,6 +407,40 @@ pub mod tests {
             )
             .minus_style,
             "blue"
+        );
+
+        // And with DELTA_FEATURES, which is how many people choose a theme feature, while
+        // adjusting some of its options in [delta].
+        for delta_features in ["+my-feature-1", "my-feature-1"] {
+            assert_eq!(
+                make_options_from_args_and_git_config_with_custom_env(
+                    DeltaEnv {
+                        features: Some(delta_features.to_string()),
+                        ..DeltaEnv::default()
+                    },
+                    &[],
+                    Some(git_config_contents),
+                    Some(git_config_path),
+                )
+                .minus_style,
+                "blue",
+                "DELTA_FEATURES={delta_features}"
+            );
+        }
+
+        // A builtin feature asked for on the command line does override the main section.
+        let with_file_style = b"
+[delta]
+    file-style = red
+";
+        assert_eq!(
+            make_options_from_args_and_git_config(
+                &["--raw"],
+                Some(with_file_style),
+                Some(git_config_path),
+            )
+            .file_style,
+            "raw"
         );
         remove_file(git_config_path).unwrap();
     }
@@ -538,14 +609,8 @@ pub mod tests {
             "blue reverse"
         );
 
-        // Feature contains key, but main [delta] section still wins.
-        // This is equivalent to
-        //
-        // [delta]
-        //     features = my-whitespace-error-style-feature
-        //     whitespace-error-style = blue reverse
-        //
-        // In this situation, the value from the feature is overridden.
+        // Feature contains key, but main [delta] section still wins, even when the feature is
+        // passed on the command line.
         assert_eq!(
             make_options_from_args_and_git_config(
                 &["--features", "my-whitespace-error-style-feature"],

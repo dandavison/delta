@@ -51,7 +51,7 @@ export DELTA_FEATURES=+side-by-side # activate
 export DELTA_FEATURES=+             # deactivate
 ```
 
-This works when `side-by-side` is not set in the main `[delta]` section: like any option set there, a `side-by-side` value (`false`, a minimum width, or `hunk`) takes precedence over the `side-by-side` feature.
+This works when `side-by-side` is not set in the main `[delta]` section. `DELTA_FEATURES=+side-by-side` turns side-by-side on even if `[delta]` has `side-by-side = false`, but `DELTA_FEATURES=+` does not turn it off if `[delta]` turns it on.
 
 To disable the line numbers in side-by-side view, but keep a vertical delimiter line between the left and right panels, use the line-numbers format options. For example:
 
