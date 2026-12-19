@@ -206,7 +206,7 @@ lazy_static! {
 (
     \^?[0-9a-f]{4,40} # commit hash (^ is 'boundary commit' marker)
     |
-    \ {4,40}          # blanked commit hash of a boundary commit (git blame -b)
+    \ +               # boundary commit hash blanked by `git blame -b`
 )
 (?: [^(]+)?        # optional file name (unused; present if file has been renamed; TODO: inefficient?)
 [\ ]
@@ -235,7 +235,7 @@ $
 pub fn parse_git_blame_line<'a>(line: &'a str, timestamp_format: &str) -> Option<BlameLine<'a>> {
     let caps = BLAME_LINE_REGEX.captures(line)?;
 
-    let commit = caps.get(1).unwrap().as_str();
+    let commit = caps.get(1).unwrap().as_str().trim_start();
     let author = caps.get(2).unwrap().as_str();
     let timestamp = caps.get(3).unwrap().as_str();
 
@@ -398,12 +398,35 @@ mod tests {
             "ea82f2d0 (Dan Davison       2021-08-22 18:20:19 -0700 120)             let mut handled_line = self.handle_commit_meta_header_line()?",
             "b2257cfa (Dan Davison  2020-07-18 15:34:43 -0400   1) use std::borrow::Cow;",
             "^35876eaa (Nicholas Marriott 2009-06-01 22:58:49 +0000   38) /* Default grid cell data. */",
-            "         (Nicholas Marriott 2009-06-01 22:58:49 +0000   38) /* Default grid cell data. */",
         ] {
             let caps = BLAME_LINE_REGEX.captures(line);
             assert!(caps.is_some());
             assert!(parse_git_blame_line(line, "%Y-%m-%d %H:%M:%S %z").is_some());
         }
+    }
+
+    #[test]
+    fn test_blame_line_with_blank_boundary_commit() {
+        // `git blame -b` (blame.blankBoundary) replaces the hash of a boundary commit with spaces.
+        for line in &[
+            "         (Bob   2026-12-19 18:18:42 +0000 1) a",
+            "         f.py (Bob   2026-12-19 18:18:42 +0000 1) a",
+        ] {
+            let blame = parse_git_blame_line(line, "%Y-%m-%d %H:%M:%S %z").unwrap();
+            assert_eq!(blame.commit, "");
+            assert_eq!(blame.author, "Bob");
+            assert_eq!(blame.line_number, 1);
+            assert_eq!(blame.code, " a");
+        }
+    }
+
+    #[test]
+    fn test_handle_blame_line_with_blank_boundary_commit() {
+        let mut writer = Cursor::new(vec![]);
+        let config = integration_test_utils::make_config_from_args(&[]);
+        let mut machine = StateMachine::new(&mut writer, &config);
+        machine.line = "         (Bob   2026-12-19 18:18:42 +0000 1) a".into();
+        assert!(machine.handle_blame_line().unwrap());
     }
 
     #[test]
