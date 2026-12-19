@@ -208,7 +208,7 @@ lazy_static! {
                            # ? ignored line (blame.markIgnoredLines),
                            # * unblamable line (blame.markUnblamableLines)
     |
-    \ +                    # boundary commit hash blanked by `git blame -b`
+    [?*]?\ +               # boundary commit hash blanked by `git blame -b`, optionally with a marker
 )
 (?: [^(]+)?        # optional file name (unused; present if file has been renamed; TODO: inefficient?)
 [\ ]
@@ -237,7 +237,7 @@ $
 pub fn parse_git_blame_line<'a>(line: &'a str, timestamp_format: &str) -> Option<BlameLine<'a>> {
     let caps = BLAME_LINE_REGEX.captures(line)?;
 
-    let commit = caps.get(1).unwrap().as_str().trim_start();
+    let commit = caps.get(1).unwrap().as_str().trim();
     let author = caps.get(2).unwrap().as_str();
     let timestamp = caps.get(3).unwrap().as_str();
 
