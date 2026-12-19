@@ -212,7 +212,7 @@ lazy_static! {
 [\ ]
 \(                 # open ( which the previous file name may not contain in case a name does (which is more likely)
 (
-    [^\ ].*[^\ ]   # author name
+    [^\ ](?:.*[^\ ])?   # author name (may be a single character)
 )
 [\ ]+
 (                  # timestamp
@@ -427,6 +427,15 @@ mod tests {
         let mut machine = StateMachine::new(&mut writer, &config);
         machine.line = "         (Bob   2026-12-19 18:18:42 +0000 1) a".into();
         assert!(machine.handle_blame_line().unwrap());
+    }
+
+    #[test]
+    fn test_blame_line_with_single_character_author() {
+        let line = "3e4c342a (n 2026-12-07 21:45:48 +0100 1) 1";
+        let blame_line = parse_git_blame_line(line, "%Y-%m-%d %H:%M:%S %z").unwrap();
+        assert_eq!(blame_line.author, "n");
+        assert_eq!(blame_line.line_number, 1);
+        assert_eq!(blame_line.code, " 1");
     }
 
     #[test]
