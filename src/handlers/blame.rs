@@ -756,6 +756,24 @@ mod tests {
     }
 
     #[test]
+    fn test_format_blame_metadata_with_initials() {
+        let config = integration_test_utils::make_config_from_args(&[]);
+        let format = |fmt: &str, author: &str| {
+            let format_data =
+                format::parse_line_number_format(fmt, &BLAME_PLACEHOLDER_REGEX, false);
+            format_blame_metadata(&format_data, &make_blame_line_with_author(author), &config)
+        };
+        assert_eq!(format("{initials:<3}|", "John Doe"), "JD |");
+        assert_eq!(format("{initials}|", "John Doe"), "JD             |");
+        assert_eq!(
+            format("{initials:<2.2}|", "John Ronald Reuel Tolkien"),
+            "JR|"
+        );
+        assert_eq!(format("{initials:<1}|", "dandavison"), "d|");
+        assert_eq!(format("{initials:<2}|", "E\u{301}dith Piaf"), "E\u{301}P|");
+    }
+
+    #[test]
     fn test_color_assignment() {
         let mut writer = Cursor::new(vec![0; 512]);
         let config = integration_test_utils::make_config_from_args(&[
