@@ -204,9 +204,11 @@ lazy_static! {
         r"(?x)
 ^
 (
-    \^?[0-9a-f]{4,40} # commit hash (^ is 'boundary commit' marker)
+    \^?[?*]?[0-9a-f]{4,40} # commit hash, optionally prefixed by markers: ^ boundary commit,
+                           # ? ignored line (blame.markIgnoredLines),
+                           # * unblamable line (blame.markUnblamableLines)
     |
-    \ +               # boundary commit hash blanked by `git blame -b`
+    [?*]?\ +               # boundary commit hash blanked by `git blame -b`, optionally with a marker
 )
 (?: [^(]+)?        # optional file name (unused; present if file has been renamed; TODO: inefficient?)
 [\ ]
@@ -235,7 +237,7 @@ $
 pub fn parse_git_blame_line<'a>(line: &'a str, timestamp_format: &str) -> Option<BlameLine<'a>> {
     let caps = BLAME_LINE_REGEX.captures(line)?;
 
-    let commit = caps.get(1).unwrap().as_str().trim_start();
+    let commit = caps.get(1).unwrap().as_str().trim();
     let author = caps.get(2).unwrap().as_str();
     let timestamp = caps.get(3).unwrap().as_str();
 
@@ -446,6 +448,45 @@ mod tests {
             "61f180c8 (Kangwook Lee (이강욱) 2021-06-09 23:33:59 +0900 130)     let mut output_type =";
         let caps = BLAME_LINE_REGEX.captures(line).unwrap();
         assert_eq!(caps.get(2).unwrap().as_str(), "Kangwook Lee (이강욱)");
+    }
+
+    #[test]
+    fn test_blame_line_with_ignored_and_unblamable_markers() {
+        // Output of `git blame` with blame.markIgnoredLines and blame.markUnblamableLines.
+        // The markers are kept in the commit field so that delta displays them.
+        for (line, commit) in &[
+            (
+                "^?a21f62 (Dan Davison 2024-01-01 00:00:00 +0000 1) A",
+                "^?a21f62",
+            ),
+            (
+                "?c1a3905 (Dan Davison 2024-01-01 00:00:00 +0000 4) D",
+                "?c1a3905",
+            ),
+            (
+                "*0ad4f73 (Dan Davison 2024-01-01 00:00:00 +0000 5) new",
+                "*0ad4f73",
+            ),
+            (
+                "^?a21f62e6117ad9f77989b663c248a7434339bf (Dan Davison 2024-01-01 00:00:00 +0000 1) A",
+                "^?a21f62e6117ad9f77989b663c248a7434339bf",
+            ),
+        ] {
+            let blame = parse_git_blame_line(line, "%Y-%m-%d %H:%M:%S %z").unwrap();
+            assert_eq!(blame.commit, *commit);
+            assert_eq!(blame.author, "Dan Davison");
+        }
+    }
+
+    #[test]
+    fn test_blame_line_with_ignored_marker_and_blank_boundary_commit() {
+        // With `git blame -b`, an ignored line attributed to a boundary commit keeps its marker.
+        let line = "?        (Alice 2026-12-19 19:03:03 +0000 1) A";
+        let blame = parse_git_blame_line(line, "%Y-%m-%d %H:%M:%S %z").unwrap();
+        assert_eq!(blame.commit, "?");
+        assert_eq!(blame.author, "Alice");
+        assert_eq!(blame.line_number, 1);
+        assert_eq!(blame.code, " A");
     }
 
     #[test]
