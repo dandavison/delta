@@ -32,8 +32,11 @@ Options:
       --blame-format <FMT>
           Format string for git blame commit metadata.
 
-          Available placeholders are "{timestamp}", "{author}", and
-          "{commit}".
+          Available placeholders are "{timestamp}", "{author}", "{author1}"
+          through "{author9}", and "{commit}". The numbered fields select
+          whitespace-separated parts of the author's name. Missing parts are
+          empty before padding. For example, "{author1:<1.1}{author2:<1.1}"
+          displays "John Doe" as "JD".
 
           [default: "{timestamp:<15} {author:<15.14} {commit:<8}"]
 

@@ -255,7 +255,7 @@ pub fn parse_git_blame_line<'a>(line: &'a str, timestamp_format: &str) -> Option
 lazy_static! {
     // line numbers (`{n}`) change with every line and are set separately via `blame-separator-format`
     pub static ref BLAME_PLACEHOLDER_REGEX: Regex =
-        format::make_placeholder_regex(&["timestamp", "author", "commit"]);
+        format::make_placeholder_regex(&["timestamp", "author[1-9]?", "commit"]);
 }
 
 pub fn format_blame_metadata(
@@ -279,6 +279,19 @@ pub fn format_blame_metadata(
                 }))
             }
             Some(Placeholder::Str("author")) => Some(Cow::from(blame.author)),
+            Some(Placeholder::Str(label)) if label.starts_with("author") => {
+                let part = label["author".len()..].parse::<usize>().unwrap();
+                let name = blame.author.split_whitespace().nth(part - 1).unwrap_or("");
+                // Measure only the characters that precision leaves visible.
+                let name = match placeholder
+                    .precision
+                    .and_then(|n| name.char_indices().nth(n))
+                {
+                    Some((end, _)) => &name[..end],
+                    None => name,
+                };
+                Some(Cow::from(name))
+            }
             Some(Placeholder::Str("commit")) => Some(delta::format_raw_line(blame.commit, config)),
             None => None,
             _ => unreachable!("Unexpected `git blame` input"),
@@ -430,6 +443,40 @@ mod tests {
         ]);
         let result = format_blame_metadata(&[format_data], &blame, &config);
         assert_eq!(result.trim(), "1996-12-19 16:39");
+    }
+
+    #[test]
+    fn test_blame_author_initials() {
+        let config = integration_test_utils::make_config_from_args(&[]);
+        let format = "{author1:<1.1}{author2:<1.1}";
+        let data = parse_line_number_format(format, &BLAME_PLACEHOLDER_REGEX, false);
+        let blame = make_blame_line_with_author("John Doe");
+        assert_eq!(format_blame_metadata(&data, &blame, &config), "JD");
+        let blame = make_blame_line_with_author("Prince");
+        assert_eq!(format_blame_metadata(&data, &blame, &config), "P ");
+    }
+
+    #[test]
+    fn test_blame_author_parts() {
+        let config = integration_test_utils::make_config_from_args(&[]);
+        for (author, format, expected) in [
+            (
+                "Éva  van\u{2003}Dijk",
+                "{author3:0}, {author1:1.1}. {author2:0}",
+                "Dijk, É. van",
+            ),
+            ("日本 太郎", "{author1:>4.1}{author2:<4.1}", "  日太  "),
+            ("Solo", "{author:0}|{author2:0}|{author3:>3}", "Solo||   "),
+            (
+                "a b c d e f g h i j",
+                "{author0}{author9:0}{author10}",
+                "{author0}i{author10}",
+            ),
+        ] {
+            let data = parse_line_number_format(format, &BLAME_PLACEHOLDER_REGEX, false);
+            let blame = make_blame_line_with_author(author);
+            assert_eq!(format_blame_metadata(&data, &blame, &config), expected);
+        }
     }
 
     #[test]
