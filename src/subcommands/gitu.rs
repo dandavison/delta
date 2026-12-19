@@ -249,7 +249,7 @@ fn render_markdown(
     let mode = color_mode(&opt);
     let line_numbers = opt.line_numbers && subject != MarkdownSubject::Comment;
     let width = if line_numbers {
-        width.saturating_sub(crate::subcommands::cat::LINE_NUMBER_GUTTER_WIDTH)
+        width.saturating_sub(crate::paint::LINE_NUMBER_GUTTER_WIDTH)
     } else {
         width
     };
@@ -308,7 +308,7 @@ fn with_line_numbers(
     const END: &str = "\x1b\\";
     let gutter = |number: Option<usize>| {
         let number = number.map_or_else(|| " ".repeat(4), |n| format!("{n:>4}"));
-        crate::subcommands::cat::line_number_gutter(
+        crate::paint::line_number_gutter(
             &styles["line-numbers-zero-style"].paint(number).to_string(),
             styles["line-numbers-right-style"],
         )
