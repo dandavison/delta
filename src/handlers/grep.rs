@@ -716,12 +716,14 @@ pub fn parse_grep_line(line: &str) -> Option<GrepLine<'_>> {
                 None
             }
             // Without context options git grep emits only match lines, whose
-            // separator is ':'. So the path is everything before the first
-            // ':', and may contain '-' and '='.
+            // separator is ':'. The path may contain '-' and '='.
             process::CallingProcess::GitGrep(command_line)
                 if !git_grep_emits_context_lines(command_line) =>
             {
-                _parse_git_grep_match_line(line)
+                let numbered = (command_line.short_options.contains("-n")
+                    || command_line.long_options.contains("--line-number"))
+                    && !command_line.long_options.contains("--no-line-number");
+                _parse_git_grep_match_line(line, numbered)
             }
             // `-L` is not included since it means `--follow` to rg.
             process::CallingProcess::OtherGrep(command_line)
@@ -762,6 +764,11 @@ fn git_grep_emits_context_lines(command_line: &process::CommandLine) -> bool {
 }
 
 lazy_static! {
+    // When line numbers were requested, the first :number: separates the
+    // path from the match, even when the path starts with a revision prefix.
+    static ref GIT_GREP_NUMBERED_MATCH_LINE_REGEX: Regex =
+        Regex::new(r"(?x)^ ([^:|\ ][^\r\n]*?) : ([1-9][0-9]*) : (.*) $").unwrap();
+
     static ref GIT_GREP_MATCH_LINE_REGEX: Regex = Regex::new(
         r"(?x)
 ^
@@ -778,8 +785,14 @@ $
     .unwrap();
 }
 
-fn _parse_git_grep_match_line(line: &str) -> Option<GrepLine<'_>> {
-    let caps = GIT_GREP_MATCH_LINE_REGEX.captures(line)?;
+fn _parse_git_grep_match_line(line: &str, numbered: bool) -> Option<GrepLine<'_>> {
+    let caps = if numbered {
+        GIT_GREP_NUMBERED_MATCH_LINE_REGEX
+            .captures(line)
+            .or_else(|| GIT_GREP_MATCH_LINE_REGEX.captures(line))
+    } else {
+        GIT_GREP_MATCH_LINE_REGEX.captures(line)
+    }?;
     Some(GrepLine {
         grep_type: GrepType::Classic,
         path: caps.get(1).unwrap().as_str().into(),
