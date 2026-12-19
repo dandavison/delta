@@ -204,7 +204,9 @@ lazy_static! {
         r"(?x)
 ^
 (
-    \^?\??[0-9a-f]{4,40} # commit hash (^ is 'boundary commit' marker; ? is blame.markIgnoredLines marker)
+    \^?[?*]?[0-9a-f]{4,40} # commit hash, optionally prefixed by markers: ^ boundary commit,
+                           # ? ignored line (blame.markIgnoredLines),
+                           # * unblamable line (blame.markUnblamableLines)
 )
 (?: [^(]+)?        # optional file name (unused; present if file has been renamed; TODO: inefficient?)
 [\ ]
@@ -396,8 +398,6 @@ mod tests {
             "ea82f2d0 (Dan Davison       2021-08-22 18:20:19 -0700 120)             let mut handled_line = self.handle_commit_meta_header_line()?",
             "b2257cfa (Dan Davison  2020-07-18 15:34:43 -0400   1) use std::borrow::Cow;",
             "^35876eaa (Nicholas Marriott 2009-06-01 22:58:49 +0000   38) /* Default grid cell data. */",
-            "?fa16f7883 (Bofakin           2022-06-03 11:32:05 +0200  19)     uint32_t dir;",
-            "^?50079f8d (Bofakin           2022-05-18 21:40:37 +0200 158) public:",
         ] {
             let caps = BLAME_LINE_REGEX.captures(line);
             assert!(caps.is_some());
@@ -411,6 +411,34 @@ mod tests {
             "61f180c8 (Kangwook Lee (이강욱) 2021-06-09 23:33:59 +0900 130)     let mut output_type =";
         let caps = BLAME_LINE_REGEX.captures(line).unwrap();
         assert_eq!(caps.get(2).unwrap().as_str(), "Kangwook Lee (이강욱)");
+    }
+
+    #[test]
+    fn test_blame_line_with_ignored_and_unblamable_markers() {
+        // Output of `git blame` with blame.markIgnoredLines and blame.markUnblamableLines.
+        // The markers are kept in the commit field so that delta displays them.
+        for (line, commit) in &[
+            (
+                "^?a21f62 (Dan Davison 2024-01-01 00:00:00 +0000 1) A",
+                "^?a21f62",
+            ),
+            (
+                "?c1a3905 (Dan Davison 2024-01-01 00:00:00 +0000 4) D",
+                "?c1a3905",
+            ),
+            (
+                "*0ad4f73 (Dan Davison 2024-01-01 00:00:00 +0000 5) new",
+                "*0ad4f73",
+            ),
+            (
+                "^?a21f62e6117ad9f77989b663c248a7434339bf (Dan Davison 2024-01-01 00:00:00 +0000 1) A",
+                "^?a21f62e6117ad9f77989b663c248a7434339bf",
+            ),
+        ] {
+            let blame = parse_git_blame_line(line, "%Y-%m-%d %H:%M:%S %z").unwrap();
+            assert_eq!(blame.commit, *commit);
+            assert_eq!(blame.author, "Dan Davison");
+        }
     }
 
     #[test]
