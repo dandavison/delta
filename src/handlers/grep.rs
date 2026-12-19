@@ -717,11 +717,21 @@ pub fn parse_grep_line(line: &str) -> Option<GrepLine<'_>> {
             }
             // Without context options git grep emits only match lines, whose
             // separator is ':'. So the path is everything before the first
-            // ':', and may contain '-' and '='.
+            // ':', and may contain '-' and '='. With -n, the path is
+            // everything before the first ':<line number>:' instead, since
+            // when a revision is searched the path starts with the revision
+            // and a ':'. Without -n that case can't be told apart from a
+            // line whose contents contain a ':'.
             process::CallingProcess::GitGrep(command_line)
                 if !git_grep_emits_context_lines(command_line) =>
             {
-                _parse_git_grep_match_line(line)
+                if command_line.short_options.contains("-n")
+                    || command_line.long_options.contains("--line-number")
+                {
+                    _parse_git_grep_match_line(&GIT_GREP_NUMBERED_MATCH_LINE_REGEX, line)
+                } else {
+                    _parse_git_grep_match_line(&GIT_GREP_MATCH_LINE_REGEX, line)
+                }
             }
             // `-L` is not included since it means `--follow` to rg.
             process::CallingProcess::OtherGrep(command_line)
@@ -778,8 +788,26 @@ $
     .unwrap();
 }
 
-fn _parse_git_grep_match_line(line: &str) -> Option<GrepLine<'_>> {
-    let caps = GIT_GREP_MATCH_LINE_REGEX.captures(line)?;
+lazy_static! {
+    static ref GIT_GREP_NUMBERED_MATCH_LINE_REGEX: Regex = Regex::new(
+        r"(?x)
+^
+(                        # 1. file name, possibly preceded by a revision and ':'
+    [^:|\ ]                # try to be strict about what a file path can start with
+    (?:.*?[^\ ])?          # a file name cannot end with whitespace
+)
+:                        # match marker
+([0-9]+)                 # 2. line number
+:                        # second match marker
+(.*)                     # 3. code (i.e. line contents)
+$
+"
+    )
+    .unwrap();
+}
+
+fn _parse_git_grep_match_line<'b>(regex: &Regex, line: &'b str) -> Option<GrepLine<'b>> {
+    let caps = regex.captures(line)?;
     Some(GrepLine {
         grep_type: GrepType::Classic,
         path: caps.get(1).unwrap().as_str().into(),
@@ -1047,6 +1075,36 @@ mod tests {
                 line_number: None,
                 line_type: LineType::Match,
                 code: "content".into(),
+                submatches: None,
+            })
+        );
+    }
+
+    #[test]
+    fn test_parse_grep_n_match_in_revision() {
+        // git grep -n needle HEAD: the path is preceded by the revision and a colon.
+        let fake_parent_grep_command = "/usr/local/bin/git --doesnt-matter grep -n needle HEAD";
+        let _args = FakeParentArgs::for_scope(fake_parent_grep_command);
+
+        assert_eq!(
+            parse_grep_line("HEAD:src/foo-bar.rs:3:let x = a:4:b;"),
+            Some(GrepLine {
+                grep_type: GrepType::Classic,
+                path: "HEAD:src/foo-bar.rs".into(),
+                line_number: Some(3),
+                line_type: LineType::Match,
+                code: "let x = a:4:b;".into(),
+                submatches: None,
+            })
+        );
+        assert_eq!(
+            parse_grep_line("src/foo-bar.rs:3:let x = a:4:b;"),
+            Some(GrepLine {
+                grep_type: GrepType::Classic,
+                path: "src/foo-bar.rs".into(),
+                line_number: Some(3),
+                line_type: LineType::Match,
+                code: "let x = a:4:b;".into(),
                 submatches: None,
             })
         );
