@@ -296,6 +296,7 @@ pub fn set_options(
             line_numbers_right_style,
             line_numbers_zero_style,
             pager,
+            pager_args,
             paging_mode,
             parse_ansi,
             // Hack: plus-style must come before plus-*emph-style because the latter default
