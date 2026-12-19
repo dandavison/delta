@@ -85,6 +85,8 @@ fn main() -> std::io::Result<()> {
         process::exit(subcommands::rgi::main(std::env::args_os().skip(2)));
     }
 
+    git_config::init();
+
     // Do this first because both parsing all the input in `run_app()` and
     // listing all processes takes about 50ms on Linux.
     // It also improves the chance that the calling process is still around when
