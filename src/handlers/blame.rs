@@ -392,7 +392,7 @@ mod tests {
     use itertools::Itertools;
     use std::{collections::HashMap, io::Cursor};
 
-    use crate::tests::integration_test_utils;
+    use crate::tests::integration_test_utils::{self, DeltaTest};
 
     use super::*;
 
@@ -487,6 +487,116 @@ mod tests {
         assert_eq!(blame.author, "Alice");
         assert_eq!(blame.line_number, 1);
         assert_eq!(blame.code, " A");
+    }
+
+    #[test]
+    fn test_blame_lines_with_git_date_formats() {
+        // Output of `git blame --date=<format>` for each format. Timestamps that are
+        // not in delta's blame-timestamp-format are displayed as git printed them.
+        for (date_format, line, author, timestamp) in [
+            (
+                "short",
+                "^97971b8 (Jo Q Public       2020-03-05 1) a",
+                "Jo Q Public",
+                "2020-03-05",
+            ),
+            (
+                "iso-strict",
+                "^97971b8 (Jo Q Public       2020-03-05T07:08:09+05:30 1) a",
+                "Jo Q Public",
+                "2020-03-05T07:08:09+05:30",
+            ),
+            (
+                "iso-strict",
+                "19233c17 (A                 2026-12-19T18:18:54Z      2) b",
+                "A",
+                "2026-12-19T18:18:54Z",
+            ),
+            (
+                "rfc",
+                "^97971b8 (Jo Q Public       Thu, 5 Mar 2020 07:08:09 +0530  1) a",
+                "Jo Q Public",
+                "Thu, 5 Mar 2020 07:08:09 +0530",
+            ),
+            (
+                "default",
+                "^97971b8 (Jo Q Public       Thu Mar 5 07:08:09 2020 +0530  1) a",
+                "Jo Q Public",
+                "Thu Mar 5 07:08:09 2020 +0530",
+            ),
+            (
+                "local",
+                "19233c17 (A                 Sat Dec 19 18:18:54 2026       2) b",
+                "A",
+                "Sat Dec 19 18:18:54 2026",
+            ),
+            (
+                "relative",
+                "^97971b8 (Jo Q Public       7 years ago            1) a",
+                "Jo Q Public",
+                "7 years ago",
+            ),
+            (
+                "relative",
+                "815d6f34 (Z           1 year, 1 month ago    8) l5",
+                "Z",
+                "1 year, 1 month ago",
+            ),
+            (
+                "relative",
+                "00000000 (Not Committed Yet 0 seconds ago          3) c",
+                "Not Committed Yet",
+                "0 seconds ago",
+            ),
+            (
+                "human",
+                "^97971b8 (Jo Q Public Mar 5 2020       1) a",
+                "Jo Q Public",
+                "Mar 5 2020",
+            ),
+            (
+                "human",
+                "5ee79c7c (Z           3 hours ago      3) c",
+                "Z",
+                "3 hours ago",
+            ),
+            (
+                "human",
+                "41bdf125 (Z           Wed 10:19 -0800  5) l2",
+                "Z",
+                "Wed 10:19 -0800",
+            ),
+            (
+                "human",
+                "12cdc71f (Z           Mon Nov 9 10:19  6) l3",
+                "Z",
+                "Mon Nov 9 10:19",
+            ),
+            (
+                "unix",
+                "^97971b8 (Jo Q Public       1583372289 1) a",
+                "Jo Q Public",
+                "1583372289",
+            ),
+            (
+                "raw",
+                "^97971b8 (Jo Q Public       1583372289 +0530 1) a",
+                "Jo Q Public",
+                "1583372289 +0530",
+            ),
+        ] {
+            let output = DeltaTest::with_args(&["--blame-format", "{author:<20}|{timestamp:<35}|"])
+                .with_input(line)
+                .output;
+            let output = crate::ansi::strip_ansi_codes(&output);
+            assert!(
+                output.contains(&format!("{author:<20}|{timestamp:<35}|")),
+                "--date={}: {:?} was rendered as {:?}",
+                date_format,
+                line,
+                output
+            );
+        }
     }
 
     #[test]
