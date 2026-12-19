@@ -5,7 +5,6 @@ use std::fs::File;
 use std::io::{BufReader, Write};
 use std::path::Path;
 
-use bytelines::ByteLines;
 use itertools::Itertools;
 
 use crate::ansi;
@@ -215,8 +214,13 @@ impl<'a> DeltaTest<'a> {
     }
 
     pub fn with_input(&self, input: &str) -> DeltaTestOutput {
+        self.with_input_bytes(input.as_bytes())
+    }
+
+    /// Like `with_input`, for input that need not be valid UTF-8.
+    pub fn with_input_bytes(&self, input: &[u8]) -> DeltaTestOutput {
         let _args = FakeParentArgs::for_scope(self.calling_process.as_deref().unwrap_or(""));
-        let raw = run_delta(input, &self.config);
+        let raw = run_delta_bytes(input, &self.config);
         let cooked = if self.explain_ansi_ {
             ansi::explain_ansi(&raw, false)
         } else {
@@ -300,14 +304,14 @@ impl DeltaTestOutput {
 }
 
 pub fn run_delta(input: &str, config: &config::Config) -> String {
+    run_delta_bytes(input.as_bytes(), config)
+}
+
+/// Like `run_delta`, for input that need not be valid UTF-8.
+pub fn run_delta_bytes(input: &[u8], config: &config::Config) -> String {
     let mut writer: Vec<u8> = Vec::new();
 
-    delta(
-        ByteLines::new(BufReader::new(input.as_bytes())),
-        &mut writer,
-        config,
-    )
-    .unwrap();
+    delta(BufReader::new(input), &mut writer, config).unwrap();
     String::from_utf8(writer).unwrap()
 }
 
@@ -323,9 +327,7 @@ pub fn run_delta_with_diff_line_metadata(input: &str, config: &config::Config) -
     let mut writer: Vec<u8> = Vec::new();
     let mut machine = crate::delta::StateMachine::new(&mut writer, config);
     machine.painter.diff_line_metadata = Some(DiffLineMetadata::v1_for_tests());
-    machine
-        .consume(ByteLines::new(BufReader::new(input.as_bytes())))
-        .unwrap();
+    machine.consume(BufReader::new(input.as_bytes())).unwrap();
     drop(machine);
     String::from_utf8(writer).unwrap()
 }

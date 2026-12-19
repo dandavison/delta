@@ -529,6 +529,159 @@ commit 94907c0f136f46dc46ffae2dc92dca9af7eb7c2e
         assert!(output.bytes().all(|b: u8| b != b'\r'));
     }
 
+    /// A diff of one file whose hunk removes `minus` and adds `plus`, after one unchanged line.
+    fn diff_with_changed_lines(minus: &[&str], plus: &[&str]) -> String {
+        let mut diff = format!(
+            "\
+diff --git a/f.txt b/f.txt
+index 0000001..0000002 100644
+--- a/f.txt
++++ b/f.txt
+@@ -1,{} +1,{} @@
+ unchanged\r
+",
+            minus.len() + 1,
+            plus.len() + 1
+        );
+        for line in minus {
+            diff.push_str(&format!("-{line}\n"));
+        }
+        for line in plus {
+            diff.push_str(&format!("+{line}\n"));
+        }
+        diff
+    }
+
+    fn numbered_lines(line_ending: &str) -> Vec<String> {
+        (0..100).map(|i| format!("line {i}{line_ending}")).collect()
+    }
+
+    fn as_strs(lines: &[String]) -> Vec<&str> {
+        lines.iter().map(String::as_str).collect()
+    }
+
+    #[test]
+    fn test_line_endings_are_hidden_when_changed_lines_agree() {
+        let input = diff_with_changed_lines(&["a\r", "b\r"], &["a\r", "c\r"]);
+        for args in [&[][..], &["--side-by-side"], &["--color-only"]] {
+            let config = integration_test_utils::make_config_from_args(args);
+            let output = integration_test_utils::run_delta(&input, &config);
+            assert!(!output.contains(['\r', '␍']), "{:?}:\n{}", args, output);
+            assert!(!output.contains("Line endings"), "{:?}:\n{}", args, output);
+        }
+    }
+
+    #[test]
+    fn test_line_ending_changes_are_shown_on_each_line() {
+        for (minus, plus) in [(["a", "b"], ["a\r", "c"]), (["a\r", "b"], ["a", "c"])] {
+            let input = diff_with_changed_lines(&minus, &plus);
+            for args in [&[][..], &["--side-by-side"], &["--color-only"]] {
+                let config = integration_test_utils::make_config_from_args(args);
+                let output = strip_ansi_codes(&integration_test_utils::run_delta(&input, &config));
+                assert!(!output.contains('\r'), "{:?}:\n{}", args, output);
+                assert_eq!(output.matches('␍').count(), 1, "{:?}:\n{}", args, output);
+                assert!(output.contains("a␍"), "{:?}:\n{}", args, output);
+            }
+        }
+    }
+
+    #[test]
+    fn test_line_ending_changes_in_a_large_block_are_shown_once() {
+        let (lf, crlf) = (numbered_lines(""), numbered_lines("\r"));
+        for (minus, plus, annotation) in [
+            (&lf, &crlf, "\\ Line endings: LF → CRLF"),
+            (&crlf, &lf, "\\ Line endings: CRLF → LF"),
+        ] {
+            let input = diff_with_changed_lines(&as_strs(minus), &as_strs(plus));
+            for args in [&[][..], &["--side-by-side"]] {
+                let config = integration_test_utils::make_config_from_args(args);
+                let output = strip_ansi_codes(&integration_test_utils::run_delta(&input, &config));
+                assert!(!output.contains(['\r', '␍']), "{:?}:\n{}", args, output);
+                assert_eq!(
+                    output.matches(annotation).count(),
+                    1,
+                    "{:?}:\n{}",
+                    args,
+                    output
+                );
+            }
+            let config = integration_test_utils::make_config_from_args(&[]);
+            let output = strip_ansi_codes(&integration_test_utils::run_delta(&input, &config));
+            let lines: Vec<&str> = output.lines().collect();
+            let annotation_line = lines.iter().position(|l| *l == annotation);
+            let last_removed_line = lines.iter().position(|l| *l == "line 99");
+            assert_eq!(
+                annotation_line,
+                last_removed_line.map(|i| i + 1),
+                "{}",
+                output
+            );
+
+            // --color-only must emit one line per input line.
+            let config = integration_test_utils::make_config_from_args(&["--color-only"]);
+            let output = integration_test_utils::run_delta(&input, &config);
+            assert_eq!(output.lines().count(), input.lines().count(), "{}", output);
+        }
+    }
+
+    #[test]
+    fn test_line_ending_annotation_is_not_repeated_for_later_files() {
+        let (lf, crlf) = (numbered_lines(""), numbered_lines("\r"));
+        let converted = diff_with_changed_lines(&as_strs(&lf), &as_strs(&crlf));
+        let edited = diff_with_changed_lines(&as_strs(&lf), &["changed"]).replace("f.txt", "g.txt");
+        let config = integration_test_utils::make_config_from_args(&[]);
+        let output = strip_ansi_codes(&integration_test_utils::run_delta(
+            &format!("{converted}{edited}"),
+            &config,
+        ));
+        assert_eq!(output.matches("Line endings").count(), 1, "{}", output);
+    }
+
+    #[test]
+    fn test_line_ending_change_is_shown_only_on_the_changed_line() {
+        let input = diff_with_changed_lines(&["a\r", "b\r", "c\r"], &["A\r", "B\r", "c"]);
+        for args in [&[][..], &["--side-by-side"], &["--color-only"]] {
+            let config = integration_test_utils::make_config_from_args(args);
+            let output = strip_ansi_codes(&integration_test_utils::run_delta(&input, &config));
+            assert_eq!(output.matches('␍').count(), 1, "{:?}:\n{}", args, output);
+            assert!(output.contains("c␍"), "{:?}:\n{}", args, output);
+        }
+    }
+
+    #[test]
+    fn test_unchanged_mixed_line_endings_in_a_large_block_are_not_noted() {
+        let mixed = |prefix: &str| -> Vec<String> {
+            (0..100)
+                .map(|i| format!("{prefix}{i}{}", if i % 2 == 0 { "\r" } else { "" }))
+                .collect()
+        };
+        let input = diff_with_changed_lines(&as_strs(&mixed("a")), &as_strs(&mixed("b")));
+        let config = integration_test_utils::make_config_from_args(&[]);
+        let output = strip_ansi_codes(&integration_test_utils::run_delta(&input, &config));
+        assert!(!output.contains("Line endings"), "{}", output);
+    }
+
+    #[test]
+    fn test_line_ending_with_two_carriage_returns_writes_no_carriage_return() {
+        let input = diff_with_changed_lines(&["a"], &["a\r\r"]);
+        for args in [&[][..], &["--side-by-side"], &["--color-only"]] {
+            let config = integration_test_utils::make_config_from_args(args);
+            let output = integration_test_utils::run_delta(&input, &config);
+            assert!(!output.contains('\r'), "{:?}:\n{:?}", args, output);
+        }
+    }
+
+    #[test]
+    fn test_raw_output_keeps_line_endings() {
+        let input = format!(
+            "{}not a hunk line\r\n",
+            diff_with_changed_lines(&["a", "b\r"], &["a\r", "c\r"])
+        );
+        let config = integration_test_utils::make_config_from_args(&["--raw"]);
+        let output = integration_test_utils::run_delta(&input, &config);
+        assert_eq!(strip_ansi_codes(&output), input);
+    }
+
     #[test]
     fn test_commit_decoration_style_omit() {
         _do_test_commit_style_no_decoration(&[
@@ -2321,6 +2474,52 @@ src/align.rs:71: impl<'a> Alignment<'a> { │
         (231)三æäöø€ÆÄÖ(normal)〇Øß→
         (231)¶(normal)
         "###);
+    }
+
+    /// A diff whose context line is `context_line`, which need not be valid UTF-8, followed by an
+    /// added line "new line".
+    fn diff_with_context_line(context_line: &[u8]) -> Vec<u8> {
+        let mut input = b"diff --git a/file.txt b/file.txt\n\
+                          --- a/file.txt\n\
+                          +++ b/file.txt\n\
+                          @@ -1 +1,2 @@\n "
+            .to_vec();
+        input.extend(context_line);
+        input.extend(b"\n+new line\n");
+        input
+    }
+
+    #[test]
+    fn test_non_utf8_line_longer_than_max_syntax_length_followed_by_ansi_sequence() {
+        // https://github.com/dandavison/delta/issues/2316
+        let mut context_line = vec![0xa4; 20];
+        context_line.extend(b"\x1b[K");
+        let result = DeltaTest::with_args(&["--max-syntax-highlighting-length=10"])
+            .with_input_bytes(&diff_with_context_line(&context_line));
+        // As with valid UTF-8 lines, escape sequences in the input line are not passed through.
+        assert!(!result.raw_output.contains("\x1b[K"));
+        // Each invalid byte is shown as U+FFFD.
+        result.expect_contains(&format!("\n{}\nnew line\n", "\u{FFFD}".repeat(20)));
+    }
+
+    #[test]
+    fn test_non_utf8_line_with_no_max_line_length() {
+        DeltaTest::with_args(&["--max-line-length=0"])
+            .with_input_bytes(&diff_with_context_line(b"\xa4\xa4abc"))
+            .expect_contains("\n\u{FFFD}\u{FFFD}abc\nnew line\n");
+    }
+
+    #[test]
+    fn test_replacement_character_followed_by_ascii() {
+        // `\u{FFFD}J` once made delta's ANSI parser panic
+        // (https://github.com/dandavison/delta/pull/1117). The context line is not valid UTF-8 and
+        // becomes `\u{FFFD}J` when its invalid byte is replaced; the added line contains
+        // `\u{FFFD}J` itself.
+        let mut input = diff_with_context_line(b"\xffJ");
+        input.extend("+\u{FFFD}J\n".as_bytes());
+        DeltaTest::with_args(&[])
+            .with_input_bytes(&input)
+            .expect_contains("\n\u{FFFD}J\nnew line\n\u{FFFD}J\n");
     }
 
     #[test]

@@ -423,7 +423,7 @@ fn a_section_with_the_same_name_as_a_builtin_applies_whenever_the_builtin_is_on(
         "M",
     );
 
-    // A setting in [delta] itself still beats every feature.
+    // An active builtin feature's section beats a top-level setting in [delta].
     let in_delta = format!(
         "[delta]\n    side-by-side = true\n    line-numbers-left-format = \"{{nm:>1}}D\"\n{sections}"
     );
@@ -431,7 +431,7 @@ fn a_section_with_the_same_name_as_a_builtin_applies_whenever_the_builtin_is_on(
         "line-numbers-left-format in [delta]".to_string(),
         options(&[], None, &in_delta),
         "line-numbers-left-format",
-        "{nm:>1}D",
+        "{nm:>1}S",
     );
     assert_no_failures(failures);
 }
@@ -818,10 +818,11 @@ fn a_switch_features_own_option_keeps_its_place_in_the_feature_list() {
     assert_no_failures(failures);
 }
 
-/// The command line beats a section with the name of a builtin feature: that section beats only
-/// the features in git config.
+/// A builtin feature on the command line beats a section with the name of a builtin feature. That
+/// section is the user's own setting, like [delta], so it beats a feature of the user's own, even
+/// one on the command line.
 #[test]
-fn the_command_line_beats_a_section_with_the_name_of_a_builtin_feature() {
+fn a_builtin_feature_on_the_command_line_beats_a_section_with_the_name_of_a_builtin_feature() {
     let mut failures = Vec::new();
     let git_config =
         "[delta]\n    line-numbers = true\n[delta \"line-numbers\"]\n    file-style = blue box\n";
@@ -832,7 +833,7 @@ fn the_command_line_beats_a_section_with_the_name_of_a_builtin_feature() {
     }
     let git_config = "[delta]\n    navigate = true\n[delta \"navigate\"]\n    file-modified-label = S\n[delta \"o\"]\n    file-modified-label = O\n";
     match options(&[], Some("+o"), git_config) {
-        Ok(opt) if opt.file_modified_label == "O" => {}
+        Ok(opt) if opt.file_modified_label == "S" => {}
         Ok(opt) => failures.push(format!(
             "DELTA_FEATURES=+o: file-modified-label is {:?}",
             opt.file_modified_label

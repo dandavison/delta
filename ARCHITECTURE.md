@@ -158,7 +158,7 @@ Each of these modules must export a function named `make_feature` whose job is t
 
 ## TUI mode (`delta tui`)
 
-`delta tui` runs gitu, from the [`delta-gitu`](https://crates.io/crates/delta-gitu) crate (a [fork](https://github.com/dandavison/gitu) of [gitu](https://github.com/altsem/gitu)), inside the delta process ([`src/subcommands/gitu.rs`](src/subcommands/gitu.rs)). It sets the running delta binary as gitu's diff renderer. delta is still a one-pass filter: gitu runs it as a child process for each diff it draws.
+`delta tui` runs gitu, from the [`delta-tui`](https://crates.io/crates/delta-tui) crate (a [fork](https://github.com/dandavison/delta-tui) of [gitu](https://github.com/altsem/gitu)), inside the delta process ([`src/subcommands/gitu.rs`](src/subcommands/gitu.rs)). It sets the running delta binary as gitu's diff renderer. delta is still a one-pass filter: gitu runs it as a child process for each diff it draws.
 
 <img width="800px" src="etc/architecture/gitu.svg" alt="delta tui processes" />
 

@@ -1,17 +1,19 @@
 # Full --help output
 
 ```txt
-A viewer for git and diff output. `delta tui` runs it as an interactive git
-client and pager: see `delta tui --help`.
+A viewer for git and diff output. `delta tui` (experimental), or `delta`
+alone in a git repository, runs it in interactive mode.
 
 Usage: delta [OPTIONS] [MINUS_FILE] [PLUS_FILE]
 
 Arguments:
   [MINUS_FILE]
-          First file to be compared when delta is being used to diff two
-          files.
+          File to display when passed as a single argument, or the first file
+          to be compared when delta is being used to diff two files.
 
-          `delta file1 file2` is equivalent to `diff -u file1 file2 | delta`.
+          `delta file.patch` displays a diff/patch file (use `-` to read from
+          stdin). `delta file1 file2` is equivalent to `diff -u file1 file2 |
+          delta`.
 
   [PLUS_FILE]
           Second file to be compared when delta is being used to diff two
@@ -99,7 +101,10 @@ Options:
 
       --commit-regex <REGEX>
           Regular expression used to identify the commit line when parsing
-          git output
+          git output.
+
+          `delta tui` takes the commit from what a group named `commit`
+          matched, or else from the word after the match.
 
           [default: "^commit "]
 
@@ -306,6 +311,27 @@ Options:
           detected, otherwise "classic"
 
           [possible values: ripgrep, classic]
+
+      --cat-highlight-line-style <STYLE>
+          Style string for lines highlighted by `delta cat -H`.
+
+          See STYLES section.
+
+      --rgi-preview-window <SPEC>
+          `fzf --preview-window` specification for `delta rgi`
+
+      --rgi-editor <EDITOR>
+          Editor opened on Enter in `delta rgi`
+
+      --rgi-alt-editor <EDITOR>
+          Editor opened on Alt+Enter in `delta rgi`
+
+      --rgi-fzf-opts <OPTS>
+          Extra `fzf` options appended after `rgi`'s defaults in `delta rgi`
+
+      --rgi-preview-raw
+          Show raw syntax-highlighted markdown in `delta rgi` previews
+          instead of rendering it
 
       --grep-match-line-style <STYLE>
           Style string for matching lines of grep output.
@@ -844,13 +870,6 @@ Options:
           [default: auto]
           [possible values: auto, always, never]
 
-      --agent-instructions
-          Print instructions for AI agents on using delta.
-
-          They are a skill: markdown with YAML front matter, which can be
-          saved as a SKILL.md. For now they cover reviewing code with a
-          person in delta tui. Same as `delta tui --agent-instructions`.
-
       --whitespace-error-style <STYLE>
           Style string for whitespace errors.
 
@@ -973,18 +992,20 @@ Features
   [delta]
       features = my-highlight-styles-colors-feature my-line-number-styles-feature
 
-  If more than one feature sets the same option, the last one wins, with two
-  exceptions. A section with the same name as a builtin feature, such as
-  [delta "side-by-side"], beats every other feature while that builtin
-  feature is in effect. And what a switch feature (side-by-side,
-  line-numbers, keep-plus-minus-markers, navigate, hyperlinks) sets besides
-  its own option, such as side-by-side's line-number formats, is a default
-  that any of your features beats.
+  If more than one feature sets the same option, the last one wins, except
+  that what a switch feature (side-by-side, line-numbers,
+  keep-plus-minus-markers, navigate, hyperlinks) sets besides its own option,
+  such as side-by-side's line-number formats, is a default that any of your
+  features beats.
 
-  If an option is present in the [delta] section, then features are not
-  considered at all. The exception is a switch feature named in --features or
-  DELTA_FEATURES, which is the same as its flag: DELTA_FEATURES=+side-by-side
-  turns side-by-side on even if [delta] has side-by-side = false.
+  An option set in the [delta] section beats every feature of your own, even
+  one named in --features or DELTA_FEATURES. So does an option set in the
+  section for the current mode ([delta "dark"] or [delta "light"]), or in a
+  section with the same name as a builtin feature in effect, such as [delta
+  "side-by-side"]; these two beat [delta]. A builtin feature named on the
+  command line beats all of these: delta --raw shows raw file headers even if
+  [delta] sets file-style, and DELTA_FEATURES=+side-by-side turns
+  side-by-side on even if [delta] has side-by-side = false.
 
   If you want an option to be fully overridable by a feature and also have a
   non default value when no features are used, then you need to define a

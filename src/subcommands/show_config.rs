@@ -51,7 +51,8 @@ fn option_values(opt: &cli::Opt) -> Vec<(String, String)> {
         diff_highlight,
         diff_so_fancy,
         no_gitconfig,
-        raw
+        raw,
+        rgi_preview_raw
     );
     strings!(
         config,
@@ -59,7 +60,14 @@ fn option_values(opt: &cli::Opt) -> Vec<(String, String)> {
         wrap_max_lines,
         wrap_right_percent,
     );
-    optional_strings!(features, map_styles);
+    optional_strings!(
+        features,
+        map_styles,
+        rgi_alt_editor,
+        rgi_editor,
+        rgi_fzf_opts,
+        rgi_preview_window
+    );
     options.push((
         "file-transformation".to_string(),
         format_option_value(opt.file_regex_replacement.as_deref().unwrap_or("")),
@@ -278,6 +286,10 @@ fn write_additional_styles(config: &config::Config, writer: &mut dyn Write) -> s
         (
             "grep-header-file-style",
             Some(config.classic_grep_header_file_style),
+        ),
+        (
+            "cat-highlight-line-style",
+            Some(config.cat_highlight_line_style),
         ),
         ("grep-match-line-style", Some(config.grep_match_line_style)),
         ("grep-match-word-style", Some(config.grep_match_word_style)),

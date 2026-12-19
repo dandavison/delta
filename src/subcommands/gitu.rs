@@ -5,12 +5,12 @@ use std::ffi::OsString;
 use std::sync::Arc;
 use std::{backtrace::Backtrace, env, panic};
 
-use ::gitu::cli::Args;
-use ::gitu::config::{
-    self, ColorMode, Config, EnabledFeatures, RendererGitConfig, RendererOptions,
-    RendererSideBySide,
+use ::delta_tui::cli::Args;
+use ::delta_tui::config::{
+    self, ColorMode, Config, EnabledFeatures, MarkdownRenderer, MarkdownSubject, RendererGitConfig,
+    RendererOptions, RendererSideBySide,
 };
-use ::gitu::{error::Error, term, Res};
+use ::delta_tui::{error::Error, term, Res};
 use clap::CommandFactory;
 
 use crate::git_config::GitConfig;
@@ -18,7 +18,7 @@ use crate::git_config::GitConfig;
 const ABOUT: &str = "An interactive git client and pager, with delta as its renderer.
 
 Based on gitu by altsem (https://github.com/altsem/gitu), a git client inspired \
-by Magit, embedded via the delta-gitu fork (https://github.com/dandavison/gitu).";
+by Magit, embedded via the delta-tui crate (https://github.com/dandavison/delta-tui).";
 
 /// Where delta's own options go, for a user who gave them to `delta tui`.
 const DELTA_OPTIONS_GO_IN_GIT_CONFIG: &str = "delta's own options cannot be given with delta tui. \
@@ -48,7 +48,7 @@ pub fn main(args: impl IntoIterator<Item = OsString>) -> i32 {
     }
 }
 
-/// Whether this delta-gitu has `--agent-instructions`.
+/// Whether this delta-tui has `--agent-instructions`.
 pub fn has_agent_instructions() -> bool {
     Args::command()
         .get_arguments()
@@ -56,7 +56,7 @@ pub fn has_agent_instructions() -> bool {
 }
 
 fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Args, clap::Error> {
-    ::gitu::cli::try_parse_with(
+    ::delta_tui::cli::try_parse_with(
         Args::command()
             .name("delta tui")
             .bin_name("delta tui")
@@ -106,7 +106,7 @@ fn run(args: &Args) -> Res<i32> {
         return Ok(0);
     }
     if args.log {
-        simple_logging::log_to_file(::gitu::LOG_FILE_NAME, log::LevelFilter::Debug)
+        simple_logging::log_to_file(::delta_tui::LOG_FILE_NAME, log::LevelFilter::Debug)
             .map_err(Error::OpenLogFile)?;
     }
 
@@ -116,28 +116,22 @@ fn run(args: &Args) -> Res<i32> {
     let env = crate::env::DeltaEnv::init();
     let opt = delta_options(&env, GitConfig::try_create(&env));
     tell_gitu_about_delta(&mut config, &opt);
-    // The deltas gitu runs write to pipes, so they cannot ask the terminal its
-    // background; this one asked, unless git config sets light or dark, before
-    // gitu takes the terminal over.
-    if let Some(mode) = opt.computed.terminal_color_mode {
-        let mode = match mode {
-            crate::color::ColorMode::Dark => "dark",
-            crate::color::ColorMode::Light => "light",
-        };
+    // The deltas gitu runs, and in-process option helpers that run while gitu owns the terminal,
+    // must not ask the terminal its background.
+    if let Some(mode) = crate::options::theme::terminal_color_mode_for_child_deltas(&opt) {
         env::set_var(crate::env::DELTA_TERMINAL_COLOR_MODE, mode);
     }
     let config = Arc::new(config);
 
-    let hook_config = config.clone();
     panic::set_hook(Box::new(move |panic_info| {
-        if let Err(err) = term::backend().reset_term(&hook_config) {
+        if let Err(err) = term::backend().reset_term() {
             eprintln!("Error: {err}");
         }
         eprintln!("{panic_info}");
         eprintln!("trace: \n{}", Backtrace::force_capture());
     }));
 
-    ::gitu::run(config, args, &mut term::backend())
+    ::delta_tui::run(config, args, &mut term::backend())
 }
 
 /// Make gitu render diffs with this delta executable, whatever gitu's own config
@@ -146,6 +140,16 @@ fn run(args: &Args) -> Res<i32> {
 fn use_delta_as_renderer(config: &mut Config, delta: &str) {
     let diff = &mut config.general.diff_renderer;
     diff.command = vec![delta.into()];
+    diff.cat_command = vec![
+        delta.into(),
+        "--paging=never".into(),
+        "cat".into(),
+        "--color=always".into(),
+    ];
+    #[cfg(feature = "rgi")]
+    {
+        diff.rg_command = vec![delta.into(), "rgi".into()];
+    }
 }
 
 /// Tell gitu what delta does with the user's config: the mode it renders in, so
@@ -166,6 +170,13 @@ fn tell_gitu_about_delta(config: &mut Config, opt: &crate::cli::Opt) {
         };
         enabled_features(&env, GitConfig::try_create(&env))
     });
+    renderer.cat_enabled_features = EnabledFeatures::new(|dir| {
+        let env = crate::env::DeltaEnv {
+            current_dir: Some(dir.to_path_buf()),
+            ..crate::env::DeltaEnv::init()
+        };
+        cat_enabled_features(&env, GitConfig::try_create(&env))
+    });
     renderer.git_config = RendererGitConfig::new(|dir| crate::git_config::open(Some(dir)).1);
     renderer.options = RendererOptions::new(
         |dir, features, names| {
@@ -184,14 +195,157 @@ fn tell_gitu_about_delta(config: &mut Config, opt: &crate::cli::Opt) {
         };
         draws_side_by_side(&env, GitConfig::try_create(&env))
     });
+    // Read the user's config again on each render, so that markdown follows a change to it made
+    // during the session, such as switching between light and dark.
+    config.general.markdown_renderer =
+        MarkdownRenderer::new(|dir, features, input, width, file_path, subject| {
+            let Some(dir) = dir else {
+                return Err("markdown was rendered before gitu resolved its config".to_owned());
+            };
+            let env = options_env(dir, features);
+            render_markdown(
+                input,
+                width,
+                file_path,
+                markdown_options(&env, GitConfig::try_create(&env), subject),
+                subject,
+            )
+        });
+}
+
+/// delta's options for drawing markdown, `subject`: those of `delta cat` for a file shown whole.
+fn markdown_options(
+    env: &crate::env::DeltaEnv,
+    git_config: Option<GitConfig>,
+    subject: MarkdownSubject,
+) -> crate::cli::Opt {
+    match subject {
+        MarkdownSubject::File => {
+            crate::cli::Opt::from_iter_and_git_config_for_cat(env, ["delta"], git_config)
+        }
+        MarkdownSubject::AddedFile | MarkdownSubject::Comment => delta_options(env, git_config),
+    }
+}
+
+/// Render raw markdown, `subject`, in-process using `pulldown-cmark-mdcat` with OSC 1717 V1
+/// source-line metadata, with the syntax set, syntax theme, and light/dark mode of delta's options
+/// `opt`. A file, but not a comment, has line numbers if `opt` turns them on.
+fn render_markdown(
+    input: &str,
+    width: usize,
+    file_path: &str,
+    opt: crate::cli::Opt,
+    subject: MarkdownSubject,
+) -> Result<String, String> {
+    use pulldown_cmark::{Options, Parser};
+    use pulldown_cmark_mdcat::resources::NoopResourceHandler;
+    use pulldown_cmark_mdcat::terminal::{TerminalProgram, TerminalSize};
+    use pulldown_cmark_mdcat::{CodeBlockWidth, Environment, HeadingRules, Settings, Theme};
+
+    let options = Options::ENABLE_TASKLISTS
+        | Options::ENABLE_STRIKETHROUGH
+        | Options::ENABLE_TABLES
+        | Options::ENABLE_YAML_STYLE_METADATA_BLOCKS;
+    let mode = color_mode(&opt);
+    let line_numbers = opt.line_numbers && subject != MarkdownSubject::Comment;
+    let width = if line_numbers {
+        width.saturating_sub(crate::subcommands::cat::LINE_NUMBER_GUTTER_WIDTH)
+    } else {
+        width
+    };
+    let parser = Parser::new_ext(input, options);
+    let settings = Settings {
+        terminal_capabilities: TerminalProgram::Ansi.capabilities(),
+        terminal_size: TerminalSize {
+            columns: std::convert::TryFrom::try_from(width).unwrap_or(u16::MAX),
+            ..TerminalSize::default()
+        },
+        syntax_set: &opt.computed.syntax_set,
+        syntax_theme: opt.computed.syntax_theme.clone().unwrap_or_default(),
+        theme: if matches!(mode, ColorMode::Light) {
+            Theme::light()
+        } else {
+            Theme::dark()
+        },
+        heading_rules: HeadingRules::default(),
+        code_block_width: CodeBlockWidth::Variable,
+        tab_width: 8,
+        hard_breaks: true,
+    };
+    let base_dir = env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+    let md_env = Environment::for_local_directory(&base_dir)
+        .map_err(|e| format!("markdown renderer environment error: {e}"))?;
+    let mut out = Vec::new();
+    pulldown_cmark_mdcat::push_tty_with_line_metadata(
+        &settings,
+        &md_env,
+        &NoopResourceHandler,
+        &mut out,
+        input,
+        file_path,
+        parser.into_offset_iter(),
+    )
+    .map_err(|e| format!("markdown renderer error: {e}"))?;
+    let rendered =
+        String::from_utf8(out).map_err(|e| format!("markdown renderer UTF-8 error: {e}"))?;
+    Ok(if line_numbers {
+        with_line_numbers(&rendered, &crate::parse_styles::parse_styles(&opt))
+    } else {
+        rendered
+    })
+}
+
+/// `rendered`, markdown drawn with OSC 1717 records, with a line-number gutter, as `delta cat`
+/// draws one, after each row's record: the number of the row's source line on the first row of
+/// that line, and no number on the rows after it or on a row with no record, such as a blank row.
+/// The handshake row is left as it is.
+fn with_line_numbers(
+    rendered: &str,
+    styles: &std::collections::HashMap<String, crate::style::Style>,
+) -> String {
+    const HANDSHAKE: &str = "\x1b]1717;1\x1b\\";
+    const RECORD: &str = "\x1b]1717;1;c;";
+    const END: &str = "\x1b\\";
+    let gutter = |number: Option<usize>| {
+        let number = number.map_or_else(|| " ".repeat(4), |n| format!("{n:>4}"));
+        crate::subcommands::cat::line_number_gutter(
+            &styles["line-numbers-zero-style"].paint(number).to_string(),
+            styles["line-numbers-right-style"],
+        )
+    };
+    let mut out = String::with_capacity(rendered.len());
+    let mut previous = None;
+    for row in rendered.split_inclusive('\n') {
+        if row.trim_end_matches('\n') == HANDSHAKE {
+            out.push_str(row);
+            continue;
+        }
+        let record = row.strip_prefix(RECORD).and_then(|rest| {
+            let line = rest.split(';').next()?.parse::<usize>().ok()?;
+            let end = RECORD.len() + rest.find(END)? + END.len();
+            Some((line, end))
+        });
+        match record {
+            Some((line, end)) => {
+                let number = (previous != Some(line)).then_some(line);
+                previous = Some(line);
+                out.push_str(&row[..end]);
+                out.push_str(&gutter(number));
+                out.push_str(&row[end..]);
+            }
+            None => {
+                out.push_str(&gutter(None));
+                out.push_str(row);
+            }
+        }
+    }
+    out
 }
 
 /// Whether delta draws side by side in `env`, whose `COLUMNS` is the width it draws at: a
 /// minimum width such as `side-by-side = 120` must be met.
 fn draws_side_by_side(env: &crate::env::DeltaEnv, git_config: Option<GitConfig>) -> bool {
-    // gitu has the terminal, so delta must not ask it its background.
-    let args = ["delta", "--detect-dark-light=never"];
-    crate::cli::Opt::from_iter_and_git_config(env, args, git_config)
+    crate::cli::Opt::from_iter_and_git_config(env, ["delta"], git_config)
         .computed
         .side_by_side
 }
@@ -214,15 +368,29 @@ fn options_env(dir: &std::path::Path, features: Option<&str>) -> crate::env::Del
 /// enabled with a minimum width, such as side-by-side = 140, counts whatever the
 /// terminal's width: the user's rule decides whether it is in effect.
 fn enabled_features(env: &crate::env::DeltaEnv, git_config: Option<GitConfig>) -> Vec<String> {
+    enabled_features_for_mode(env, git_config, false)
+}
+
+fn cat_enabled_features(env: &crate::env::DeltaEnv, git_config: Option<GitConfig>) -> Vec<String> {
+    enabled_features_for_mode(env, git_config, true)
+}
+
+fn enabled_features_for_mode(
+    env: &crate::env::DeltaEnv,
+    git_config: Option<GitConfig>,
+    is_cat: bool,
+) -> Vec<String> {
     let env = crate::env::DeltaEnv {
         // Wider than any minimum width a config gives, so that every one is met. delta only
         // settles its options here; nothing is rendered at this width.
         columns: Some(u32::MAX.to_string()),
         ..env.clone()
     };
-    // gitu has the terminal, so delta must not ask it its background.
-    let args = ["delta", "--detect-dark-light=never"];
-    let opt = crate::cli::Opt::from_iter_and_git_config(&env, args, git_config);
+    let opt = if is_cat {
+        crate::cli::Opt::from_iter_and_git_config_for_cat(&env, ["delta"], git_config)
+    } else {
+        crate::cli::Opt::from_iter_and_git_config(&env, ["delta"], git_config)
+    };
     // What a builtin feature brings in as a default, such as side-by-side's line numbers, is not
     // enabled by the user's config.
     opt.features
@@ -243,9 +411,7 @@ fn option_values(
     git_config: Option<GitConfig>,
     names: &[&str],
 ) -> Vec<Option<String>> {
-    // gitu has the terminal, so delta must not ask it its background.
-    let args = ["delta", "--detect-dark-light=never"];
-    let mut opt = crate::cli::Opt::from_iter_and_git_config(env, args, git_config);
+    let mut opt = crate::cli::Opt::from_iter_and_git_config(env, ["delta"], git_config);
     let mut git_config = opt.git_config.take();
     let builtin_features = crate::features::make_builtin_features();
     names
@@ -272,9 +438,7 @@ fn option_lists(
     git_config: Option<GitConfig>,
     names: &[&str],
 ) -> Vec<Vec<String>> {
-    // gitu has the terminal, so delta must not ask it its background.
-    let args = ["delta", "--detect-dark-light=never"];
-    let mut opt = crate::cli::Opt::from_iter_and_git_config(env, args, git_config);
+    let mut opt = crate::cli::Opt::from_iter_and_git_config(env, ["delta"], git_config);
     let Some(git_config) = opt.git_config.take() else {
         return vec![vec![]; names.len()];
     };
@@ -422,7 +586,7 @@ mod tests {
     #[test]
     fn test_gitu_reads_the_git_config_delta_reads() {
         let repo = std::env::temp_dir().join(format!(
-            "delta-gitu-test-repo-{}-{:?}",
+            "delta-tui-test-repo-{}-{:?}",
             std::process::id(),
             std::thread::current().id()
         ));
@@ -473,7 +637,7 @@ mod tests {
     /// `DELTA_FEATURES` gives them, at a width of `columns`.
     fn side_by_side_with(git_config: &str, features: Option<&str>, columns: usize) -> bool {
         let path = std::env::temp_dir().join(format!(
-            "delta-gitu-test-side-by-side-{}-{:?}.gitconfig",
+            "delta-tui-test-side-by-side-{}-{:?}.gitconfig",
             std::process::id(),
             std::thread::current().id()
         ));
@@ -608,7 +772,7 @@ mod tests {
 
     fn options_with(git_config: &str) -> crate::cli::Opt {
         let path = std::env::temp_dir().join(format!(
-            "delta-gitu-test-{}-{:?}.gitconfig",
+            "delta-tui-test-{}-{:?}.gitconfig",
             std::process::id(),
             std::thread::current().id()
         ));
@@ -627,7 +791,7 @@ mod tests {
     /// The features gitu is told `git_config` enables, when it asks.
     fn enabled_with(git_config: &str) -> Vec<String> {
         let path = std::env::temp_dir().join(format!(
-            "delta-gitu-test-enabled-{}-{:?}.gitconfig",
+            "delta-tui-test-enabled-{}-{:?}.gitconfig",
             std::process::id(),
             std::thread::current().id()
         ));
@@ -651,7 +815,7 @@ mod tests {
         names: &[&str],
     ) -> Vec<Option<String>> {
         let path = std::env::temp_dir().join(format!(
-            "delta-gitu-test-values-{}-{:?}.gitconfig",
+            "delta-tui-test-values-{}-{:?}.gitconfig",
             std::process::id(),
             std::thread::current().id()
         ));
@@ -706,7 +870,7 @@ mod tests {
     /// `DELTA_FEATURES` gives them.
     fn lists_with(git_config: &str, features: Option<&str>, names: &[&str]) -> Vec<Vec<String>> {
         let path = std::env::temp_dir().join(format!(
-            "delta-gitu-test-lists-{}-{:?}.gitconfig",
+            "delta-tui-test-lists-{}-{:?}.gitconfig",
             std::process::id(),
             std::thread::current().id()
         ));
@@ -767,7 +931,7 @@ mod tests {
     /// options, with `features` in force as `DELTA_FEATURES` gives them.
     fn tui_config_with(git_config: &str, features: Option<&str>) -> Config {
         let path = std::env::temp_dir().join(format!(
-            "delta-gitu-test-tui-config-{}-{:?}.gitconfig",
+            "delta-tui-test-tui-config-{}-{:?}.gitconfig",
             std::process::id(),
             std::thread::current().id()
         ));
@@ -805,7 +969,7 @@ mod tests {
 
     /// A feature holding TUI settings: a setting, a style, a command and the command's key.
     const TUI_FEATURE: &str = "[delta \"tui\"]\n\
-                               \tstart-folded = true\n\
+                               \tstart-folded = auto\n\
                                \thash-style = red\n\
                                \tcommand = hello echo hello\n\
                                \tfeature-key = hello t\n";
@@ -816,10 +980,15 @@ mod tests {
     }
 
     fn holds_the_tui_feature(config: &Config) -> bool {
-        config.general.start_folded
+        config.general.start_folded == config::StartFolded::Auto
             && is_red(&config.style.hash)
             && config.general.commands.get("hello").map(String::as_str) == Some("echo hello")
-            && config.general.diff_renderer.feature_keys.get("hello") == Some(&'t')
+            && config
+                .general
+                .diff_renderer
+                .feature_keys
+                .get("hello")
+                .is_some_and(|key| *key == 't')
     }
 
     #[test]
@@ -839,7 +1008,7 @@ mod tests {
     #[test]
     fn test_the_tuis_settings_in_a_feature_not_in_force_are_not() {
         let config = tui_config_with(TUI_FEATURE, None);
-        assert!(!config.general.start_folded);
+        assert_ne!(config.general.start_folded, config::StartFolded::Auto);
         assert!(!is_red(&config.style.hash));
         assert!(config.general.commands.is_empty());
         assert!(!config
@@ -847,6 +1016,202 @@ mod tests {
             .diff_renderer
             .feature_keys
             .contains_key("hello"));
+    }
+
+    #[test]
+    fn test_in_process_helpers_respect_autodetected_terminal_color_mode() {
+        let git_config_text = "\
+[delta \"light\"]
+\tfeatures = comments-light
+\tcommand = hi echo light
+\tside-by-side = true
+[delta \"comments-light\"]
+\tcomment-decoration-style = \"#0550ae box\"
+[delta \"dark\"]
+\tfeatures = comments-dark
+[delta \"comments-dark\"]
+\tcomment-decoration-style = \"#388bfd box\"
+";
+        let path = config_file(git_config_text);
+        let open = || {
+            Some(GitConfig::from_path(
+                &crate::env::DeltaEnv::default(),
+                &path,
+                false,
+            ))
+        };
+        let light_env = crate::env::DeltaEnv {
+            terminal_color_mode: Some("light".into()),
+            columns: Some("200".into()),
+            ..crate::env::DeltaEnv::default()
+        };
+        assert_eq!(
+            option_values(&light_env, open(), &["comment-decoration-style"]),
+            vec![Some("#0550ae box".to_owned())]
+        );
+        assert_eq!(
+            option_lists(&light_env, open(), &["command"]),
+            vec![vec!["hi echo light".to_owned()]]
+        );
+        assert!(enabled_features(&light_env, open()).contains(&"comments-light".to_owned()));
+        assert!(draws_side_by_side(&light_env, open()));
+
+        // An empty DELTA_TERMINAL_COLOR_MODE (detection skipped/failed) falls back to dark without
+        // querying the terminal.
+        let unset_env = crate::env::DeltaEnv {
+            terminal_color_mode: Some(String::new()),
+            ..crate::env::DeltaEnv::default()
+        };
+        assert_eq!(
+            option_values(&unset_env, open(), &["comment-decoration-style"]),
+            vec![Some("#388bfd box".to_owned())]
+        );
+        fs::remove_file(path).unwrap();
+
+        // Explicit dark = true in git config overrides DELTA_TERMINAL_COLOR_MODE=light.
+        let dark_path = config_file(&format!("[delta]\n\tdark = true\n{git_config_text}"));
+        let open_dark = || {
+            Some(GitConfig::from_path(
+                &crate::env::DeltaEnv::default(),
+                &dark_path,
+                false,
+            ))
+        };
+        assert_eq!(
+            option_values(&light_env, open_dark(), &["comment-decoration-style"]),
+            vec![Some("#388bfd box".to_owned())]
+        );
+        fs::remove_file(dark_path).unwrap();
+    }
+
+    #[test]
+    fn in_process_markdown_renderer_emits_osc1717_and_respects_light_and_dark() {
+        let md = "# Heading\n\n```rust\nfn main() {}\n```\n";
+
+        let light_opt = options_with("[delta]\n    light = true\n");
+        let light =
+            render_markdown(md, 80, "notes.md", light_opt, MarkdownSubject::Comment).unwrap();
+        assert!(light.starts_with("\x1b]1717;1\x1b\\\n"), "{:?}", light);
+        assert!(
+            light.contains("\x1b]1717;1;c;1;;notes.md\x1b\\"),
+            "{:?}",
+            light
+        );
+        assert!(light.contains("48;5;254"), "{:?}", light);
+
+        let dark_opt = options_with("[delta]\n    dark = true\n");
+        let dark = render_markdown(md, 80, "notes.md", dark_opt, MarkdownSubject::Comment).unwrap();
+        assert!(dark.contains("48;5;235"), "{:?}", dark);
+    }
+
+    /// The rows of `rendered` after its handshake, as they show.
+    fn visible_rows(rendered: &str) -> Vec<String> {
+        rendered
+            .lines()
+            .skip(1)
+            .map(crate::ansi::strip_ansi_codes)
+            .collect()
+    }
+
+    #[test]
+    fn in_process_markdown_renderer_draws_line_numbers_on_files_and_not_comments() {
+        let md = "# Heading\n\nfirst\nsecond\n";
+        let options = || options_with("[delta]\n    line-numbers = true\n");
+
+        for subject in [MarkdownSubject::File, MarkdownSubject::AddedFile] {
+            let rendered = render_markdown(md, 80, "notes.md", options(), subject).unwrap();
+            let rows = visible_rows(&rendered);
+            assert!(rows[0].starts_with("   1 │ Heading"), "{:?}", rows);
+            assert!(rows[1].starts_with("     │ "), "{:?}", rows);
+            assert!(rows.contains(&"   3 │ first".to_owned()), "{:?}", rows);
+            assert!(rows.contains(&"   4 │ second".to_owned()), "{:?}", rows);
+            assert!(
+                rendered.contains("\x1b]1717;1;c;3;;notes.md\x1b\\"),
+                "{:?}",
+                rendered
+            );
+        }
+
+        let comment =
+            render_markdown(md, 80, "notes.md", options(), MarkdownSubject::Comment).unwrap();
+        let rows = visible_rows(&comment);
+        assert!(rows.contains(&"first".to_owned()), "{:?}", rows);
+        assert!(!rows.iter().any(|row| row.contains('│')), "{:?}", rows);
+    }
+
+    #[test]
+    fn markdown_with_line_numbers_fits_its_width() {
+        let md = "a paragraph with many words that wraps over several rows at this width\n";
+        let opt = options_with("[delta]\n    line-numbers = true\n");
+        let rendered = render_markdown(md, 30, "notes.md", opt, MarkdownSubject::File).unwrap();
+        let rows = visible_rows(&rendered);
+        assert!(rows.len() > 2, "{:?}", rows);
+        assert!(rows[0].starts_with("   1 │ a paragraph"), "{:?}", rows);
+        assert!(rows[1].starts_with("     │ "), "{:?}", rows);
+        for row in &rows {
+            assert!(
+                crate::ansi::measure_text_width(row) <= 30,
+                "{:?} in {:?}",
+                row,
+                rows
+            );
+        }
+    }
+
+    #[test]
+    fn markdown_drawn_as_a_file_takes_delta_cats_options() {
+        let path = config_file(
+            "[delta]\n\tline-numbers = true\n[delta \"cat\"]\n\tline-numbers = false\n",
+        );
+        let env = crate::env::DeltaEnv::default();
+        let open = || Some(GitConfig::from_path(&env, &path, false));
+        assert!(!markdown_options(&env, open(), MarkdownSubject::File).line_numbers);
+        assert!(markdown_options(&env, open(), MarkdownSubject::AddedFile).line_numbers);
+        assert!(markdown_options(&env, open(), MarkdownSubject::Comment).line_numbers);
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn tell_gitu_about_delta_sets_cat_enabled_features() {
+        let mut config = configure("");
+        let opt = options_with("");
+        tell_gitu_about_delta(&mut config, &opt);
+        assert!(config.general.diff_renderer.cat_enabled_features.is_set());
+    }
+
+    #[test]
+    fn cat_enabled_features_respects_cat_mode_section() {
+        let path = config_file(
+            "[delta]\n\tfeatures = navigate line-numbers\n[delta \"cat\"]\n\tline-numbers = false\n",
+        );
+        let env = crate::env::DeltaEnv::default();
+        let open = || Some(GitConfig::from_path(&env, &path, false));
+
+        let diff_enabled = enabled_features(&env, open());
+        assert!(
+            diff_enabled.contains(&"line-numbers".to_owned()),
+            "{:?}",
+            diff_enabled
+        );
+        assert!(
+            diff_enabled.contains(&"navigate".to_owned()),
+            "{:?}",
+            diff_enabled
+        );
+
+        let cat_enabled = cat_enabled_features(&env, open());
+        assert!(
+            cat_enabled.contains(&"navigate".to_owned()),
+            "{:?}",
+            cat_enabled
+        );
+        assert!(
+            !cat_enabled.contains(&"line-numbers".to_owned()),
+            "{:?}",
+            cat_enabled
+        );
+
+        fs::remove_file(path).unwrap();
     }
 
     fn configure(toml: &str) -> Config {
@@ -859,7 +1224,7 @@ mod tests {
 
     fn config_file(toml: &str) -> PathBuf {
         let path = std::env::temp_dir().join(format!(
-            "delta-gitu-test-{}-{:?}.toml",
+            "delta-tui-test-{}-{:?}.toml",
             std::process::id(),
             std::thread::current().id()
         ));
