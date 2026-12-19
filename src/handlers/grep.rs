@@ -935,10 +935,8 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn test_parse_grep_n_match_file_name_with_dashes_and_no_extension() {
         // git grep -n
-        // This fails: we can't parse it currently.
         let fake_parent_grep_command =
             "/usr/local/bin/git --doesnt-matter grep --nor-this nor_this -- nor_this";
         let _args = FakeParentArgs::once(fake_parent_grep_command);
@@ -953,6 +951,66 @@ mod tests {
                 code: "repo=$(mktemp -d)".into(),
                 submatches: None,
             })
+        );
+    }
+
+    #[test]
+    fn test_parse_grep_match_file_name_with_dashes_and_no_extension() {
+        let fake_parent_grep_command =
+            "/usr/local/bin/git --doesnt-matter grep --nor-this nor_this -- nor_this";
+        let _args = FakeParentArgs::once(fake_parent_grep_command);
+
+        assert_eq!(
+            parse_grep_line("foo-bar:content"),
+            Some(GrepLine {
+                grep_type: GrepType::Classic,
+                path: "foo-bar".into(),
+                line_number: None,
+                line_type: LineType::Match,
+                code: "content".into(),
+                submatches: None,
+            })
+        );
+    }
+
+    #[test]
+    fn test_parse_grep_binary_file_message_not_misparsed_as_path() {
+        let fake_parent_grep_command =
+            "/usr/local/bin/git --doesnt-matter grep --nor-this nor_this -- nor_this";
+        let _args = FakeParentArgs::once(fake_parent_grep_command);
+
+        assert_eq!(parse_grep_line("Binary file foo-bar matches"), None);
+    }
+
+    #[test]
+    fn test_parse_grep_file_names_only_not_misparsed_as_path() {
+        // git grep -l / -L / --name-only etc: every line is a file name.
+        for option in [
+            "-l",
+            "-L",
+            "--name-only",
+            "--files-with-matches",
+            "--files-without-match",
+        ] {
+            let fake_parent_grep_command =
+                format!("/usr/local/bin/git --doesnt-matter grep {option} nor_this -- nor_this");
+            let _args = FakeParentArgs::for_scope(&fake_parent_grep_command);
+
+            assert_eq!(parse_grep_line("dev-account/policy.tf"), None);
+            assert_eq!(parse_grep_line("2025-10-15.html"), None);
+        }
+    }
+
+    #[test]
+    fn test_parse_grep_heading_file_name_not_misparsed_as_path() {
+        // git grep --heading: the file name is on its own line.
+        let fake_parent_grep_command =
+            "/usr/local/bin/git --doesnt-matter grep --heading nor_this -- nor_this";
+        let _args = FakeParentArgs::for_scope(fake_parent_grep_command);
+
+        assert_eq!(
+            parse_grep_line("first/longer-path-which-triggers-truncate/example.txt"),
+            None
         );
     }
 
@@ -1014,7 +1072,7 @@ mod tests {
     #[test]
     fn test_parse_grep_no_match() {
         let fake_parent_grep_command =
-            "/usr/local/bin/git --doesnt-matter grep --nor-this nor_this -- nor_this";
+            "/usr/local/bin/git --doesnt-matter grep -C 3 --nor-this nor_this -- nor_this";
         let _args = FakeParentArgs::for_scope(fake_parent_grep_command);
 
         assert_eq!(
@@ -1094,7 +1152,7 @@ mod tests {
     fn test_parse_grep_n_no_match() {
         // git grep -n
         let fake_parent_grep_command =
-            "/usr/local/bin/git --doesnt-matter grep --nor-this nor_this -- nor_this";
+            "/usr/local/bin/git --doesnt-matter grep -n -C 3 --nor-this nor_this -- nor_this";
 
         let _args = FakeParentArgs::for_scope(fake_parent_grep_command);
         assert_eq!(
@@ -1189,7 +1247,7 @@ mod tests {
     fn test_parse_grep_W_context_header() {
         // git grep -W
         let fake_parent_grep_command =
-            "/usr/local/bin/git --doesnt-matter grep --nor-this nor_this -- nor_this";
+            "/usr/local/bin/git --doesnt-matter grep -W --nor-this nor_this -- nor_this";
 
         let _args = FakeParentArgs::once(fake_parent_grep_command);
         assert_eq!(
@@ -1210,7 +1268,7 @@ mod tests {
     fn test_parse_grep_W_n_context_header() {
         // git grep -n -W
         let fake_parent_grep_command =
-            "/usr/local/bin/git --doesnt-matter grep --nor-this nor_this -- nor_this";
+            "/usr/local/bin/git --doesnt-matter grep -n -W --nor-this nor_this -- nor_this";
         let _args = FakeParentArgs::once(fake_parent_grep_command);
 
         assert_eq!(
