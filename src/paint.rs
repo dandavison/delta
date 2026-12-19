@@ -442,13 +442,15 @@ impl<'p> Painter<'p> {
             .zip_eq(diff_style_sections)
             .zip_eq(lines_have_homolog)
         {
+            let prefix = painted_prefix(state.clone(), config);
+            let has_prefix = prefix.is_some();
             let (mut line, line_is_empty) = Painter::paint_line(
                 syntax_sections,
                 diff_sections,
                 state,
                 line_numbers_data,
                 None,
-                painted_prefix(state.clone(), config),
+                prefix,
                 config,
             );
             let (bg_fill_mode, fill_style) =
@@ -470,7 +472,11 @@ impl<'p> Painter<'p> {
                         .paint(" ".repeat(config.available_terminal_width - text_width))
                         .to_string(),
                 );
-            } else if line_is_empty {
+            } else if line_is_empty
+                && fill_style.get_background_color().is_none()
+                // The marker must neither erase nor follow a +/- prefix.
+                && !has_prefix
+            {
                 if let Some(empty_line_style) = empty_line_style {
                     Painter::mark_empty_line(
                         &empty_line_style,
@@ -668,8 +674,9 @@ impl<'p> Painter<'p> {
             handled_prefix = true;
         }
 
-        // Only if syntax is empty (implies diff empty) can a line actually be empty.
-        let is_empty = syntax_sections.is_empty();
+        // The text of an empty line is the newline added by `prepare()`, which
+        // `superimpose_style_sections` has removed again.
+        let is_empty = superimposed.iter().all(|(_, text)| text.is_empty());
         (ansi_term::ANSIStrings(&ansi_strings).to_string(), is_empty)
     }
 
