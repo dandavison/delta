@@ -204,13 +204,17 @@ lazy_static! {
         r"(?x)
 ^
 (
-    \^?[0-9a-f]{4,40} # commit hash (^ is 'boundary commit' marker)
+    \^?[?*]?[0-9a-f]{4,40} # commit hash, optionally prefixed by markers: ^ boundary commit,
+                           # ? ignored line (blame.markIgnoredLines),
+                           # * unblamable line (blame.markUnblamableLines)
+    |
+    [?*]?\ +               # boundary commit hash blanked by `git blame -b`, optionally with a marker
 )
 (?: [^(]+)?        # optional file name (unused; present if file has been renamed; TODO: inefficient?)
 [\ ]
 \(                 # open ( which the previous file name may not contain in case a name does (which is more likely)
 (
-    [^\ ].*[^\ ]   # author name
+    [^\ ](?:.*[^\ ])?   # author name (may be a single character)
 )
 [\ ]+
 (                  # timestamp
@@ -233,7 +237,7 @@ $
 pub fn parse_git_blame_line<'a>(line: &'a str, timestamp_format: &str) -> Option<BlameLine<'a>> {
     let caps = BLAME_LINE_REGEX.captures(line)?;
 
-    let commit = caps.get(1).unwrap().as_str();
+    let commit = caps.get(1).unwrap().as_str().trim();
     let author = caps.get(2).unwrap().as_str();
     let timestamp = caps.get(3).unwrap().as_str();
 
@@ -284,12 +288,13 @@ pub fn format_blame_metadata(
             _ => unreachable!("Unexpected `git blame` input"),
         };
         if let Some(field) = field {
-            // Unicode modifier should not be counted as character to allow a consistent padding
-            let unicode_modifier_width =
-                field.as_ref().chars().count() - UnicodeWidthStr::width(field.as_ref());
+            // Pad to a display width: zero-width modifiers need extra chars of padding, double-width
+            // characters need fewer.
+            let char_width = (width + field.as_ref().chars().count())
+                .saturating_sub(UnicodeWidthStr::width(field.as_ref()));
             s.push_str(&format::pad(
                 &field,
-                width + unicode_modifier_width,
+                char_width,
                 alignment_spec,
                 placeholder.precision,
             ))
@@ -307,7 +312,9 @@ pub fn format_blame_line_number(
 ) -> (&str, String, &str) {
     let (format, empty) = match &format {
         BlameLineNumbers::PerBlock(format) => (format, is_repeat),
-        BlameLineNumbers::Every(n, format) => (format, is_repeat && line_number.is_multiple_of(*n)),
+        BlameLineNumbers::Every(n, format) => {
+            (format, is_repeat && !line_number.is_multiple_of(*n))
+        }
         BlameLineNumbers::On(format) => (format, false),
     };
     let mut result = String::new();
@@ -403,11 +410,83 @@ mod tests {
     }
 
     #[test]
+    fn test_blame_line_with_blank_boundary_commit() {
+        // `git blame -b` (blame.blankBoundary) replaces the hash of a boundary commit with spaces.
+        for line in &[
+            "         (Bob   2026-12-19 18:18:42 +0000 1) a",
+            "         f.py (Bob   2026-12-19 18:18:42 +0000 1) a",
+        ] {
+            let blame = parse_git_blame_line(line, "%Y-%m-%d %H:%M:%S %z").unwrap();
+            assert_eq!(blame.commit, "");
+            assert_eq!(blame.author, "Bob");
+            assert_eq!(blame.line_number, 1);
+            assert_eq!(blame.code, " a");
+        }
+    }
+
+    #[test]
+    fn test_handle_blame_line_with_blank_boundary_commit() {
+        let mut writer = Cursor::new(vec![]);
+        let config = integration_test_utils::make_config_from_args(&[]);
+        let mut machine = StateMachine::new(&mut writer, &config);
+        machine.line = "         (Bob   2026-12-19 18:18:42 +0000 1) a".into();
+        assert!(machine.handle_blame_line().unwrap());
+    }
+
+    #[test]
+    fn test_blame_line_with_single_character_author() {
+        let line = "3e4c342a (n 2026-12-07 21:45:48 +0100 1) 1";
+        let blame_line = parse_git_blame_line(line, "%Y-%m-%d %H:%M:%S %z").unwrap();
+        assert_eq!(blame_line.author, "n");
+        assert_eq!(blame_line.line_number, 1);
+        assert_eq!(blame_line.code, " 1");
+    }
+
+    #[test]
     fn test_blame_line_with_parens_in_name() {
         let line =
             "61f180c8 (Kangwook Lee (이강욱) 2021-06-09 23:33:59 +0900 130)     let mut output_type =";
         let caps = BLAME_LINE_REGEX.captures(line).unwrap();
         assert_eq!(caps.get(2).unwrap().as_str(), "Kangwook Lee (이강욱)");
+    }
+
+    #[test]
+    fn test_blame_line_with_ignored_and_unblamable_markers() {
+        // Output of `git blame` with blame.markIgnoredLines and blame.markUnblamableLines.
+        // The markers are kept in the commit field so that delta displays them.
+        for (line, commit) in &[
+            (
+                "^?a21f62 (Dan Davison 2024-01-01 00:00:00 +0000 1) A",
+                "^?a21f62",
+            ),
+            (
+                "?c1a3905 (Dan Davison 2024-01-01 00:00:00 +0000 4) D",
+                "?c1a3905",
+            ),
+            (
+                "*0ad4f73 (Dan Davison 2024-01-01 00:00:00 +0000 5) new",
+                "*0ad4f73",
+            ),
+            (
+                "^?a21f62e6117ad9f77989b663c248a7434339bf (Dan Davison 2024-01-01 00:00:00 +0000 1) A",
+                "^?a21f62e6117ad9f77989b663c248a7434339bf",
+            ),
+        ] {
+            let blame = parse_git_blame_line(line, "%Y-%m-%d %H:%M:%S %z").unwrap();
+            assert_eq!(blame.commit, *commit);
+            assert_eq!(blame.author, "Dan Davison");
+        }
+    }
+
+    #[test]
+    fn test_blame_line_with_ignored_marker_and_blank_boundary_commit() {
+        // With `git blame -b`, an ignored line attributed to a boundary commit keeps its marker.
+        let line = "?        (Alice 2026-12-19 19:03:03 +0000 1) A";
+        let blame = parse_git_blame_line(line, "%Y-%m-%d %H:%M:%S %z").unwrap();
+        assert_eq!(blame.commit, "?");
+        assert_eq!(blame.author, "Alice");
+        assert_eq!(blame.line_number, 1);
+        assert_eq!(blame.code, " A");
     }
 
     #[test]
@@ -449,6 +528,16 @@ mod tests {
             count_trailing_spaces(result1),
             count_trailing_spaces(result2)
         );
+    }
+
+    #[test]
+    fn test_format_blame_metadata_with_wide_characters_in_name() {
+        let config = integration_test_utils::make_config_from_args(&[]);
+        let format_data = make_format_data_with_placeholder("author");
+        let blame = make_blame_line_with_author("日本語");
+        let result = format_blame_metadata(&[format_data], &blame, &config);
+        // Default width is 15 columns; each character is 2 columns wide.
+        assert_eq!(UnicodeWidthStr::width(result.as_str()), 15);
     }
 
     #[test]
@@ -531,6 +620,69 @@ mod tests {
                 ("Dan Davison     ccccccc        ", "1")
             ]
         );
+    }
+
+    #[test]
+    fn test_format_blame_line_number_every_n() {
+        let format = parse_blame_line_numbers("│{n:^4_every-5}│");
+        for (line_number, is_repeat, expected) in [
+            (1, false, "  1 "),
+            (2, true, "    "),
+            (4, true, "    "),
+            (5, true, "  5 "),
+            (6, true, "    "),
+            (7, false, "  7 "),
+            (10, true, " 10 "),
+        ] {
+            assert_eq!(
+                format_blame_line_number(&format, line_number, is_repeat),
+                ("│", expected.into(), "│")
+            );
+        }
+
+        let per_block = parse_blame_line_numbers("│{n:^4_block}│");
+        assert_eq!(
+            format_blame_line_number(&per_block, 1, false),
+            ("│", "  1 ".into(), "│")
+        );
+        assert_eq!(
+            format_blame_line_number(&per_block, 5, true),
+            ("│", "    ".into(), "│")
+        );
+
+        let always = parse_blame_line_numbers("│{n:^4}│");
+        assert_eq!(
+            format_blame_line_number(&always, 2, true),
+            ("│", "  2 ".into(), "│")
+        );
+    }
+
+    #[test]
+    fn test_blame_every_n_line_numbers_output() {
+        let input = (1..=6)
+            .map(|n| format!("aaaaaaa (Dan Davison 2021-08-22 18:20:19 -0700 {n}) line {n}\n"))
+            .collect::<String>();
+        let output = crate::tests::integration_test_utils::DeltaTest::with_args(&[
+            "--blame-format",
+            "{author} {commit}",
+            "--blame-separator-format",
+            "│{n:^4_every-5}│",
+        ])
+        .with_input(&input)
+        .output;
+        let expected = [
+            "│  1 │ line 1",
+            "│    │ line 2",
+            "│    │ line 3",
+            "│    │ line 4",
+            "│  5 │ line 5",
+            "│    │ line 6",
+        ];
+        let lines: Vec<&str> = output.lines().collect();
+        assert_eq!(lines.len(), expected.len());
+        for (line, needle) in lines.iter().zip(expected) {
+            assert!(line.contains(needle), "expected {needle:?} in {line:?}");
+        }
     }
 
     fn hashmap_items(hashmap: &HashMap<String, String>) -> Vec<(&str, &str)> {

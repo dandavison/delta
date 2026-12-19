@@ -15,7 +15,7 @@ use crate::paint::{self, BgShouldFill, StyleSectionSpecifier};
 use crate::style::Style;
 use crate::utils::{process, tabs};
 
-use super::hunk_header::HunkHeaderIncludeHunkLabel;
+use super::hunk_header::{HunkHeaderIncludeBlankRowAbove, HunkHeaderIncludeHunkLabel};
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct GrepLine<'b> {
@@ -177,6 +177,8 @@ impl StateMachine<'_> {
                 &HunkHeaderIncludeCodeFragment::YesNoSpace,
                 "",
                 self.config,
+                "",
+                &HunkHeaderIncludeBlankRowAbove::No,
             )?
         }
         if new_section {
@@ -240,6 +242,8 @@ impl StateMachine<'_> {
             &HunkHeaderIncludeCodeFragment::YesNoSpace,
             grep_line.line_type.file_path_separator(),
             self.config,
+            "",
+            &HunkHeaderIncludeBlankRowAbove::No,
         )
     }
 
@@ -266,6 +270,8 @@ impl StateMachine<'_> {
                     &HunkHeaderIncludeCodeFragment::Yes,
                     grep_line.line_type.file_path_separator(),
                     self.config,
+                    "",
+                    &HunkHeaderIncludeBlankRowAbove::No,
                 )?
             }
             _ => {
@@ -379,8 +385,18 @@ fn make_style_sections<'a>(
 ) -> StyleSectionSpecifier<'a> {
     let mut sections = Vec::new();
     let mut curr = 0;
-    for (start_, end_) in submatches {
-        let (start, end) = (*start_, *end_);
+    for &(start, end) in submatches {
+        // ripgrep's offsets are byte offsets, which can fall inside a multibyte character: for
+        // example `rg --json ""` reports an empty match at every byte. So skip empty matches and
+        // widen the others to character boundaries.
+        if start == end {
+            continue;
+        }
+        let start = line.floor_char_boundary(start).max(curr);
+        let end = line.ceil_char_boundary(end);
+        if start >= end {
+            continue;
+        }
         if start > curr {
             sections.push((non_match_style, &line[curr..start]))
         };
@@ -682,7 +698,51 @@ pub fn parse_grep_line(line: &str) -> Option<GrepLine<'_>> {
             {
                 None
             }
-            process::CallingProcess::GitGrep(_) | process::CallingProcess::OtherGrep => [
+            // With these options git grep prints the file name alone on its
+            // own line, so there is no path/separator structure to parse.
+            process::CallingProcess::GitGrep(command_line)
+                if ["-l", "-L"]
+                    .iter()
+                    .any(|o| command_line.short_options.contains(*o))
+                    || [
+                        "--name-only",
+                        "--files-with-matches",
+                        "--files-without-match",
+                        "--heading",
+                    ]
+                    .iter()
+                    .any(|o| command_line.long_options.contains(*o)) =>
+            {
+                None
+            }
+            // Without context options git grep emits only match lines, whose
+            // separator is ':'. So the path is everything before the first
+            // ':', and may contain '-' and '='. With -n, the path is
+            // everything before the first ':<line number>:' instead, since
+            // when a revision is searched the path starts with the revision
+            // and a ':'. Without -n that case can't be told apart from a
+            // line whose contents contain a ':'.
+            process::CallingProcess::GitGrep(command_line)
+                if !git_grep_emits_context_lines(command_line) =>
+            {
+                if command_line.short_options.contains("-n")
+                    || command_line.long_options.contains("--line-number")
+                {
+                    _parse_git_grep_match_line(&GIT_GREP_NUMBERED_MATCH_LINE_REGEX, line)
+                } else {
+                    _parse_git_grep_match_line(&GIT_GREP_MATCH_LINE_REGEX, line)
+                }
+            }
+            // `-L` is not included since it means `--follow` to rg.
+            process::CallingProcess::OtherGrep(command_line)
+                if command_line.short_options.contains("-l")
+                    || ["--files-with-matches", "--files-without-match"]
+                        .iter()
+                        .any(|o| command_line.long_options.contains(*o)) =>
+            {
+                None
+            }
+            process::CallingProcess::GitGrep(_) | process::CallingProcess::OtherGrep(_) => [
                 &*GREP_LINE_REGEX_ASSUMING_FILE_EXTENSION_AND_LINE_NUMBER,
                 &*GREP_LINE_REGEX_ASSUMING_FILE_EXTENSION_NO_SPACES,
                 &*GREP_LINE_REGEX_ASSUMING_FILE_EXTENSION,
@@ -695,6 +755,69 @@ pub fn parse_grep_line(line: &str) -> Option<GrepLine<'_>> {
     }
 }
 
+fn git_grep_emits_context_lines(command_line: &process::CommandLine) -> bool {
+    // `-<n>` is short for `-C <n>`.
+    command_line.short_options.iter().any(|o| {
+        ["-A", "-B", "-C", "-W", "-p"].contains(&o.as_str())
+            || o[1..].chars().all(|c| c.is_ascii_digit())
+    }) || [
+        "--after-context",
+        "--before-context",
+        "--context",
+        "--function-context",
+        "--show-function",
+    ]
+    .iter()
+    .any(|o| command_line.long_options.contains(*o))
+}
+
+lazy_static! {
+    static ref GIT_GREP_MATCH_LINE_REGEX: Regex = Regex::new(
+        r"(?x)
+^
+(                        # 1. file name (colons not allowed)
+    [^:|\ ]                # try to be strict about what a file path can start with
+    (?:[^:]*[^:\ ])?       # a file name cannot end with whitespace
+)
+:                        # match marker
+(?:([0-9]+):)?           # 2. optional: line number followed by second match marker
+(.*)                     # 3. code (i.e. line contents)
+$
+"
+    )
+    .unwrap();
+}
+
+lazy_static! {
+    static ref GIT_GREP_NUMBERED_MATCH_LINE_REGEX: Regex = Regex::new(
+        r"(?x)
+^
+(                        # 1. file name, possibly preceded by a revision and ':'
+    [^:|\ ]                # try to be strict about what a file path can start with
+    (?:.*?[^\ ])?          # a file name cannot end with whitespace
+)
+:                        # match marker
+([0-9]+)                 # 2. line number
+:                        # second match marker
+(.*)                     # 3. code (i.e. line contents)
+$
+"
+    )
+    .unwrap();
+}
+
+fn _parse_git_grep_match_line<'b>(regex: &Regex, line: &'b str) -> Option<GrepLine<'b>> {
+    let caps = regex.captures(line)?;
+    Some(GrepLine {
+        grep_type: GrepType::Classic,
+        path: caps.get(1).unwrap().as_str().into(),
+        line_number: caps.get(2).and_then(|m| m.as_str().parse().ok()),
+        line_type: LineType::Match,
+        code: caps.get(3).unwrap().as_str().into(),
+        submatches: None,
+    })
+}
+
 pub fn parse_raw_grep_line(raw_line: &str) -> Option<GrepLine<'_>> {
     // Early exit if we don't have an escape sequence
     if !raw_line.starts_with('\x1b') {
@@ -702,7 +825,7 @@ pub fn parse_raw_grep_line(raw_line: &str) -> Option<GrepLine<'_>> {
     }
     if !matches!(
         &*process::calling_process(),
-        process::CallingProcess::GitGrep(_) | process::CallingProcess::OtherGrep
+        process::CallingProcess::GitGrep(_) | process::CallingProcess::OtherGrep(_)
     ) {
         return None;
     }
@@ -919,10 +1042,8 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn test_parse_grep_n_match_file_name_with_dashes_and_no_extension() {
         // git grep -n
-        // This fails: we can't parse it currently.
         let fake_parent_grep_command =
             "/usr/local/bin/git --doesnt-matter grep --nor-this nor_this -- nor_this";
         let _args = FakeParentArgs::once(fake_parent_grep_command);
@@ -937,6 +1058,108 @@ mod tests {
                 code: "repo=$(mktemp -d)".into(),
                 submatches: None,
             })
+        );
+    }
+
+    #[test]
+    fn test_parse_grep_match_file_name_with_dashes_and_no_extension() {
+        let fake_parent_grep_command =
+            "/usr/local/bin/git --doesnt-matter grep --nor-this nor_this -- nor_this";
+        let _args = FakeParentArgs::once(fake_parent_grep_command);
+
+        assert_eq!(
+            parse_grep_line("foo-bar:content"),
+            Some(GrepLine {
+                grep_type: GrepType::Classic,
+                path: "foo-bar".into(),
+                line_number: None,
+                line_type: LineType::Match,
+                code: "content".into(),
+                submatches: None,
+            })
+        );
+    }
+
+    #[test]
+    fn test_parse_grep_n_match_in_revision() {
+        // git grep -n needle HEAD: the path is preceded by the revision and a colon.
+        let fake_parent_grep_command = "/usr/local/bin/git --doesnt-matter grep -n needle HEAD";
+        let _args = FakeParentArgs::for_scope(fake_parent_grep_command);
+
+        assert_eq!(
+            parse_grep_line("HEAD:src/foo-bar.rs:3:let x = a:4:b;"),
+            Some(GrepLine {
+                grep_type: GrepType::Classic,
+                path: "HEAD:src/foo-bar.rs".into(),
+                line_number: Some(3),
+                line_type: LineType::Match,
+                code: "let x = a:4:b;".into(),
+                submatches: None,
+            })
+        );
+        assert_eq!(
+            parse_grep_line("src/foo-bar.rs:3:let x = a:4:b;"),
+            Some(GrepLine {
+                grep_type: GrepType::Classic,
+                path: "src/foo-bar.rs".into(),
+                line_number: Some(3),
+                line_type: LineType::Match,
+                code: "let x = a:4:b;".into(),
+                submatches: None,
+            })
+        );
+    }
+
+    #[test]
+    fn test_parse_grep_binary_file_message_not_misparsed_as_path() {
+        let fake_parent_grep_command =
+            "/usr/local/bin/git --doesnt-matter grep --nor-this nor_this -- nor_this";
+        let _args = FakeParentArgs::once(fake_parent_grep_command);
+
+        assert_eq!(parse_grep_line("Binary file foo-bar matches"), None);
+    }
+
+    #[test]
+    fn test_parse_grep_file_names_only_not_misparsed_as_path() {
+        // git grep -l / -L / --name-only etc: every line is a file name.
+        for option in [
+            "-l",
+            "-L",
+            "--name-only",
+            "--files-with-matches",
+            "--files-without-match",
+        ] {
+            let fake_parent_grep_command =
+                format!("/usr/local/bin/git --doesnt-matter grep {option} nor_this -- nor_this");
+            let _args = FakeParentArgs::for_scope(&fake_parent_grep_command);
+
+            assert_eq!(parse_grep_line("dev-account/policy.tf"), None);
+            assert_eq!(parse_grep_line("2025-10-15.html"), None);
+        }
+    }
+
+    #[test]
+    fn test_parse_grep_rg_file_names_only_not_misparsed_as_path() {
+        // rg -l etc: every line is a file name, even with --json.
+        for option in ["-l", "--files-with-matches", "--files-without-match"] {
+            let fake_parent_grep_command = format!("/usr/local/bin/rg --json {option} pattern");
+            let _args = FakeParentArgs::for_scope(&fake_parent_grep_command);
+
+            assert_eq!(parse_grep_line("test-3"), None);
+            assert_eq!(parse_grep_line("src/co-7-fig.rs"), None);
+        }
+    }
+
+    #[test]
+    fn test_parse_grep_heading_file_name_not_misparsed_as_path() {
+        // git grep --heading: the file name is on its own line.
+        let fake_parent_grep_command =
+            "/usr/local/bin/git --doesnt-matter grep --heading nor_this -- nor_this";
+        let _args = FakeParentArgs::for_scope(fake_parent_grep_command);
+
+        assert_eq!(
+            parse_grep_line("first/longer-path-which-triggers-truncate/example.txt"),
+            None
         );
     }
 
@@ -998,7 +1221,7 @@ mod tests {
     #[test]
     fn test_parse_grep_no_match() {
         let fake_parent_grep_command =
-            "/usr/local/bin/git --doesnt-matter grep --nor-this nor_this -- nor_this";
+            "/usr/local/bin/git --doesnt-matter grep -C 3 --nor-this nor_this -- nor_this";
         let _args = FakeParentArgs::for_scope(fake_parent_grep_command);
 
         assert_eq!(
@@ -1078,7 +1301,7 @@ mod tests {
     fn test_parse_grep_n_no_match() {
         // git grep -n
         let fake_parent_grep_command =
-            "/usr/local/bin/git --doesnt-matter grep --nor-this nor_this -- nor_this";
+            "/usr/local/bin/git --doesnt-matter grep -n -C 3 --nor-this nor_this -- nor_this";
 
         let _args = FakeParentArgs::for_scope(fake_parent_grep_command);
         assert_eq!(
@@ -1173,7 +1396,7 @@ mod tests {
     fn test_parse_grep_W_context_header() {
         // git grep -W
         let fake_parent_grep_command =
-            "/usr/local/bin/git --doesnt-matter grep --nor-this nor_this -- nor_this";
+            "/usr/local/bin/git --doesnt-matter grep -W --nor-this nor_this -- nor_this";
 
         let _args = FakeParentArgs::once(fake_parent_grep_command);
         assert_eq!(
@@ -1194,7 +1417,7 @@ mod tests {
     fn test_parse_grep_W_n_context_header() {
         // git grep -n -W
         let fake_parent_grep_command =
-            "/usr/local/bin/git --doesnt-matter grep --nor-this nor_this -- nor_this";
+            "/usr/local/bin/git --doesnt-matter grep -n -W --nor-this nor_this -- nor_this";
         let _args = FakeParentArgs::once(fake_parent_grep_command);
 
         assert_eq!(

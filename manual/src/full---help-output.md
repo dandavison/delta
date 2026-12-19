@@ -1,16 +1,19 @@
 # Full --help output
 
 ```txt
-A viewer for git and diff output
+A viewer for git and diff output. `delta tui` (experimental), or `delta`
+alone in a git repository, runs it in interactive mode.
 
 Usage: delta [OPTIONS] [MINUS_FILE] [PLUS_FILE]
 
 Arguments:
   [MINUS_FILE]
-          First file to be compared when delta is being used to diff two
-          files.
+          File to display when passed as a single argument, or the first file
+          to be compared when delta is being used to diff two files.
 
-          `delta file1 file2` is equivalent to `diff -u file1 file2 | delta`.
+          `delta file.patch` displays a diff/patch file (use `-` to read from
+          stdin). `delta file1 file2` is equivalent to `diff -u file1 file2 |
+          delta`.
 
   [PLUS_FILE]
           Second file to be compared when delta is being used to diff two
@@ -91,14 +94,17 @@ Options:
           Style string for the commit hash decoration.
 
           See STYLES section. The style string should contain one of the
-          special attributes 'box', 'ul' (underline), 'ol' (overline), or the
-          combination 'ul ol'.
+          special attributes 'box', 'ul' (underline), 'ol' (overline), or a
+          combination ('ul ol' or 'box ul').
 
           [default: ""]
 
       --commit-regex <REGEX>
           Regular expression used to identify the commit line when parsing
-          git output
+          git output.
+
+          `delta tui` takes the commit from what a group named `commit`
+          matched, or else from the word after the match.
 
           [default: "^commit "]
 
@@ -112,6 +118,10 @@ Options:
 
       --dark
           Use default colors appropriate for a dark terminal background.
+
+          Without --dark or --light, delta asks the terminal for its
+          background color (see --detect-dark-light). Settings in a [delta
+          "dark"] git config section apply when delta uses dark colors.
 
           For more control, see the style options and --syntax-theme.
 
@@ -129,6 +139,11 @@ Options:
           its colors.
 
           Ignored if either `--dark` or `--light` is specified.
+
+          If delta does not query the terminal, or gets no answer, it uses
+          dark colors, or light ones if --syntax-theme is a light theme.
+          Programs that run delta in their own terminal, such as lazygit, may
+          not answer; use --dark or --light there.
 
           Querying the terminal for its colors requires "exclusive" access
           since delta reads/writes from the terminal and enables/disables raw
@@ -168,15 +183,21 @@ Options:
 
           [default: ""]
 
-      --diff-highlight
+      --diff-highlight[=<BOOL>]
           Emulate diff-highlight.
 
           <https://github.com/git/git/tree/master/contrib/diff-highlight>
 
-      --diff-so-fancy
+          [default: false]
+          [possible values: true, false]
+
+      --diff-so-fancy[=<BOOL>]
           Emulate diff-so-fancy.
 
           <https://github.com/so-fancy/diff-so-fancy>
+
+          [default: false]
+          [possible values: true, false]
 
       --diff-stat-align-width <N>
           Width allocated for file paths in a diff stat section.
@@ -196,7 +217,11 @@ Options:
           variable will be added to those specified in git config. E.g.
           DELTA_FEATURES=+side-by-side can be used to activate side-by-side
           temporarily (use DELTA_FEATURES=+ to go back to just the features
-          from git config).
+          from git config). A name preceded with - removes that feature, even
+          if git config turns it on, e.g. DELTA_FEATURES="+-side-by-side" or
+          --features=-side-by-side; removing a builtin feature such as
+          side-by-side or line-numbers also turns off the option of that
+          name.
 
       --file-added-label <STRING>
           Text to display before an added file path.
@@ -214,8 +239,8 @@ Options:
           Style string for the file decoration.
 
           See STYLES section. The style string should contain one of the
-          special attributes 'box', 'ul' (underline), 'ol' (overline), or the
-          combination 'ul ol'.
+          special attributes 'box', 'ul' (underline), 'ol' (overline), or a
+          combination ('ul ol' or 'box ul').
 
           [default: "blue ul"]
 
@@ -296,6 +321,27 @@ Options:
 
           [possible values: ripgrep, classic]
 
+      --cat-highlight-line-style <STYLE>
+          Style string for lines highlighted by `delta cat -H`.
+
+          See STYLES section.
+
+      --rgi-preview-window <SPEC>
+          `fzf --preview-window` specification for `delta rgi`
+
+      --rgi-editor <EDITOR>
+          Editor opened on Enter in `delta rgi`
+
+      --rgi-alt-editor <EDITOR>
+          Editor opened on Alt+Enter in `delta rgi`
+
+      --rgi-fzf-opts <OPTS>
+          Extra `fzf` options appended after `rgi`'s defaults in `delta rgi`
+
+      --rgi-preview-raw
+          Show raw syntax-highlighted markdown in `delta rgi` previews
+          instead of rendering it
+
       --grep-match-line-style <STYLE>
           Style string for matching lines of grep output.
 
@@ -322,8 +368,8 @@ Options:
           Style string for the hunk-header decoration.
 
           See STYLES section. The style string should contain one of the
-          special attributes 'box', 'ul' (underline), 'ol' (overline), or the
-          combination 'ul ol'.
+          special attributes 'box', 'ul' (underline), 'ol' (overline), or a
+          combination ('ul ol' or 'box ul').
 
           [default: "blue box"]
 
@@ -360,7 +406,7 @@ Options:
 
           [default: ""]
 
-      --hyperlinks
+      --hyperlinks[=<BOOL>]
           Render commit hashes, file names, and line numbers as hyperlinks.
 
           Following the hyperlink spec for terminal emulators:
@@ -372,8 +418,12 @@ Options:
           emitted. Hyperlinks are supported by several common terminal
           emulators. To make them work, you must use less version >= 581 with
           the -R flag (or use -r with older less versions, but this will
-          break e.g. --navigate). If you use tmux, then you will also need a
-          patched fork of tmux (see <https://github.com/dandavison/tmux>).
+          break e.g. --navigate). If you use tmux, version 3.4 or later is
+          required. You may need to enable the hyperlinks feature in tmux's
+          terminal-features option for your terminal.
+
+          [default: false]
+          [possible values: true, false]
 
       --hyperlinks-commit-link-format <FMT>
           Format string for commit hyperlinks (requires --hyperlinks).
@@ -417,14 +467,21 @@ Options:
           [default: true]
           [possible values: true, false]
 
-      --keep-plus-minus-markers
+      --keep-plus-minus-markers[=<BOOL>]
           Prefix added/removed lines with a +/- character, as git does.
 
           By default, delta does not emit any prefix, so code can be copied
           directly from delta's output.
 
+          [default: false]
+          [possible values: true, false]
+
       --light
           Use default colors appropriate for a light terminal background.
+
+          Without --dark or --light, delta asks the terminal for its
+          background color (see --detect-dark-light). Settings in a [delta
+          "light"] git config section apply when delta uses light colors.
 
           For more control, see the style options and --syntax-theme.
 
@@ -451,10 +508,13 @@ Options:
 
           [possible values: ansi, spaces]
 
-  -n, --line-numbers
+  -n, --line-numbers[=<BOOL>]
           Display line numbers next to the diff.
 
           See LINE NUMBERS section.
+
+          [default: false]
+          [possible values: true, false]
 
       --line-numbers-left-format <FMT>
           Format string for the left column of line numbers.
@@ -469,7 +529,13 @@ Options:
       --line-numbers-left-style <STYLE>
           Style string for the left column of line numbers.
 
-          See STYLES and LINE NUMBERS sections.
+          This styles the text around the line numbers in
+          --line-numbers-left-format, such as the dividing characters. The
+          special value "line" paints that text in the style of the line
+          instead: --line-numbers-minus-style in a removed line,
+          --line-numbers-plus-style in an added line, and
+          --line-numbers-zero-style in an unchanged line. See STYLES and LINE
+          NUMBERS sections.
 
           [default: auto]
 
@@ -502,7 +568,13 @@ Options:
       --line-numbers-right-style <STYLE>
           Style string for the right column of line numbers.
 
-          See STYLES and LINE NUMBERS sections.
+          This styles the text around the line numbers in
+          --line-numbers-right-format, such as the dividing characters. The
+          special value "line" paints that text in the style of the line
+          instead: --line-numbers-minus-style in a removed line,
+          --line-numbers-plus-style in an added line, and
+          --line-numbers-zero-style in an unchanged line. See STYLES and LINE
+          NUMBERS sections.
 
           [default: auto]
 
@@ -573,7 +645,8 @@ Options:
           This styles the decoration of the header above the diff between the
           ancestral commit and the 'ours' branch. See STYLES section. The
           style string should contain one of the special attributes 'box',
-          'ul' (underline), 'ol' (overline), or the combination 'ul ol'.
+          'ul' (underline), 'ol' (overline), or a combination ('ul ol' or
+          'box ul').
 
           [default: box]
 
@@ -592,7 +665,8 @@ Options:
           This styles the decoration of the header above the diff between the
           ancestral commit and 'their' branch.  See STYLES section. The style
           string should contain one of the special attributes 'box', 'ul'
-          (underline), 'ol' (overline), or the combination 'ul ol'.
+          (underline), 'ol' (overline), or a combination ('ul ol' or 'box
+          ul').
 
           [default: box]
 
@@ -634,12 +708,15 @@ Options:
 
           [default: "normal auto"]
 
-      --navigate
+      --navigate[=<BOOL>]
           Activate diff navigation.
 
           Use n to jump forwards and N to jump backwards. To change the file
           labels used see --file-added-label, --file-copied-label,
           --file-modified-label, --file-removed-label, --file-renamed-label.
+
+          [default: false]
+          [possible values: true, false]
 
       --navigate-regex <REGEX>
           Regular expression defining navigation stop points
@@ -751,8 +828,24 @@ Options:
           To control the themes shown, use --dark or --light, or both, on the
           command line together with this option.
 
-  -s, --side-by-side
-          Display diffs in side-by-side layout
+  -s, --side-by-side[=<WHEN>]
+          Display diffs in side-by-side layout. Optionally, set the minimum
+          terminal width required to enable side-by-side mode (e.g.
+          --side-by-side=80). If the terminal is narrower than this value,
+          side-by-side mode will be disabled and delta will fall back to
+          unified diff. If --width is set, the minimum applies to that width
+          instead. Without a value (or with `true`), side-by-side is always
+          enabled.
+
+          With --side-by-side=hunk, side-by-side is decided per hunk: a hunk
+          that both removes and adds lines is displayed side-by-side, and a
+          hunk that only removes or only adds lines is displayed in a single
+          column, as is every hunk of an added or deleted file. A minimum
+          width can be combined with it, separated by a comma (e.g.
+          --side-by-side=hunk,140): below that width, every hunk is displayed
+          in a single column.
+
+          [default: false]
 
       --syntax-theme <SYNTAX_THEME>
           The syntax-highlighting theme to use.
@@ -908,10 +1001,20 @@ Features
   [delta]
       features = my-highlight-styles-colors-feature my-line-number-styles-feature
 
-  If more than one feature sets the same option, the last one wins.
+  If more than one feature sets the same option, the last one wins, except
+  that what a switch feature (side-by-side, line-numbers,
+  keep-plus-minus-markers, navigate, hyperlinks) sets besides its own option,
+  such as side-by-side's line-number formats, is a default that any of your
+  features beats.
 
-  If an option is present in the [delta] section, then features are not
-  considered at all.
+  An option set in the [delta] section beats every feature of your own, even
+  one named in --features or DELTA_FEATURES. So does an option set in the
+  section for the current mode ([delta "dark"] or [delta "light"]), or in a
+  section with the same name as a builtin feature in effect, such as [delta
+  "side-by-side"]; these two beat [delta]. A builtin feature named on the
+  command line beats all of these: delta --raw shows raw file headers even if
+  [delta] sets file-style, and DELTA_FEATURES=+side-by-side turns
+  side-by-side on even if [delta] has side-by-side = false.
 
   If you want an option to be fully overridable by a feature and also have a
   non default value when no features are used, then you need to define a
