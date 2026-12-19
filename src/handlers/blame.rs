@@ -205,6 +205,8 @@ lazy_static! {
 ^
 (
     \^?[0-9a-f]{4,40} # commit hash (^ is 'boundary commit' marker)
+    |
+    \ +               # boundary commit hash blanked by `git blame -b`
 )
 (?: [^(]+)?        # optional file name (unused; present if file has been renamed; TODO: inefficient?)
 [\ ]
@@ -233,7 +235,7 @@ $
 pub fn parse_git_blame_line<'a>(line: &'a str, timestamp_format: &str) -> Option<BlameLine<'a>> {
     let caps = BLAME_LINE_REGEX.captures(line)?;
 
-    let commit = caps.get(1).unwrap().as_str();
+    let commit = caps.get(1).unwrap().as_str().trim_start();
     let author = caps.get(2).unwrap().as_str();
     let timestamp = caps.get(3).unwrap().as_str();
 
@@ -403,6 +405,30 @@ mod tests {
             assert!(caps.is_some());
             assert!(parse_git_blame_line(line, "%Y-%m-%d %H:%M:%S %z").is_some());
         }
+    }
+
+    #[test]
+    fn test_blame_line_with_blank_boundary_commit() {
+        // `git blame -b` (blame.blankBoundary) replaces the hash of a boundary commit with spaces.
+        for line in &[
+            "         (Bob   2026-12-19 18:18:42 +0000 1) a",
+            "         f.py (Bob   2026-12-19 18:18:42 +0000 1) a",
+        ] {
+            let blame = parse_git_blame_line(line, "%Y-%m-%d %H:%M:%S %z").unwrap();
+            assert_eq!(blame.commit, "");
+            assert_eq!(blame.author, "Bob");
+            assert_eq!(blame.line_number, 1);
+            assert_eq!(blame.code, " a");
+        }
+    }
+
+    #[test]
+    fn test_handle_blame_line_with_blank_boundary_commit() {
+        let mut writer = Cursor::new(vec![]);
+        let config = integration_test_utils::make_config_from_args(&[]);
+        let mut machine = StateMachine::new(&mut writer, &config);
+        machine.line = "         (Bob   2026-12-19 18:18:42 +0000 1) a".into();
+        assert!(machine.handle_blame_line().unwrap());
     }
 
     #[test]
