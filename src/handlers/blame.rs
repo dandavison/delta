@@ -2,6 +2,7 @@ use chrono::{DateTime, FixedOffset};
 use lazy_static::lazy_static;
 use regex::Regex;
 use std::borrow::Cow;
+use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 use crate::ansi::measure_text_width;
@@ -273,7 +274,7 @@ pub fn parse_git_blame_line<'a>(line: &'a str, timestamp_format: &str) -> Option
 lazy_static! {
     // line numbers (`{n}`) change with every line and are set separately via `blame-separator-format`
     pub static ref BLAME_PLACEHOLDER_REGEX: Regex =
-        format::make_placeholder_regex(&["timestamp", "author", "commit"]);
+        format::make_placeholder_regex(&["timestamp", "author", "initials", "commit"]);
 }
 
 pub fn format_blame_metadata(
@@ -302,6 +303,7 @@ pub fn format_blame_metadata(
                 })
             }
             Some(Placeholder::Str("author")) => Some(Cow::from(blame.author)),
+            Some(Placeholder::Str("initials")) => Some(Cow::from(initials(blame.author))),
             Some(Placeholder::Str("commit")) => Some(delta::format_raw_line(blame.commit, config)),
             None => None,
             _ => unreachable!("Unexpected `git blame` input"),
@@ -322,6 +324,14 @@ pub fn format_blame_metadata(
     }
     s.push_str(suffix);
     s
+}
+
+/// The first grapheme of each whitespace-separated word, e.g. "John Doe" -> "JD".
+fn initials(author: &str) -> String {
+    author
+        .split_whitespace()
+        .filter_map(|word| word.graphemes(true).next())
+        .collect()
 }
 
 pub fn format_blame_line_number(
