@@ -698,6 +698,31 @@ pub fn parse_grep_line(line: &str) -> Option<GrepLine<'_>> {
             {
                 None
             }
+            // With these options git grep prints the file name alone on its
+            // own line, so there is no path/separator structure to parse.
+            process::CallingProcess::GitGrep(command_line)
+                if ["-l", "-L"]
+                    .iter()
+                    .any(|o| command_line.short_options.contains(*o))
+                    || [
+                        "--name-only",
+                        "--files-with-matches",
+                        "--files-without-match",
+                        "--heading",
+                    ]
+                    .iter()
+                    .any(|o| command_line.long_options.contains(*o)) =>
+            {
+                None
+            }
+            // Without context options git grep emits only match lines, whose
+            // separator is ':'. So the path is everything before the first
+            // ':', and may contain '-' and '='.
+            process::CallingProcess::GitGrep(command_line)
+                if !git_grep_emits_context_lines(command_line) =>
+            {
+                _parse_git_grep_match_line(line)
+            }
             process::CallingProcess::GitGrep(_) | process::CallingProcess::OtherGrep => [
                 &*GREP_LINE_REGEX_ASSUMING_FILE_EXTENSION_AND_LINE_NUMBER,
                 &*GREP_LINE_REGEX_ASSUMING_FILE_EXTENSION_NO_SPACES,
@@ -709,6 +734,51 @@ pub fn parse_grep_line(line: &str) -> Option<GrepLine<'_>> {
             _ => None,
         }
     }
+}
+
+fn git_grep_emits_context_lines(command_line: &process::CommandLine) -> bool {
+    // `-<n>` is short for `-C <n>`.
+    command_line.short_options.iter().any(|o| {
+        ["-A", "-B", "-C", "-W", "-p"].contains(&o.as_str())
+            || o[1..].chars().all(|c| c.is_ascii_digit())
+    }) || [
+        "--after-context",
+        "--before-context",
+        "--context",
+        "--function-context",
+        "--show-function",
+    ]
+    .iter()
+    .any(|o| command_line.long_options.contains(*o))
+}
+
+lazy_static! {
+    static ref GIT_GREP_MATCH_LINE_REGEX: Regex = Regex::new(
+        r"(?x)
+^
+(                        # 1. file name (colons not allowed)
+    [^:|\ ]                # try to be strict about what a file path can start with
+    (?:[^:]*[^:\ ])?       # a file name cannot end with whitespace
+)
+:                        # match marker
+(?:([0-9]+):)?           # 2. optional: line number followed by second match marker
+(.*)                     # 3. code (i.e. line contents)
+$
+"
+    )
+    .unwrap();
+}
+
+fn _parse_git_grep_match_line(line: &str) -> Option<GrepLine<'_>> {
+    let caps = GIT_GREP_MATCH_LINE_REGEX.captures(line)?;
+    Some(GrepLine {
+        grep_type: GrepType::Classic,
+        path: caps.get(1).unwrap().as_str().into(),
+        line_number: caps.get(2).and_then(|m| m.as_str().parse().ok()),
+        line_type: LineType::Match,
+        code: caps.get(3).unwrap().as_str().into(),
+        submatches: None,
+    })
 }
 
 pub fn parse_raw_grep_line(raw_line: &str) -> Option<GrepLine<'_>> {
