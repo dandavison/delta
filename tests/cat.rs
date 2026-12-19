@@ -322,6 +322,60 @@ fn cat_renders_markdown_and_respects_hyperlinks() {
     );
 }
 
+/// `delta cat` renders a markdown file by default. `--render-markdown=false` shows its source,
+/// and `--render-markdown` renders it even when the features turn rendering off.
+#[cfg(feature = "gitu")]
+#[test]
+fn cat_renders_markdown_by_default_and_render_markdown_overrides_the_features() {
+    let dir = TempDir::new();
+    let file = dir.path().join("doc.md");
+    std::fs::write(&file, "# Hello\n").unwrap();
+    let cat = |args: &[&str]| {
+        let out = delta()
+            .args(["--no-gitconfig", "--paging=never"])
+            .args(args)
+            .args(["--color=always", file.to_str().unwrap()])
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "stderr: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    let rendered = |out: &str| !out.contains("# Hello");
+
+    let out = cat(&["cat"]);
+    assert!(
+        rendered(&out),
+        "expected rendered markdown by default:\n{}",
+        out
+    );
+    let out = cat(&["cat", "--render-markdown=false"]);
+    assert!(
+        !rendered(&out),
+        "expected source with --render-markdown=false:\n{}",
+        out
+    );
+    let out = cat(&["--features=-render-markdown", "cat", "--render-markdown"]);
+    assert!(
+        rendered(&out),
+        "expected rendered markdown with --render-markdown:\n{}",
+        out
+    );
+    let out = cat(&[
+        "--features=-render-markdown",
+        "cat",
+        "--render-markdown=true",
+    ]);
+    assert!(
+        rendered(&out),
+        "expected rendered markdown with --render-markdown=true:\n{}",
+        out
+    );
+}
+
 #[test]
 fn cat_emits_osc1717_v1_records_when_requested() {
     let dir = TempDir::new();

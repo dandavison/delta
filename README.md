@@ -67,13 +67,19 @@ to its UI, CLI, and config as it evolves.
 See [below](#tui-mode) for videos.
 
 <details>
-<summary>A complete tui config with ideas for making it look nice</summary>
+<summary><b>A complete tui config with ideas for making it look nice</b></summary>
 
 ```gitconfig
 [pager]
     diff = delta tui
     show = delta tui
     log = delta tui
+    status = delta tui
+    blame = delta tui
+
+[sequence]
+    # Edit `git rebase -i` todo lists in delta tui.
+    editor = delta tui sequence-editor
 
 # Everything below is optional: suggestions to show what is available.
 
@@ -97,10 +103,8 @@ See [below](#tui-mode) for videos.
     log-args = --date=relative
     log-args = --pretty=commit-format
     show-args = --pretty=commit-format-full
-    # Head each file with its `git diff --stat` row.
-    file-header = stat
-    # Open every patch with its files folded.
-    start-folded = true
+    # Show a folded file as delta's file header, rather than its diffstat row.
+    # file-folded-style = file-style
     # A view of your own; use H to bind features, views, and commands to keys.
     view = ignore-whitespace {command} -w
 
