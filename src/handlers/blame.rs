@@ -191,7 +191,11 @@ impl StateMachine<'_> {
 pub struct BlameLine<'a> {
     pub commit: &'a str,
     pub author: &'a str,
-    pub time: DateTime<FixedOffset>,
+    /// The timestamp as git printed it.
+    pub timestamp: &'a str,
+    /// The timestamp parsed using blame-timestamp-format. This is None when git blame
+    /// was asked for a different date format (e.g. `--date=relative`).
+    pub time: Option<DateTime<FixedOffset>>,
     pub line_number: usize,
     pub code: &'a str,
 }
@@ -214,11 +218,18 @@ lazy_static! {
 [\ ]
 \(                 # open ( which the previous file name may not contain in case a name does (which is more likely)
 (
-    [^\ ](?:.*[^\ ])?   # author name (may be a single character)
+    [^\ ](?:.*?[^\ ])??  # author name (lazy, since some timestamp formats contain spaces)
 )
 [\ ]+
-(                  # timestamp
-    [0-9]{4}-[0-9]{2}-[0-9]{2}\ [0-9]{2}:[0-9]{2}:[0-9]{2}\ [-+][0-9]{4}
+(                  # timestamp, in one of the formats that `git blame --date` produces
+    [0-9]{4}-[0-9]{2}-[0-9]{2}\ [0-9]{2}:[0-9]{2}:[0-9]{2}\ [-+][0-9]{4}  # iso (the default)
+    | [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:Z|[-+][0-9]{2}:[0-9]{2})  # iso-strict
+    | [0-9]{4}-[0-9]{2}-[0-9]{2}  # short
+    | [A-Z][a-z]{2},\ [0-9]{1,2}\ [A-Z][a-z]{2}\ [0-9]{4}\ [0-9]{2}:[0-9]{2}:[0-9]{2}\ [-+][0-9]{4}  # rfc
+    | [A-Z][a-z]{2}\ [A-Z][a-z]{2}\ [0-9]{1,2}\ [0-9]{2}:[0-9]{2}:[0-9]{2}\ [0-9]{4}(?:\ [-+][0-9]{4})?  # default, local
+    | [0-9]+\ [a-z]+(?:,\ [0-9]+\ [a-z]+)?\ ago | in\ the\ future  # relative, human
+    | (?:[A-Z][a-z]{2}\ )?(?:[A-Z][a-z]{2}\ [0-9]{1,2}\ )?(?:[0-9]{2}:[0-9]{2}|[0-9]{4})(?:\ [-+][0-9]{4})?  # human
+    | [0-9]+(?:\ [-+][0-9]{4})?  # unix, raw
 )
 [\ ]+
 (
@@ -241,7 +252,7 @@ pub fn parse_git_blame_line<'a>(line: &'a str, timestamp_format: &str) -> Option
     let author = caps.get(2).unwrap().as_str();
     let timestamp = caps.get(3).unwrap().as_str();
 
-    let time = DateTime::parse_from_str(timestamp, timestamp_format).ok()?;
+    let time = DateTime::parse_from_str(timestamp, timestamp_format).ok();
 
     let line_number = caps.get(4).unwrap().as_str().parse::<usize>().ok()?;
 
@@ -250,6 +261,7 @@ pub fn parse_git_blame_line<'a>(line: &'a str, timestamp_format: &str) -> Option
     Some(BlameLine {
         commit,
         author,
+        timestamp,
         time,
         line_number,
         code,
@@ -277,10 +289,15 @@ pub fn format_blame_metadata(
 
         let field = match placeholder.placeholder {
             Some(Placeholder::Str("timestamp")) => {
-                Some(Cow::from(match &config.blame_timestamp_output_format {
-                    Some(time_format) => blame.time.format(time_format).to_string(),
-                    None => chrono_humanize::HumanTime::from(blame.time).to_string(),
-                }))
+                Some(match (blame.time, &config.blame_timestamp_output_format) {
+                    (Some(time), Some(time_format)) => {
+                        Cow::from(time.format(time_format).to_string())
+                    }
+                    (Some(time), None) => {
+                        Cow::from(chrono_humanize::HumanTime::from(time).to_string())
+                    }
+                    (None, _) => Cow::from(blame.timestamp),
+                })
             }
             Some(Placeholder::Str("author")) => Some(Cow::from(blame.author)),
             Some(Placeholder::Str("commit")) => Some(delta::format_raw_line(blame.commit, config)),
@@ -808,7 +825,8 @@ mod tests {
         BlameLine {
             commit: "",
             author: "",
-            time,
+            timestamp,
+            time: Some(time),
             line_number: 0,
             code: "",
         }
@@ -827,7 +845,8 @@ mod tests {
         BlameLine {
             commit: "",
             author,
-            time: chrono::DateTime::default(),
+            timestamp: "",
+            time: Some(chrono::DateTime::default()),
             line_number: 0,
             code: "",
         }
