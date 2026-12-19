@@ -723,7 +723,16 @@ pub fn parse_grep_line(line: &str) -> Option<GrepLine<'_>> {
             {
                 _parse_git_grep_match_line(line)
             }
-            process::CallingProcess::GitGrep(_) | process::CallingProcess::OtherGrep => [
+            // `-L` is not included since it means `--follow` to rg.
+            process::CallingProcess::OtherGrep(command_line)
+                if command_line.short_options.contains("-l")
+                    || ["--files-with-matches", "--files-without-match"]
+                        .iter()
+                        .any(|o| command_line.long_options.contains(*o)) =>
+            {
+                None
+            }
+            process::CallingProcess::GitGrep(_) | process::CallingProcess::OtherGrep(_) => [
                 &*GREP_LINE_REGEX_ASSUMING_FILE_EXTENSION_AND_LINE_NUMBER,
                 &*GREP_LINE_REGEX_ASSUMING_FILE_EXTENSION_NO_SPACES,
                 &*GREP_LINE_REGEX_ASSUMING_FILE_EXTENSION,
@@ -788,7 +797,7 @@ pub fn parse_raw_grep_line(raw_line: &str) -> Option<GrepLine<'_>> {
     }
     if !matches!(
         &*process::calling_process(),
-        process::CallingProcess::GitGrep(_) | process::CallingProcess::OtherGrep
+        process::CallingProcess::GitGrep(_) | process::CallingProcess::OtherGrep(_)
     ) {
         return None;
     }
