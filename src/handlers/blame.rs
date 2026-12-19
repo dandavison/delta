@@ -308,7 +308,9 @@ pub fn format_blame_line_number(
 ) -> (&str, String, &str) {
     let (format, empty) = match &format {
         BlameLineNumbers::PerBlock(format) => (format, is_repeat),
-        BlameLineNumbers::Every(n, format) => (format, is_repeat && line_number.is_multiple_of(*n)),
+        BlameLineNumbers::Every(n, format) => {
+            (format, is_repeat && !line_number.is_multiple_of(*n))
+        }
         BlameLineNumbers::On(format) => (format, false),
     };
     let mut result = String::new();
@@ -551,6 +553,69 @@ mod tests {
                 ("Dan Davison     ccccccc        ", "1")
             ]
         );
+    }
+
+    #[test]
+    fn test_format_blame_line_number_every_n() {
+        let format = parse_blame_line_numbers("│{n:^4_every-5}│");
+        for (line_number, is_repeat, expected) in [
+            (1, false, "  1 "),
+            (2, true, "    "),
+            (4, true, "    "),
+            (5, true, "  5 "),
+            (6, true, "    "),
+            (7, false, "  7 "),
+            (10, true, " 10 "),
+        ] {
+            assert_eq!(
+                format_blame_line_number(&format, line_number, is_repeat),
+                ("│", expected.into(), "│")
+            );
+        }
+
+        let per_block = parse_blame_line_numbers("│{n:^4_block}│");
+        assert_eq!(
+            format_blame_line_number(&per_block, 1, false),
+            ("│", "  1 ".into(), "│")
+        );
+        assert_eq!(
+            format_blame_line_number(&per_block, 5, true),
+            ("│", "    ".into(), "│")
+        );
+
+        let always = parse_blame_line_numbers("│{n:^4}│");
+        assert_eq!(
+            format_blame_line_number(&always, 2, true),
+            ("│", "  2 ".into(), "│")
+        );
+    }
+
+    #[test]
+    fn test_blame_every_n_line_numbers_output() {
+        let input = (1..=6)
+            .map(|n| format!("aaaaaaa (Dan Davison 2021-08-22 18:20:19 -0700 {n}) line {n}\n"))
+            .collect::<String>();
+        let output = crate::tests::integration_test_utils::DeltaTest::with_args(&[
+            "--blame-format",
+            "{author} {commit}",
+            "--blame-separator-format",
+            "│{n:^4_every-5}│",
+        ])
+        .with_input(&input)
+        .output;
+        let expected = [
+            "│  1 │ line 1",
+            "│    │ line 2",
+            "│    │ line 3",
+            "│    │ line 4",
+            "│  5 │ line 5",
+            "│    │ line 6",
+        ];
+        let lines: Vec<&str> = output.lines().collect();
+        assert_eq!(lines.len(), expected.len());
+        for (line, needle) in lines.iter().zip(expected) {
+            assert!(line.contains(needle), "expected {needle:?} in {line:?}");
+        }
     }
 
     fn hashmap_items(hashmap: &HashMap<String, String>) -> Vec<(&str, &str)> {
