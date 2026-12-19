@@ -63,7 +63,10 @@ pub struct Opt {
     )]
     /// Format string for git blame commit metadata.
     ///
-    /// Available placeholders are "{timestamp}", "{author}", and "{commit}".
+    /// Available placeholders are "{timestamp}", "{author}", "{author1}" through "{author9}",
+    /// and "{commit}". The numbered fields select whitespace-separated parts of the author's
+    /// name. Missing parts are empty before padding. For example, "{author1:<1.1}{author2:<1.1}"
+    /// displays "John Doe" as "JD".
     pub blame_format: String,
 
     #[arg(long = "blame-palette", value_name = "COLORS")]
