@@ -1,6 +1,7 @@
 use std::borrow::Cow;
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, Write};
+use std::rc::Rc;
 
 use crate::ansi;
 use crate::cli;
@@ -96,6 +97,7 @@ pub struct StateMachine<'a> {
     pub line_ends_with_cr: bool,
     pub state: State,
     pub source: Source,
+    pub current_commit: Option<Rc<str>>,
     pub minus_file: String,
     pub plus_file: String,
     /// Whether the current file is binary, as reported by a "Binary files ... differ" line.
@@ -103,6 +105,8 @@ pub struct StateMachine<'a> {
     pub minus_file_event: handlers::diff_header::FileEvent,
     pub plus_file_event: handlers::diff_header::FileEvent,
     pub diff_line: String,
+    // A deferred file header can still be rendered after the next commit starts.
+    pub diff_commit: Option<Rc<str>>,
     pub mode_info: String,
     pub painter: Painter<'a>,
     pub config: &'a Config,
@@ -145,12 +149,14 @@ impl<'a> StateMachine<'a> {
             line_ends_with_cr: false,
             state: State::Unknown,
             source: Source::Unknown,
+            current_commit: None,
             minus_file: "".to_string(),
             plus_file: "".to_string(),
             binary_file: false,
             minus_file_event: handlers::diff_header::FileEvent::NoEvent,
             plus_file_event: handlers::diff_header::FileEvent::NoEvent,
             diff_line: "".to_string(),
+            diff_commit: None,
             mode_info: "".to_string(),
             current_file_pair: None,
             handled_diff_header_header_line_file_pair: None,

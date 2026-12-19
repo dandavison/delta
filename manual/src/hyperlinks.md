@@ -23,6 +23,8 @@ For VSCode and JetBrains IDEs this is easy, since they support their own special
 
 Zed also supports its own URL protocol, and probably others.
 
+The `{commit}` placeholder in this format uses the hash from the current commit header in input such as `git show` or `git log --patch`. Delta uses `HEAD` when no commit hash is available.
+
 If your editor does not have its own URL protocol, then there are still many possibilities, although they may be more work.
 
 - The easiest is probably to write a toy HTTP server (e.g. in [Python](https://docs.python.org/3/library/http.server.html)) that opens the links in the way that you need. Then your delta config would look something like
