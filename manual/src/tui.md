@@ -1,9 +1,6 @@
 # TUI mode
 
-`delta tui` is an interactive git client and pager whose diffs are rendered by delta. You can
-stage, fold and navigate delta's output whatever its layout: side-by-side, line numbers etc. do not
-prevent staging individual lines. It is based on [gitu](https://github.com/altsem/gitu) by altsem, a
-git client inspired by Magit, and is embedded via a [fork](https://github.com/dandavison/delta-tui).
+`delta tui` is an interactive git client and pager based on a fork of [gitu](https://github.com/altsem/gitu).
 
 **The TUI is experimental: config and behavior may change backwards-incompatibly.**
 
