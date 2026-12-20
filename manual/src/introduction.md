@@ -2,6 +2,8 @@
 
 Code evolves, and we all spend time studying diffs. Delta aims to make this both efficient and enjoyable: it allows you to make extensive changes to the layout and styling of diffs, as well as allowing you to stay arbitrarily close to the default git/diff output.
 
+`delta tui` is an interactive git client and pager whose diffs are rendered by delta. You can stage single lines from delta's output in any layout, run git operations, write comment threads to review your own or a coding agent's changes, discuss them with the agent, and review GitHub PRs. See [TUI mode](./tui.md).
+
 <table>
   <tr>
     <td>
