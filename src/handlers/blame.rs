@@ -617,6 +617,92 @@ mod tests {
     }
 
     #[test]
+    fn test_blame_lines_with_awkward_author_names_and_git_date_formats() {
+        // Author names that resemble part of a timestamp, combined with every timestamp
+        // format that `git blame --date=<format>` produces, laid out as git lays them out.
+        let authors = [
+            "n",
+            "Z 1",
+            "Jo Q Public",
+            "Bot 2",
+            "Dan 2020",
+            "Release Bot 1583372289",
+            "Thu",
+            "Mon Nov 9",
+            "Wed 10:19",
+            "Sat, 5 Mar",
+            "Ann 3 hours",
+            "Ann 3 hours ago",
+            "Ann in the future",
+            "2020-03-05",
+            "Kangwook Lee (이강욱)",
+            "Not Committed Yet",
+        ];
+        let timestamps = [
+            "2020-03-05 07:08:09 +0530",
+            "2020-03-05T07:08:09+05:30",
+            "2026-12-19T18:18:54Z",
+            "2020-03-05",
+            "Thu, 5 Mar 2020 07:08:09 +0530",
+            "Thu Mar 5 07:08:09 2020 +0530",
+            "Sat Dec 19 18:18:54 2026",
+            "7 years ago",
+            "1 year, 1 month ago",
+            "in the future",
+            "Mar 5 2020",
+            "3 hours ago",
+            "Wed 10:19 -0800",
+            "Mon Nov 9 10:19",
+            "1583372289",
+            "1583372289 +0530",
+        ];
+        let mut failures = vec![];
+        for author in authors {
+            for timestamp in timestamps {
+                for (commit, author_padding, timestamp_padding, line_number) in [
+                    ("^97971b8", 1, 1, "1"),
+                    ("97971b8f", 6, 4, "  12"),
+                    ("        ", 1, 2, "123"),
+                ] {
+                    let line = format!(
+                        "{commit} ({author}{}{timestamp}{}{line_number}) code (x 1) y",
+                        " ".repeat(author_padding),
+                        " ".repeat(timestamp_padding),
+                    );
+                    let expected = (
+                        commit.trim(),
+                        author,
+                        timestamp,
+                        line_number.trim().parse::<usize>().unwrap(),
+                        " code (x 1) y",
+                    );
+                    match parse_git_blame_line(&line, "%Y-%m-%d %H:%M:%S %z") {
+                        Some(blame) => {
+                            let actual = (
+                                blame.commit,
+                                blame.author,
+                                blame.timestamp,
+                                blame.line_number,
+                                blame.code,
+                            );
+                            if actual != expected {
+                                failures.push(format!("{line:?} was parsed as {actual:?}"));
+                            }
+                        }
+                        None => failures.push(format!("{line:?} was not parsed")),
+                    }
+                }
+            }
+        }
+        assert!(
+            failures.is_empty(),
+            "{} lines were parsed wrongly:\n{}",
+            failures.len(),
+            failures.join("\n")
+        );
+    }
+
+    #[test]
     fn test_format_blame_metadata_with_default_timestamp_output_format() {
         let format_data = make_format_data_with_placeholder("timestamp");
         let blame = make_blame_line_with_time("1996-12-19T16:39:57-08:00");
