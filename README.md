@@ -61,10 +61,11 @@ powerful way to use delta:
     log = delta tui
 ```
 
+See the [TUI manual](https://dandavison.github.io/delta/tui.html) and [below](#tui-mode) for videos.
+
 The TUI is experimental: unlike delta itself, the TUI will for the time being make breaking changes
 to its UI, CLI, and config as it evolves.
 
-See [below](#tui-mode) for videos.
 
 <details>
 <summary><b>A complete tui config with ideas for making it look nice</b></summary>
