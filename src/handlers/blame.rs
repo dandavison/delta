@@ -2,6 +2,7 @@ use chrono::{DateTime, FixedOffset};
 use lazy_static::lazy_static;
 use regex::Regex;
 use std::borrow::Cow;
+use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 use crate::ansi::measure_text_width;
@@ -273,7 +274,7 @@ pub fn parse_git_blame_line<'a>(line: &'a str, timestamp_format: &str) -> Option
 lazy_static! {
     // line numbers (`{n}`) change with every line and are set separately via `blame-separator-format`
     pub static ref BLAME_PLACEHOLDER_REGEX: Regex =
-        format::make_placeholder_regex(&["timestamp", "author", "commit"]);
+        format::make_placeholder_regex(&["timestamp", "author", "initials", "commit"]);
 }
 
 pub fn format_blame_metadata(
@@ -302,6 +303,7 @@ pub fn format_blame_metadata(
                 })
             }
             Some(Placeholder::Str("author")) => Some(Cow::from(blame.author)),
+            Some(Placeholder::Str("initials")) => Some(Cow::from(initials(blame.author))),
             Some(Placeholder::Str("commit")) => Some(delta::format_raw_line(blame.commit, config)),
             None => None,
             _ => unreachable!("Unexpected `git blame` input"),
@@ -322,6 +324,14 @@ pub fn format_blame_metadata(
     }
     s.push_str(suffix);
     s
+}
+
+/// The first grapheme of each whitespace-separated word, e.g. "John Doe" -> "JD".
+fn initials(author: &str) -> String {
+    author
+        .split_whitespace()
+        .filter_map(|word| word.graphemes(true).next())
+        .collect()
 }
 
 pub fn format_blame_line_number(
@@ -753,6 +763,24 @@ mod tests {
         let result = format_blame_metadata(&[format_data], &blame, &config);
         // Default width is 15 columns; each character is 2 columns wide.
         assert_eq!(UnicodeWidthStr::width(result.as_str()), 15);
+    }
+
+    #[test]
+    fn test_format_blame_metadata_with_initials() {
+        let config = integration_test_utils::make_config_from_args(&[]);
+        let format = |fmt: &str, author: &str| {
+            let format_data =
+                format::parse_line_number_format(fmt, &BLAME_PLACEHOLDER_REGEX, false);
+            format_blame_metadata(&format_data, &make_blame_line_with_author(author), &config)
+        };
+        assert_eq!(format("{initials:<3}|", "John Doe"), "JD |");
+        assert_eq!(format("{initials}|", "John Doe"), "JD             |");
+        assert_eq!(
+            format("{initials:<2.2}|", "John Ronald Reuel Tolkien"),
+            "JR|"
+        );
+        assert_eq!(format("{initials:<1}|", "dandavison"), "d|");
+        assert_eq!(format("{initials:<2}|", "E\u{301}dith Piaf"), "E\u{301}P|");
     }
 
     #[test]
