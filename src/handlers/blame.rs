@@ -191,7 +191,11 @@ impl StateMachine<'_> {
 pub struct BlameLine<'a> {
     pub commit: &'a str,
     pub author: &'a str,
-    pub time: DateTime<FixedOffset>,
+    /// The timestamp as git printed it.
+    pub timestamp: &'a str,
+    /// The timestamp parsed using blame-timestamp-format. This is None when git blame
+    /// was asked for a different date format (e.g. `--date=relative`).
+    pub time: Option<DateTime<FixedOffset>>,
     pub line_number: usize,
     pub code: &'a str,
 }
@@ -214,11 +218,20 @@ lazy_static! {
 [\ ]
 \(                 # open ( which the previous file name may not contain in case a name does (which is more likely)
 (
-    [^\ ](?:.*[^\ ])?   # author name (may be a single character)
+    [^\ ](?:.*?[^\ ])??  # author name (lazy, since some timestamp formats contain spaces)
 )
 [\ ]+
-(                  # timestamp
-    [0-9]{4}-[0-9]{2}-[0-9]{2}\ [0-9]{2}:[0-9]{2}:[0-9]{2}\ [-+][0-9]{4}
+(                  # timestamp, in one of the formats that `git blame --date` produces
+    [0-9]{4}-[0-9]{2}-[0-9]{2}\ [0-9]{2}:[0-9]{2}:[0-9]{2}\ [-+][0-9]{4}  # iso (the default)
+    | [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:Z|[-+][0-9]{2}:[0-9]{2})  # iso-strict
+    | [0-9]{4}-[0-9]{2}-[0-9]{2}  # short
+    | [A-Z][a-z]{2},\ [0-9]{1,2}\ [A-Z][a-z]{2}\ [0-9]{4}\ [0-9]{2}:[0-9]{2}:[0-9]{2}\ [-+][0-9]{4}  # rfc
+    | [A-Z][a-z]{2}\ [A-Z][a-z]{2}\ [0-9]{1,2}\ [0-9]{2}:[0-9]{2}:[0-9]{2}\ [0-9]{4}(?:\ [-+][0-9]{4})?  # default, local
+    | [0-9]+\ [a-z]+(?:,\ [0-9]+\ [a-z]+)?\ ago | in\ the\ future  # relative, human
+    | [A-Z][a-z]{2}\ [0-9]{1,2}\ [0-9]{4}  # human, an earlier year
+    | [A-Z][a-z]{2}\ [A-Z][a-z]{2}\ [0-9]{1,2}\ [0-9]{2}:[0-9]{2}  # human, this year
+    | [A-Z][a-z]{2}\ [0-9]{2}:[0-9]{2}(?:\ [-+][0-9]{4})?  # human, the last few days
+    | [0-9]+(?:\ [-+][0-9]{4})?  # unix, raw
 )
 [\ ]+
 (
@@ -241,7 +254,7 @@ pub fn parse_git_blame_line<'a>(line: &'a str, timestamp_format: &str) -> Option
     let author = caps.get(2).unwrap().as_str();
     let timestamp = caps.get(3).unwrap().as_str();
 
-    let time = DateTime::parse_from_str(timestamp, timestamp_format).ok()?;
+    let time = DateTime::parse_from_str(timestamp, timestamp_format).ok();
 
     let line_number = caps.get(4).unwrap().as_str().parse::<usize>().ok()?;
 
@@ -250,6 +263,7 @@ pub fn parse_git_blame_line<'a>(line: &'a str, timestamp_format: &str) -> Option
     Some(BlameLine {
         commit,
         author,
+        timestamp,
         time,
         line_number,
         code,
@@ -277,10 +291,15 @@ pub fn format_blame_metadata(
 
         let field = match placeholder.placeholder {
             Some(Placeholder::Str("timestamp")) => {
-                Some(Cow::from(match &config.blame_timestamp_output_format {
-                    Some(time_format) => blame.time.format(time_format).to_string(),
-                    None => chrono_humanize::HumanTime::from(blame.time).to_string(),
-                }))
+                Some(match (blame.time, &config.blame_timestamp_output_format) {
+                    (Some(time), Some(time_format)) => {
+                        Cow::from(time.format(time_format).to_string())
+                    }
+                    (Some(time), None) => {
+                        Cow::from(chrono_humanize::HumanTime::from(time).to_string())
+                    }
+                    (None, _) => Cow::from(blame.timestamp),
+                })
             }
             Some(Placeholder::Str("author")) => Some(Cow::from(blame.author)),
             Some(Placeholder::Str("commit")) => Some(delta::format_raw_line(blame.commit, config)),
@@ -392,7 +411,7 @@ mod tests {
     use itertools::Itertools;
     use std::{collections::HashMap, io::Cursor};
 
-    use crate::tests::integration_test_utils;
+    use crate::tests::integration_test_utils::{self, DeltaTest};
 
     use super::*;
 
@@ -487,6 +506,202 @@ mod tests {
         assert_eq!(blame.author, "Alice");
         assert_eq!(blame.line_number, 1);
         assert_eq!(blame.code, " A");
+    }
+
+    #[test]
+    fn test_blame_lines_with_git_date_formats() {
+        // Output of `git blame --date=<format>` for each format. Timestamps that are
+        // not in delta's blame-timestamp-format are displayed as git printed them.
+        for (date_format, line, author, timestamp) in [
+            (
+                "short",
+                "^97971b8 (Jo Q Public       2020-03-05 1) a",
+                "Jo Q Public",
+                "2020-03-05",
+            ),
+            (
+                "iso-strict",
+                "^97971b8 (Jo Q Public       2020-03-05T07:08:09+05:30 1) a",
+                "Jo Q Public",
+                "2020-03-05T07:08:09+05:30",
+            ),
+            (
+                "iso-strict",
+                "19233c17 (A                 2026-12-19T18:18:54Z      2) b",
+                "A",
+                "2026-12-19T18:18:54Z",
+            ),
+            (
+                "rfc",
+                "^97971b8 (Jo Q Public       Thu, 5 Mar 2020 07:08:09 +0530  1) a",
+                "Jo Q Public",
+                "Thu, 5 Mar 2020 07:08:09 +0530",
+            ),
+            (
+                "default",
+                "^97971b8 (Jo Q Public       Thu Mar 5 07:08:09 2020 +0530  1) a",
+                "Jo Q Public",
+                "Thu Mar 5 07:08:09 2020 +0530",
+            ),
+            (
+                "local",
+                "19233c17 (A                 Sat Dec 19 18:18:54 2026       2) b",
+                "A",
+                "Sat Dec 19 18:18:54 2026",
+            ),
+            (
+                "relative",
+                "^97971b8 (Jo Q Public       7 years ago            1) a",
+                "Jo Q Public",
+                "7 years ago",
+            ),
+            (
+                "relative",
+                "815d6f34 (Z           1 year, 1 month ago    8) l5",
+                "Z",
+                "1 year, 1 month ago",
+            ),
+            (
+                "relative",
+                "00000000 (Not Committed Yet 0 seconds ago          3) c",
+                "Not Committed Yet",
+                "0 seconds ago",
+            ),
+            (
+                "human",
+                "^97971b8 (Jo Q Public Mar 5 2020       1) a",
+                "Jo Q Public",
+                "Mar 5 2020",
+            ),
+            (
+                "human",
+                "5ee79c7c (Z           3 hours ago      3) c",
+                "Z",
+                "3 hours ago",
+            ),
+            (
+                "human",
+                "41bdf125 (Z           Wed 10:19 -0800  5) l2",
+                "Z",
+                "Wed 10:19 -0800",
+            ),
+            (
+                "human",
+                "12cdc71f (Z           Mon Nov 9 10:19  6) l3",
+                "Z",
+                "Mon Nov 9 10:19",
+            ),
+            (
+                "unix",
+                "^97971b8 (Jo Q Public       1583372289 1) a",
+                "Jo Q Public",
+                "1583372289",
+            ),
+            (
+                "raw",
+                "^97971b8 (Jo Q Public       1583372289 +0530 1) a",
+                "Jo Q Public",
+                "1583372289 +0530",
+            ),
+        ] {
+            let output = DeltaTest::with_args(&["--blame-format", "{author:<20}|{timestamp:<35}|"])
+                .with_input(line)
+                .output;
+            let output = crate::ansi::strip_ansi_codes(&output);
+            assert!(
+                output.contains(&format!("{author:<20}|{timestamp:<35}|")),
+                "--date={}: {:?} was rendered as {:?}",
+                date_format,
+                line,
+                output
+            );
+        }
+    }
+
+    #[test]
+    fn test_blame_lines_with_awkward_author_names_and_git_date_formats() {
+        // Author names that resemble part of a timestamp, combined with every timestamp
+        // format that `git blame --date=<format>` produces, laid out as git lays them out.
+        let authors = [
+            "n",
+            "Z 1",
+            "Jo Q Public",
+            "Bot 2",
+            "Dan 2020",
+            "Release Bot 1583372289",
+            "Thu",
+            "Mon Nov 9",
+            "Wed 10:19",
+            "Sat, 5 Mar",
+            "Ann 3 hours",
+            "Ann 3 hours ago",
+            "Ann in the future",
+            "2020-03-05",
+            "Kangwook Lee (이강욱)",
+            "Not Committed Yet",
+        ];
+        let timestamps = [
+            "2020-03-05 07:08:09 +0530",
+            "2020-03-05T07:08:09+05:30",
+            "2026-12-19T18:18:54Z",
+            "2020-03-05",
+            "Thu, 5 Mar 2020 07:08:09 +0530",
+            "Thu Mar 5 07:08:09 2020 +0530",
+            "Sat Dec 19 18:18:54 2026",
+            "7 years ago",
+            "1 year, 1 month ago",
+            "in the future",
+            "Mar 5 2020",
+            "3 hours ago",
+            "Wed 10:19 -0800",
+            "Mon Nov 9 10:19",
+            "1583372289",
+            "1583372289 +0530",
+        ];
+        let mut failures = vec![];
+        for author in authors {
+            for timestamp in timestamps {
+                for (commit, author_padding, timestamp_padding, line_number) in [
+                    ("^97971b8", 1, 1, "1"),
+                    ("97971b8f", 6, 4, "  12"),
+                    ("        ", 1, 2, "123"),
+                ] {
+                    let line = format!(
+                        "{commit} ({author}{}{timestamp}{}{line_number}) code (x 1) y",
+                        " ".repeat(author_padding),
+                        " ".repeat(timestamp_padding),
+                    );
+                    let expected = (
+                        commit.trim(),
+                        author,
+                        timestamp,
+                        line_number.trim().parse::<usize>().unwrap(),
+                        " code (x 1) y",
+                    );
+                    match parse_git_blame_line(&line, "%Y-%m-%d %H:%M:%S %z") {
+                        Some(blame) => {
+                            let actual = (
+                                blame.commit,
+                                blame.author,
+                                blame.timestamp,
+                                blame.line_number,
+                                blame.code,
+                            );
+                            if actual != expected {
+                                failures.push(format!("{line:?} was parsed as {actual:?}"));
+                            }
+                        }
+                        None => failures.push(format!("{line:?} was not parsed")),
+                    }
+                }
+            }
+        }
+        assert!(
+            failures.is_empty(),
+            "{} lines were parsed wrongly:\n{}",
+            failures.len(),
+            failures.join("\n")
+        );
     }
 
     #[test]
@@ -698,7 +913,8 @@ mod tests {
         BlameLine {
             commit: "",
             author: "",
-            time,
+            timestamp,
+            time: Some(time),
             line_number: 0,
             code: "",
         }
@@ -717,7 +933,8 @@ mod tests {
         BlameLine {
             commit: "",
             author,
-            time: chrono::DateTime::default(),
+            timestamp: "",
+            time: Some(chrono::DateTime::default()),
             line_number: 0,
             code: "",
         }
