@@ -1,6 +1,7 @@
 # Git blame
 
-Set delta as the pager for `blame` in the `[pager]` section of your gitconfig: see the [example gitconfig](./get-started.md).
+With `pager = delta` in the `[core]` section of your gitconfig, as in the [example gitconfig](./get-started.md), `git blame` uses delta.
+To use delta only for `git blame`, set `blame = delta` in the `[pager]` section instead.
 If `hyperlinks` is enabled in the `[delta]` section then each blame commit will link to the commit on GitHub/GitLab/Bitbucket/etc.
  See [hyperlinks](./hyperlinks.md).
 
