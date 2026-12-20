@@ -1,0 +1,61 @@
+#!/usr/bin/env -S uv run --script
+#
+# /// script
+# requires-python = ">=3.12"
+# dependencies = ["pywinpty; sys_platform == 'win32'", "ptyprocess; sys_platform != 'win32'"]
+# ///
+"""Time commands run in a pseudo-terminal, so that their stdout is a terminal.
+
+Usage: time-in-pty RUNS LABEL=COMMAND...
+COMMAND is split like a shell would split it. Prints a markdown table of the times from spawn
+until the pseudo-terminal closes. Nothing answers the commands' queries to the terminal.
+"""
+
+import shlex
+import statistics
+import sys
+import time
+
+if sys.platform == "win32":
+    from winpty import PtyProcess
+else:
+    from ptyprocess import PtyProcessUnicode as PtyProcess
+
+TIMEOUT = 60.0
+
+
+def run(argv: list[str]) -> tuple[float, str]:
+    start = time.perf_counter()
+    proc = PtyProcess.spawn(argv, dimensions=(50, 200))
+    output = []
+    while True:
+        try:
+            output.append(proc.read(65536))
+        except EOFError:
+            break
+        if time.perf_counter() - start > TIMEOUT:
+            proc.terminate(force=True)
+            raise TimeoutError(f"did not finish within {TIMEOUT}s: {argv}")
+    return time.perf_counter() - start, "".join(output)
+
+
+def main() -> None:
+    runs = int(sys.argv[1])
+    print("| command | mean [ms] | min [ms] | max [ms] |")
+    print("|:---|---:|---:|---:|")
+    for arg in sys.argv[2:]:
+        label, command = arg.split("=", 1)
+        argv = shlex.split(command, posix=sys.platform != "win32")
+        run(argv)  # warmup
+        times, out = [], ""
+        for _ in range(runs):
+            t, out = run(argv)
+            times.append(t * 1000)
+        print(
+            f"| {label} | {statistics.mean(times):.1f} | {min(times):.1f} | {max(times):.1f} |",
+            flush=True,
+        )
+        print(f"{label} output ends: {out[-200:]!r}", file=sys.stderr)
+
+
+main()

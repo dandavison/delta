@@ -1,0 +1,207 @@
+#!/usr/bin/env -S uv run --script
+#
+# /// script
+# requires-python = ">=3.12"
+# dependencies = [
+#   "pyte",
+#   "pywinpty; sys_platform == 'win32'",
+#   "ptyprocess; sys_platform != 'win32'",
+# ]
+# ///
+"""Time how long lazygit takes to show a diff, with a given diff renderer.
+
+Makes a repository, runs lazygit in a pseudo-terminal, and presses `j` and `k` to move through
+a panel: with --panel files, through COUNT modified files, whose diffs lazygit gets from
+`git diff`; with --panel commits, through COUNT commits, whose diffs lazygit gets from
+`git show`. After each keypress it waits until the selected diff has been drawn, which it knows
+by a word that only that diff's added line contains. Prints a markdown table row: the time
+until the first diff is drawn, and the mean, median and maximum time from a keypress until the
+diff is drawn.
+"""
+
+import argparse
+import os
+import statistics
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+import pyte
+
+if sys.platform == "win32":
+    from winpty import PtyProcess
+else:
+    from ptyprocess import PtyProcessUnicode as PtyProcess
+
+COLUMNS, LINES = 200, 50
+# Replies to what a terminal may be asked: device attributes and cursor position.
+REPLIES = {"\x1b[c": "\x1b[?62;22c", "\x1b[0c": "\x1b[?62;22c", "\x1b[6n": "\x1b[1;1R"}
+TIMEOUT = 60.0
+
+
+def marker(i: int) -> str:
+    return f"zqmark{i:02d}zq"
+
+
+def make_repo(root: Path, panel: str, count: int, env: dict[str, str]) -> list[str]:
+    """Make the repository, and return the markers of the panel's diffs in the panel's order."""
+
+    def git(*args: str) -> None:
+        subprocess.run(["git", *args], cwd=root, env=env, check=True)
+
+    git("init", "-q")
+    lines = [f"def f{j}(x):\n    return x + {j}\n\n" for j in range(30)]
+    for i in range(count):
+        (root / f"f{i:02d}.py").write_text("".join(lines))
+    git("add", ".")
+    git("commit", "-q", "-m", "init")
+    for i in range(count):
+        changed = lines[:15] + [f"# {marker(i)}\n"] + lines[15:]
+        (root / f"f{i:02d}.py").write_text("".join(changed))
+        if panel == "commits":
+            git("commit", "-q", "-a", "-m", f"c{i}")
+    if panel == "commits":
+        # The commits panel shows the newest commit first.
+        return [marker(i) for i in reversed(range(count))]
+    return [marker(i) for i in range(count)]
+
+
+class Screen(pyte.Screen):
+    # pyte passes private=True for private CSI sequences (CSI ? ...), which these methods of its
+    # own do not accept. lazygit's terminal library sends them as queries, which don't draw.
+    def report_device_status(self, mode: int = 0, **kwargs: object) -> None:
+        pass
+
+    def select_graphic_rendition(self, *attrs: int, private: bool = False) -> None:
+        if not private:
+            super().select_graphic_rendition(*attrs)
+
+
+class Terminal:
+    def __init__(self, argv: list[str], cwd: Path, env: dict[str, str]) -> None:
+        self.proc = PtyProcess.spawn(argv, cwd=str(cwd), env=env, dimensions=(LINES, COLUMNS))
+        self.screen = Screen(COLUMNS, LINES)
+        self.error: BaseException | None = None
+        self.stream = pyte.Stream(self.screen)
+        self.lock = threading.Lock()
+        threading.Thread(target=self._read, daemon=True).start()
+
+    def _read(self) -> None:
+        try:
+            self._read_until_eof()
+        except BaseException as e:  # noqa: BLE001 -- any error is reported by wait_for
+            self.error = e
+
+    def _read_until_eof(self) -> None:
+        while True:
+            try:
+                chunk = self.proc.read(65536)
+            except EOFError:
+                return
+            with self.lock:
+                self.stream.feed(chunk)
+            for query, reply in REPLIES.items():
+                if query in chunk:
+                    self.proc.write(reply)
+
+    def text(self) -> str:
+        with self.lock:
+            return "\n".join(self.screen.display)
+
+    def wait_for(self, text: str) -> float:
+        start = time.perf_counter()
+        while time.perf_counter() - start < TIMEOUT:
+            if self.error:
+                raise RuntimeError("reading the terminal failed") from self.error
+            if text in self.text():
+                return time.perf_counter() - start
+            time.sleep(0.002)
+        raise TimeoutError(f"{text} was not drawn within {TIMEOUT}s. The screen:\n{self.text()}")
+
+    def quit(self) -> None:
+        self.proc.write("q")
+        start = time.perf_counter()
+        while self.proc.isalive():
+            if time.perf_counter() - start > TIMEOUT:
+                raise TimeoutError(
+                    f"lazygit did not quit within {TIMEOUT}s. The screen:\n{self.text()}"
+                )
+            time.sleep(0.05)
+
+    def press(self, key: str, text: str) -> float:
+        self.proc.write(key)
+        return self.wait_for(text)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--lazygit", required=True)
+    parser.add_argument("--renderer", required=True, help="a stdinFilter command, or 'raw'")
+    parser.add_argument("--label", required=True)
+    parser.add_argument("--panel", choices=["files", "commits"], default="files")
+    parser.add_argument("--count", type=int, default=8)
+    parser.add_argument("--passes", type=int, default=2)
+    args = parser.parse_args()
+
+    with tempfile.TemporaryDirectory() as tmp:
+        repo, config = Path(tmp) / "repo", Path(tmp) / "config"
+        repo.mkdir()
+        config.mkdir()
+        renderer = (
+            "    - type: rawGit\n"
+            if args.renderer == "raw"
+            else f"    - command: '{args.renderer}'\n"
+        )
+        (config / "config.yml").write_text(
+            "disableStartupPopups: true\n"
+            "update:\n  method: never\n"
+            "gui:\n  colorScheme: dark\n  showFileTree: false\n"
+            f"git:\n  diffRenderers:\n{renderer}"
+        )
+        home = Path(tmp) / "home"
+        home.mkdir()
+        (home / ".gitconfig").write_text("[user]\n    name = b\n    email = b@b\n")
+        # git and delta read only this config, not the user's or the system's. delta reads git
+        # config with libgit2, which ignores GIT_CONFIG_GLOBAL, so HOME is replaced; on Windows
+        # libgit2 reads HOME before USERPROFILE, and replacing USERPROFILE breaks delta.
+        env = dict(
+            os.environ,
+            CONFIG_DIR=str(config),
+            TERM="xterm-256color",
+            HOME=str(home),
+            XDG_CONFIG_HOME=str(home / ".config"),
+            GIT_CONFIG_NOSYSTEM="1",
+        )
+        for name in ("DELTA_FEATURES", "DELTA_PAGER", "BAT_THEME", "GIT_CONFIG_GLOBAL"):
+            env.pop(name, None)
+        markers = make_repo(repo, args.panel, args.count, env)
+        start = time.perf_counter()
+        term = Terminal([args.lazygit], repo, env)
+        if args.panel == "commits":
+            # lazygit starts in the files panel; 4 goes to the commits panel.
+            term.wait_for("Commits")
+            term.press("4", markers[0])
+        else:
+            term.wait_for(markers[0])
+        first = time.perf_counter() - start
+
+        times = []
+        for p in range(args.passes):
+            down = p % 2 == 0
+            order = markers[1:] if down else markers[-2::-1]
+            for m in order:
+                times.append(term.press("j" if down else "k", m))
+        term.quit()
+
+    ms = [t * 1000 for t in times]
+    print(
+        f"| {args.label} | {first * 1000:.0f} | {statistics.mean(ms):.0f} "
+        f"| {statistics.median(ms):.0f} | {max(ms):.0f} |",
+        flush=True,
+    )
+
+
+main()
