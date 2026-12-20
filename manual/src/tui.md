@@ -13,6 +13,8 @@ See the [README TUI section](https://github.com/dandavison/delta/#tui-mode) for 
 
 The first key to know is `?`: it lists the actions available on the row under the cursor, and their keys.
 
+For full help, give your agent the output of `delta --agent-instructions` (it's formatted as a skill), and see `delta tui --help` and `delta tui --show-config`, or give these to your agent too.
+
 1. Read diffs, commits, logs and blame as delta renders them, in place of `less`, including diffs piped from other programs such as `gh pr diff`: fold files and hunks, and move by line, hunk, file or commit.
 2. Stage, unstage and discard files, hunks or single lines, in any layout, including side-by-side; apply or reverse a commit's changes, or part of them, in your working tree.
 3. Open the line under the cursor in your editor. Go from a log into a commit and from a commit into a file, and back out again.
