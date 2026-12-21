@@ -16,6 +16,33 @@ fn parse_git_version(output: &[u8]) -> Option<(usize, usize)> {
     Some((major, minor))
 }
 
+#[cfg(not(test))]
+/// Return the current directory's path relative to the repository root (with a
+/// trailing slash, or empty at the root) and the root itself, as git reports
+/// them. Returns `None` outside a repository.
+///
+/// git sets `GIT_PREFIX` only when it runs delta as its pager, so when git's
+/// output is piped to delta this is the only way to learn the prefix.
+pub fn prefix_and_toplevel() -> Option<(String, std::path::PathBuf)> {
+    let git_path = grep_cli::resolve_binary("git").ok()?;
+    let output = Command::new(git_path)
+        .args(["rev-parse", "--show-prefix", "--show-toplevel"])
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let stdout = String::from_utf8(output.stdout).ok()?;
+    let mut lines = stdout.lines();
+    let prefix = lines.next()?.to_string();
+    let toplevel = lines.next()?;
+    if toplevel.is_empty() {
+        return None;
+    }
+    Some((prefix, std::path::PathBuf::from(toplevel)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::parse_git_version;

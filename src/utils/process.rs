@@ -33,7 +33,12 @@ const CALLER_KNOWN: usize = 2;
 impl CallingProcess {
     pub fn paths_in_input_are_relative_to_cwd(&self) -> bool {
         match self {
-            CallingProcess::GitDiff(cmd) if cmd.long_options.contains("--relative") => true,
+            CallingProcess::GitDiff(cmd)
+                if cmd.long_options.contains("--relative")
+                    || cmd.long_options.contains("--no-index") =>
+            {
+                true
+            }
             CallingProcess::GitShow(cmd, _) if cmd.long_options.contains("--relative") => true,
             CallingProcess::GitLog(cmd) if cmd.long_options.contains("--relative") => true,
             CallingProcess::GitBlame(_)

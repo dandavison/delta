@@ -281,6 +281,26 @@ impl From<cli::Opt> for Config {
         #[cfg(test)]
         let cwd_of_delta_process = Some(utils::path::fake_delta_cwd_for_tests());
 
+        #[cfg(not(test))]
+        let (cwd_of_delta_process, cwd_relative_to_repo_root) = match opt.env.git_prefix {
+            Some(git_prefix) => (cwd_of_delta_process, Some(git_prefix)),
+            // git did not run delta as its pager, e.g. `git diff | delta`. If we
+            // are inside a repository, find the prefix ourselves and treat the
+            // repository root as the directory delta runs in, as git would.
+            // `delta file_1 file_2` diffs two files named relative to the current
+            // directory, so leave those paths alone.
+            None if (opt.relative_paths || opt.hyperlinks)
+                && opt.minus_file.is_none()
+                && opt.plus_file.is_none() =>
+            {
+                match utils::git::prefix_and_toplevel() {
+                    Some((prefix, toplevel)) => (Some(toplevel), Some(prefix)),
+                    None => (cwd_of_delta_process, None),
+                }
+            }
+            None => (cwd_of_delta_process, None),
+        };
+        #[cfg(test)]
         let cwd_relative_to_repo_root = opt.env.git_prefix;
 
         let cwd_of_user_shell_process = utils::path::cwd_of_user_shell_process(
