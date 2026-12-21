@@ -32,9 +32,24 @@ fn compute_is_word_diff() -> bool {
         | CallingProcess::GitShow(cmd_line, _)
         | CallingProcess::GitLog(cmd_line)
         | CallingProcess::GitReflog(cmd_line) => {
-            cmd_line.long_options.contains("--word-diff")
-                || cmd_line.long_options.contains("--word-diff-regex")
-                || cmd_line.long_options.contains("--color-words")
+            let mut word_diff = false;
+            for opt in &cmd_line.long_options {
+                match opt.split_once('=') {
+                    Some(("--word-diff", "none")) => word_diff = false,
+                    Some(("--word-diff" | "--word-diff-regex" | "--color-words", _)) => {
+                        word_diff = true;
+                    }
+                    None if matches!(
+                        opt.as_str(),
+                        "--word-diff" | "--word-diff-regex" | "--color-words"
+                    ) =>
+                    {
+                        word_diff = true;
+                    }
+                    _ => {}
+                }
+            }
+            word_diff
         }
         _ => false,
     }
@@ -496,6 +511,33 @@ index 797be14,0c02ccc..db3c03a
     (red)[-aaa-](green){+bbb+}(normal)
 ",
                 );
+        }
+
+        #[test]
+        fn test_word_diff_none_is_not_word_diff() {
+            use crate::handlers::hunk::is_word_diff;
+            use crate::utils::process::tests::FakeParentArgs;
+
+            for (cmd, expected) in [
+                ("git diff --word-diff=none", false),
+                ("git show --word-diff=none HEAD", false),
+                ("git diff --word-diff=color --word-diff=none", false),
+                ("git diff --color-words --word-diff=none", false),
+                ("git diff --word-diff-regex=. --word-diff=none", false),
+                ("git diff --word-diff=none --word-diff", true),
+                ("git diff --word-diff=none --word-diff=plain", true),
+                ("git diff --word-diff=none --color-words", true),
+                ("git diff --word-diff=none --word-diff-regex=.", true),
+            ] {
+                let _args = FakeParentArgs::for_scope(cmd);
+                assert_eq!(is_word_diff(), expected, "cmd: {cmd}");
+            }
+
+            let config = make_config_from_args(&[]);
+            let expected = run_delta(GIT_DIFF_WITH_COLOR, &config);
+            let _args = FakeParentArgs::for_scope("git diff --word-diff=none");
+            let actual = run_delta(GIT_DIFF_WITH_COLOR, &config);
+            assert_eq!(actual, expected);
         }
 
         #[test]
