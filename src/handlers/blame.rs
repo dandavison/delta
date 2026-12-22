@@ -155,9 +155,9 @@ impl StateMachine<'_> {
                 // from previous key.
                 self.get_next_color(Some(previous_key_color))
             }
-            (None, None, false) => {
-                // The key has no color, and there is no previous key:
-                // Just assign the next color. is_repeat is necessarily false.
+            (None, None, _) => {
+                // The key has no color, and either there is no previous key or
+                // the previous line used a color from git rather than the palette.
                 self.get_next_color(None)
             }
             (Some(key_color), Some(previous_key_color), false) => {
@@ -169,9 +169,13 @@ impl StateMachine<'_> {
                     self.get_next_color(Some(key_color))
                 }
             }
-            (None, _, true) => delta_unreachable("is_repeat cannot be true when key has no color."),
-            (Some(_), None, _) => {
-                delta_unreachable("There must be a previous key if the key has a color.")
+            (Some(key_color), None, false) => {
+                // The previous line used a color from git rather than the palette,
+                // so reuse this key's palette color.
+                key_color.to_owned()
+            }
+            (None, Some(_), true) | (Some(_), None, true) => {
+                delta_unreachable("is_repeat requires this_key and previous_key to match.")
             }
         }
     }
@@ -861,6 +865,56 @@ mod tests {
                 ("Dan Davison     aaaaaaa        ", "2"),
                 ("Dan Davison     bbbbbbb        ", "2"),
                 ("Dan Davison     ccccccc        ", "1")
+            ]
+        );
+    }
+
+    #[test]
+    fn test_color_assignment_with_git_colored_lines() {
+        let mut writer = Cursor::new(vec![]);
+        let config = integration_test_utils::make_config_from_args(&[
+            "--blame-format",
+            "{author} {commit}",
+            "--blame-palette",
+            "1 2",
+        ]);
+        let mut machine = StateMachine::new(&mut writer, &config);
+
+        let a = "aaaaaaa (Dan Davison 2021-08-22 18:20:19 -0700 1) A";
+        let b = "bbbbbbb (Dan Davison 2021-08-22 18:20:19 -0700 2) B";
+        let c = "ccccccc (Dan Davison 2021-08-22 18:20:19 -0700 3) C";
+
+        // Uncolored line followed by a git-colored line, then the first key again
+        // (e.g. blame.coloring=highlightRecent with normal/default for older commits).
+        machine.line = a.into();
+        machine.raw_line = a.into();
+        machine.handle_blame_line().unwrap();
+
+        machine.line = b.into();
+        machine.raw_line = format!("\x1b[33m{b}\x1b[m");
+        machine.handle_blame_line().unwrap();
+
+        machine.line = a.into();
+        machine.raw_line = a.into();
+        machine.handle_blame_line().unwrap();
+        assert_eq!(
+            hashmap_items(&machine.blame_key_colors),
+            &[("Dan Davison     aaaaaaa        ", "1")]
+        );
+
+        // Git-colored line followed by an uncolored repeat of the same key.
+        machine.line = c.into();
+        machine.raw_line = format!("\x1b[33m{c}\x1b[m");
+        machine.handle_blame_line().unwrap();
+
+        machine.line = c.into();
+        machine.raw_line = c.into();
+        machine.handle_blame_line().unwrap();
+        assert_eq!(
+            hashmap_items(&machine.blame_key_colors),
+            &[
+                ("Dan Davison     aaaaaaa        ", "1"),
+                ("Dan Davison     ccccccc        ", "2"),
             ]
         );
     }
