@@ -419,7 +419,7 @@ pub mod tests {
 
         for terminator in ["\u{1b}\\", "\u{7}"] {
             let existing = format!(
-                "\u{1b}]8;;https://example.org/commit/abcdef0{terminator}abcdef0\u{1b}]8;;{terminator}"
+                "\u{1b}]8;id=1;https://example.org/commit/abcdef0{terminator}abcdef0\u{1b}]8;;{terminator}"
             );
             let line = format!("{existing} then 1234abcd");
             let result = format_commit_line_with_osc8_commit_hyperlink(&line, &config);
