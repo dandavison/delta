@@ -73,7 +73,7 @@ impl StateMachine<'_> {
         if self.painter.minus_lines.len() > self.config.line_buffer_size
             || self.painter.plus_lines.len() > self.config.line_buffer_size
         {
-            self.painter.paint_buffered_minus_and_plus_lines();
+            self.painter.paint_full_line_buffers();
         }
         if let State::HunkHeader(_, parsed_hunk_header, line, raw_line) = &self.state.clone() {
             self.emit_hunk_header_line(parsed_hunk_header, line, raw_line)?;
@@ -98,7 +98,7 @@ impl StateMachine<'_> {
                     self.painter.paint_buffered_minus_and_plus_lines();
                 }
                 let n_parents = diff_type.n_parents();
-                let line = prepare(&self.line, n_parents, self.config);
+                let line = self.prepare_with_line_ending(n_parents);
                 let state = HunkMinus(diff_type, raw_line);
                 self.painter.minus_lines.push((line, state.clone()));
                 self.minus_line_counter.count_line();
@@ -106,7 +106,7 @@ impl StateMachine<'_> {
             }
             Some(HunkPlus(diff_type, raw_line)) => {
                 let n_parents = diff_type.n_parents();
-                let line = prepare(&self.line, n_parents, self.config);
+                let line = self.prepare_with_line_ending(n_parents);
                 let state = HunkPlus(diff_type, raw_line);
                 self.painter.plus_lines.push((line, state.clone()));
                 state
@@ -121,7 +121,11 @@ impl StateMachine<'_> {
                 } else {
                     diff_type.n_parents()
                 };
-                let line = prepare(&self.line, n_parents, self.config);
+                let line = if self.config.raw {
+                    self.prepare_with_line_ending(n_parents)
+                } else {
+                    prepare(&self.line, n_parents, self.config)
+                };
                 let state = State::HunkZero(diff_type, raw_line);
                 self.painter.paint_zero_line(&line, state.clone());
                 self.minus_line_counter.count_line();
@@ -150,7 +154,7 @@ impl StateMachine<'_> {
                     && self.painter.plus_lines.is_empty()
                     && matches!(
                         self.painter.minus_lines.last(),
-                        Some((line, HunkMinus(Unified, _))) if line == "- \n"
+                        Some((line, HunkMinus(Unified, _))) if line == "- \n" || line == "- \r\n"
                     );
                 if signature_separator {
                     self.painter.minus_lines.pop();
@@ -162,12 +166,24 @@ impl StateMachine<'_> {
                 self.painter
                     .output_buffer
                     .push_str(&tabs::expand(&self.raw_line, &self.config.tab_cfg));
+                if self.line_ends_with_cr && self.config.raw {
+                    self.painter.output_buffer.push('\r');
+                }
                 self.painter.output_buffer.push('\n');
                 State::HunkZero(Unified, None)
             }
         };
         self.painter.emit()?;
         Ok(true)
+    }
+
+    /// Like `prepare`, but keeping the CR of a CR LF line ending: "line\r\n".
+    fn prepare_with_line_ending(&self, n_parents: usize) -> String {
+        let mut line = prepare(&self.line, n_parents, self.config);
+        if self.line_ends_with_cr {
+            line.insert(line.len() - 1, '\r');
+        }
+        line
     }
 }
 
@@ -244,7 +260,9 @@ fn new_line_state(
     let (prefix_char, prefix, in_merge_conflict) = match diff_type.clone() {
         Unified => (new_line.chars().next(), None, None),
         Combined(Number(n_parents), in_merge_conflict) => {
-            let prefix = &new_line[..min(n_parents, new_line.len())];
+            // A hunk line's prefix is ASCII, so a line whose prefix would end inside a
+            // multi-byte character is not a hunk line.
+            let prefix = new_line.get(..min(n_parents, new_line.len()))?;
             let prefix_char = match prefix.chars().find(|c| c == &'-' || c == &'+') {
                 Some(c) => Some(c),
                 None => match prefix.chars().find(|c| c != &' ') {
@@ -413,6 +431,50 @@ Custom signature\n\n";
         .expect_contains("(red)--(normal)")
         .expect_contains("(red)-- (normal)")
         .expect_raw_contains("\n-- \nCustom signature\n\n");
+    }
+
+    // `git log -p --cc --format=%s`: the subject of the next commit follows the merge commit's
+    // combined diff hunk directly, without the indentation of the default format.
+    const COMBINED_DIFF_FOLLOWED_BY_MULTIBYTE_LINE: &str = "\
+merge
+
+diff --cc f
+index 797be14,0c02ccc..db3c03a
+--- a/f
++++ b/f
+@@@ -1,3 -1,3 +1,3 @@@
+  a
+- Y
+ -X
+++Z
+  c
+✨ add Y
+";
+
+    #[test]
+    fn test_line_starting_with_multibyte_char_after_combined_diff_hunk() {
+        for args in [&[][..], &["--side-by-side"]] {
+            let output = run_delta(
+                COMBINED_DIFF_FOLLOWED_BY_MULTIBYTE_LINE,
+                &make_config_from_args(args),
+            );
+            assert!(
+                strip_ansi_codes(&output)
+                    .lines()
+                    .any(|line| line == "✨ add Y"),
+                "args: {:?}\n{}",
+                args,
+                output
+            );
+        }
+        let output = run_delta(
+            COMBINED_DIFF_FOLLOWED_BY_MULTIBYTE_LINE,
+            &make_config_from_args(&["--color-only"]),
+        );
+        assert_eq!(
+            strip_ansi_codes(&output),
+            COMBINED_DIFF_FOLLOWED_BY_MULTIBYTE_LINE
+        );
     }
 
     mod word_diff {

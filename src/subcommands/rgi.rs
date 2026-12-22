@@ -22,6 +22,10 @@ pub fn main(args: impl IntoIterator<Item = OsString>) -> i32 {
     } else {
         let env = crate::env::DeltaEnv::init();
         let opt = crate::cli::Opt::for_rgi(&env);
+        // fzf runs the deltas that render results and previews with their output to pipes.
+        if let Some(mode) = crate::options::theme::terminal_color_mode_for_child_deltas(&opt) {
+            std::env::set_var(crate::env::DELTA_TERMINAL_COLOR_MODE, mode);
+        }
         let has_rgi_section = opt
             .git_config
             .as_ref()

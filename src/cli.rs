@@ -30,7 +30,7 @@ const TERM_FALLBACK_WIDTH: usize = 79;
 #[command(
     name = "delta",
     about = "A viewer for git and diff output. \
-             `delta tui` (experimental) runs it in interactive mode.",
+             `delta tui` (experimental), or `delta` alone in a git repository, runs it in interactive mode.",
     version,
     color = ColorChoice::Always,
     // output is wrapped by delta later:
@@ -63,7 +63,8 @@ pub struct Opt {
     )]
     /// Format string for git blame commit metadata.
     ///
-    /// Available placeholders are "{timestamp}", "{author}", and "{commit}".
+    /// Available placeholders are "{timestamp}", "{author}", "{initials}", and "{commit}".
+    /// "{initials}" is the first character of each word in the author name, e.g. "JD" for "John Doe".
     pub blame_format: String,
 
     #[arg(long = "blame-palette", value_name = "COLORS")]
@@ -153,6 +154,10 @@ pub struct Opt {
     #[arg(long = "dark")]
     /// Use default colors appropriate for a dark terminal background.
     ///
+    /// Without --dark or --light, delta asks the terminal for its background color (see
+    /// --detect-dark-light). Settings in a [delta "dark"] git config section apply when delta uses
+    /// dark colors.
+    ///
     /// For more control, see the style options and --syntax-theme.
     pub dark: bool,
 
@@ -166,6 +171,10 @@ pub struct Opt {
     /// Detect whether or not the terminal is dark or light by querying for its colors.
     ///
     /// Ignored if either `--dark` or `--light` is specified.
+    ///
+    /// If delta does not query the terminal, or gets no answer, it uses dark colors, or light ones
+    /// if --syntax-theme is a light theme. Programs that run delta in their own terminal, such as
+    /// lazygit, may not answer; use --dark or --light there.
     ///
     /// Querying the terminal for its colors requires "exclusive" access
     /// since delta reads/writes from the terminal and enables/disables raw mode.
@@ -553,6 +562,10 @@ pub struct Opt {
 
     #[arg(long = "light")]
     /// Use default colors appropriate for a light terminal background.
+    ///
+    /// Without --dark or --light, delta asks the terminal for its background color (see
+    /// --detect-dark-light). Settings in a [delta "light"] git config section apply when delta uses
+    /// light colors.
     ///
     /// For more control, see the style options and --syntax-theme.
     pub light: bool,
@@ -1168,9 +1181,9 @@ A feature name may not contain whitespace. You can activate multiple features:
 {l}[delta]
 {l}    features = my-highlight-styles-colors-feature my-line-number-styles-feature
 
-If more than one feature sets the same option, the last one wins, with two exceptions. A section with the same name as a builtin feature, such as [delta "side-by-side"], beats every other feature while that builtin feature is in effect. And what a switch feature (side-by-side, line-numbers, keep-plus-minus-markers, navigate, hyperlinks) sets besides its own option, such as side-by-side's line-number formats, is a default that any of your features beats.
+If more than one feature sets the same option, the last one wins, except that what a switch feature (side-by-side, line-numbers, keep-plus-minus-markers, navigate, hyperlinks) sets besides its own option, such as side-by-side's line-number formats, is a default that any of your features beats.
 
-If an option is present in the [delta] section, then features are not considered at all. The exception is a switch feature named in --features or DELTA_FEATURES, which is the same as its flag: DELTA_FEATURES=+side-by-side turns side-by-side on even if [delta] has side-by-side = false.
+An option set in the [delta] section beats every feature of your own, even one named in --features or DELTA_FEATURES. So does an option set in the section for the current mode ([delta "dark"] or [delta "light"]), or in a section with the same name as a builtin feature in effect, such as [delta "side-by-side"]; these two beat [delta]. A builtin feature named on the command line beats all of these: delta --raw shows raw file headers even if [delta] sets file-style, and DELTA_FEATURES=+side-by-side turns side-by-side on even if [delta] has side-by-side = false.
 
 If you want an option to be fully overridable by a feature and also have a non default value when no features are used, then you need to define a "default" feature and include it in the main delta configuration.
 
