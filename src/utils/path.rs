@@ -9,7 +9,7 @@ pub fn absolute_path(relative_path: &str, config: &Config) -> Option<PathBuf> {
     match (
         &config.cwd_of_delta_process,
         &config.cwd_of_user_shell_process,
-        calling_process().paths_in_input_are_relative_to_cwd() || config.relative_paths,
+        paths_in_input_are_relative_to_cwd(config) || config.relative_paths,
     ) {
         // Note that if we were invoked by git then cwd_of_delta_process == repo_root
         (Some(cwd_of_delta_process), _, false) => Some(cwd_of_delta_process.join(relative_path)),
@@ -42,9 +42,17 @@ pub fn relativize_path_maybe(path: &mut String, config: &Config) {
         }
         Some(())
     };
-    if config.relative_paths && !calling_process().paths_in_input_are_relative_to_cwd() {
+    if config.relative_paths && !paths_in_input_are_relative_to_cwd(config) {
         let _ = inner_relativize();
     }
+}
+
+fn paths_in_input_are_relative_to_cwd(config: &Config) -> bool {
+    let git_diff_relative = config
+        .git_config()
+        .and_then(|git_config| git_config.get::<bool>("diff.relative"))
+        .unwrap_or(false);
+    calling_process().paths_in_input_are_relative_to_cwd(git_diff_relative)
 }
 
 /// Return current working directory of the user's shell process. I.e. the directory which they are

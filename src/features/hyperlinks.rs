@@ -589,6 +589,88 @@ pub mod tests {
         });
     }
 
+    #[test]
+    fn test_paths_and_hyperlinks_diff_stat_user_in_subdir() {
+        for (calling_cmd, path_in_delta_input) in [
+            ("git diff --stat", "b/a.txt"),
+            ("git diff --stat --relative", "a.txt"),
+        ] {
+            let config = make_config_for_user_in_subdir_b(&["--relative-paths"], None);
+            DeltaTest::with_config(&config)
+                .with_calling_process(calling_cmd)
+                .with_input(&format!(" {path_in_delta_input} | 2 +-\n"))
+                .expect_raw_contains(&format!(
+                    " {} ",
+                    make_expected_hyperlink_for_file_b_a_txt("a.txt")
+                ));
+        }
+    }
+
+    #[test]
+    fn test_paths_and_hyperlinks_diff_relative_git_config_user_in_subdir() {
+        let git_config = b"[diff]\n    relative = true\n";
+        for relative_paths_option in [&[][..], &["--relative-paths"]] {
+            let config = make_config_for_user_in_subdir_b(relative_paths_option, Some(git_config));
+            DeltaTest::with_config(&config)
+                .with_calling_process("git diff")
+                .with_input(&GIT_DIFF_OUTPUT.replace("__path__", "a.txt"))
+                .expect_raw_contains(&format!(
+                    "Δ {}",
+                    make_expected_hyperlink_for_file_b_a_txt("a.txt")
+                ));
+        }
+        let config = make_config_for_user_in_subdir_b(&["--relative-paths"], Some(git_config));
+        DeltaTest::with_config(&config)
+            .with_calling_process("git diff --stat")
+            .with_input(" a.txt | 2 +-\n")
+            .expect_raw_contains(&format!(
+                " {} ",
+                make_expected_hyperlink_for_file_b_a_txt("a.txt")
+            ));
+        // --no-relative overrides diff.relative
+        DeltaTest::with_config(&config)
+            .with_calling_process("git diff --no-relative")
+            .with_input(&GIT_DIFF_OUTPUT.replace("__path__", "b/a.txt"))
+            .expect_raw_contains(&format!(
+                "Δ {}",
+                make_expected_hyperlink_for_file_b_a_txt("a.txt")
+            ));
+    }
+
+    /// Config for delta invoked by git as its pager, with the user in directory b of the repo.
+    fn make_config_for_user_in_subdir_b(args: &[&str], git_config: Option<&[u8]>) -> Config {
+        let args = [
+            &[
+                "--navigate",
+                "--hyperlinks",
+                "--hyperlinks-file-link-format",
+                "{path}",
+            ],
+            args,
+        ]
+        .concat();
+        let git_config_path = "delta__test_paths_and_hyperlinks_user_in_subdir.gitconfig";
+        let mut config = integration_test_utils::make_config_from_args_and_git_config(
+            &args,
+            git_config,
+            git_config.map(|_| git_config_path),
+        );
+        if git_config.is_some() {
+            std::fs::remove_file(git_config_path).unwrap();
+        }
+        config.cwd_relative_to_repo_root = Some("b".into());
+        config.cwd_of_user_shell_process = utils::path::cwd_of_user_shell_process(
+            config.cwd_of_delta_process.as_ref(),
+            config.cwd_relative_to_repo_root.as_deref(),
+        );
+        config
+    }
+
+    fn make_expected_hyperlink_for_file_b_a_txt(text: &str) -> String {
+        let path = utils::path::fake_delta_cwd_for_tests().join(PathBuf::from_iter(["b", "a.txt"]));
+        format_osc8_hyperlink(&path.to_string_lossy(), text)
+    }
+
     const GIT_DIFF_OUTPUT: &str = r#"
 diff --git a/__path__ b/__path__
 index 587be6b..975fbec 100644

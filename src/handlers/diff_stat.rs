@@ -19,15 +19,13 @@ impl StateMachine<'_> {
             return Ok(false);
         }
         let mut handled_line = false;
-        if self.config.relative_paths {
-            if let Some(cwd) = self.config.cwd_relative_to_repo_root.as_deref() {
-                if let Some(replacement_line) =
-                    relativize_path_in_diff_stat_line(&self.raw_line, cwd, self.config)
-                {
-                    self.painter.emit()?;
-                    writeln!(self.painter.writer, "{replacement_line}")?;
-                    handled_line = true
-                }
+        if self.config.relative_paths && self.config.cwd_relative_to_repo_root.is_some() {
+            if let Some(replacement_line) =
+                relativize_path_in_diff_stat_line(&self.raw_line, self.config)
+            {
+                self.painter.emit()?;
+                writeln!(self.painter.writer, "{replacement_line}")?;
+                handled_line = true
             }
         }
         Ok(handled_line)
@@ -43,20 +41,14 @@ lazy_static! {
         Regex::new(r" ([^\| ][^\|]+[^\| ]) +(\| +[0-9]+ .+)").unwrap();
 }
 
-pub fn relativize_path_in_diff_stat_line(
-    line: &str,
-    cwd_relative_to_repo_root: &str,
-    config: &Config,
-) -> Option<String> {
+pub fn relativize_path_in_diff_stat_line(line: &str, config: &Config) -> Option<String> {
     let caps = DIFF_STAT_LINE_REGEX.captures(line)?;
-    let path_relative_to_repo_root = caps.get(1).unwrap().as_str();
-
-    let relative_path =
-        pathdiff::diff_paths(path_relative_to_repo_root, cwd_relative_to_repo_root)?;
-    let relative_path = relative_path.to_str()?;
+    let mut relative_path = caps.get(1).unwrap().as_str().to_string();
+    utils::path::relativize_path_maybe(&mut relative_path, config);
+    let relative_path = relative_path.as_str();
     let formatted_path = match (
         config.hyperlinks,
-        utils::path::absolute_path(path_relative_to_repo_root, config),
+        utils::path::absolute_path(relative_path, config),
     ) {
         (true, Some(absolute_path)) => features::hyperlinks::format_osc8_file_hyperlink(
             absolute_path,

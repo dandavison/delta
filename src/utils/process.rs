@@ -31,11 +31,16 @@ const CALLER_GUESSED: usize = 1;
 const CALLER_KNOWN: usize = 2;
 
 impl CallingProcess {
-    pub fn paths_in_input_are_relative_to_cwd(&self) -> bool {
+    /// `git_diff_relative` is the value of the git config option diff.relative.
+    pub fn paths_in_input_are_relative_to_cwd(&self, git_diff_relative: bool) -> bool {
+        let is_relative = |cmd: &CommandLine| {
+            cmd.has_long_option("--relative")
+                || git_diff_relative && !cmd.has_long_option("--no-relative")
+        };
         match self {
-            CallingProcess::GitDiff(cmd) if cmd.has_long_option("--relative") => true,
-            CallingProcess::GitShow(cmd, _) if cmd.has_long_option("--relative") => true,
-            CallingProcess::GitLog(cmd) if cmd.has_long_option("--relative") => true,
+            CallingProcess::GitDiff(cmd)
+            | CallingProcess::GitShow(cmd, _)
+            | CallingProcess::GitLog(cmd) => is_relative(cmd),
             CallingProcess::GitBlame(_)
             | CallingProcess::GitGrep(_)
             | CallingProcess::OtherGrep(_) => true,
