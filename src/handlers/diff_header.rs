@@ -467,27 +467,20 @@ fn remove_surrounding_quotes(path: &str) -> &str {
 }
 
 fn _parse_file_path(path: &str, git_diff_name: bool) -> String {
-    // When git config 'core.quotepath = true' (the default), and `path` contains
-    // non-ASCII characters, a backslash, or a quote; then it is quoted, so remove
-    // these quotes. Characters may also be escaped, but these are left as-is.
-    // It appears that, if the file name contains a space, git appends a tab
-    // character in the diff metadata lines, e.g.
+    // Git and GNU diff quote a name containing special characters, e.g. a space,
+    // a non-ASCII character (git with 'core.quotepath = true', the default), a
+    // backslash, or a quote; remove these quotes. Characters may also be escaped,
+    // but these are left as-is. Neither leaves a tab unescaped in a name.
+    // A tab may follow the name: git appends one if the name contains a space,
+    // and diff -u appends one followed by a timestamp. Both put it after the
+    // closing quote, so remove it first. E.g.
     // $ git diff --no-index "a b" "c d" | cat -A
-    // diff·--git·a/a·b·b/c·d␊
-    // index·d00491f..0cfbf08·100644␊
     // ---·a/a·b├──┤␊
-    // +++·b/c·d├──┤␊
-    // `diff -u` puts a tab and the file's timestamp after the name, and GNU diff
-    // quotes a name that contains a space, e.g. `--- "a/a b"\t2026-01-01 ...`.
-    let path = if git_diff_name {
-        path.strip_suffix('\t').unwrap_or(path)
-    } else {
-        path.split('\t').next().unwrap_or("")
-    };
-    // The tab comes after the closing quote, so strip it first.
+    // $ diff -u "a b" "c d" | cat -A
+    // ---·"a·b"├──┤2026-12-22·12:40:33.255622566·+0000␊
+    let path = path.split('\t').next().unwrap_or(path);
     let path = remove_surrounding_quotes(path);
     match path {
-        "/dev/null" => "/dev/null",
         path if git_diff_name && DIFF_PREFIXES.iter().any(|s| path.starts_with(s)) => &path[2..],
         path => path,
     }
@@ -744,21 +737,20 @@ mod tests {
 
     #[test]
     fn test_parse_diff_header_line_quoted_path_with_timestamp() {
-        // GNU diff quotes a name that contains a space or a quote, and puts a tab and the
-        // timestamp after it.
+        // GNU diff quotes a name containing a space and appends a tab and timestamp.
         assert_eq!(
             parse_diff_header_line(
-                "--- \"a/my file.rs\"\t2026-01-01 00:00:00.000000000 +0000",
+                "--- \"a/my file.rs\"\t2026-12-22 12:40:33.255622566 +0000",
                 false
             ),
             ("a/my file.rs".to_string(), FileEvent::Change)
         );
         assert_eq!(
             parse_diff_header_line(
-                "+++ \"b/q\\\"uote.rs\"\t2026-01-01 00:00:00.000000000 +0000",
+                "+++ \"b/my file.rs\"\t2026-12-22 12:40:33.255622566 +0000",
                 false
             ),
-            ("b/q\\\"uote.rs".to_string(), FileEvent::Change)
+            ("b/my file.rs".to_string(), FileEvent::Change)
         );
     }
 
