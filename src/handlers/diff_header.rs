@@ -477,14 +477,19 @@ fn _parse_file_path(path: &str, git_diff_name: bool) -> String {
     // index·d00491f..0cfbf08·100644␊
     // ---·a/a·b├──┤␊
     // +++·b/c·d├──┤␊
-    let path = path.strip_suffix('\t').unwrap_or(path);
-    // Git puts that tab after the closing quote, so strip it first.
+    // `diff -u` puts a tab and the file's timestamp after the name, and GNU diff
+    // quotes a name that contains a space, e.g. `--- "a/a b"\t2026-01-01 ...`.
+    let path = if git_diff_name {
+        path.strip_suffix('\t').unwrap_or(path)
+    } else {
+        path.split('\t').next().unwrap_or("")
+    };
+    // The tab comes after the closing quote, so strip it first.
     let path = remove_surrounding_quotes(path);
     match path {
         "/dev/null" => "/dev/null",
         path if git_diff_name && DIFF_PREFIXES.iter().any(|s| path.starts_with(s)) => &path[2..],
-        path if git_diff_name => path,
-        path => path.split('\t').next().unwrap_or(""),
+        path => path,
     }
     .to_string()
 }
@@ -734,6 +739,26 @@ mod tests {
         assert_eq!(
             parse_diff_header_line("--- \"a/\\303\\274 x.txt\"\t", true),
             ("\\303\\274 x.txt".to_string(), FileEvent::Change)
+        );
+    }
+
+    #[test]
+    fn test_parse_diff_header_line_quoted_path_with_timestamp() {
+        // GNU diff quotes a name that contains a space or a quote, and puts a tab and the
+        // timestamp after it.
+        assert_eq!(
+            parse_diff_header_line(
+                "--- \"a/my file.rs\"\t2026-01-01 00:00:00.000000000 +0000",
+                false
+            ),
+            ("a/my file.rs".to_string(), FileEvent::Change)
+        );
+        assert_eq!(
+            parse_diff_header_line(
+                "+++ \"b/q\\\"uote.rs\"\t2026-01-01 00:00:00.000000000 +0000",
+                false
+            ),
+            ("b/q\\\"uote.rs".to_string(), FileEvent::Change)
         );
     }
 

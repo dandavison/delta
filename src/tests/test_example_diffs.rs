@@ -230,6 +230,14 @@ index 0123456..1234567 100644
     }
 
     #[test]
+    fn test_diff_unified_quoted_file_names() {
+        // GNU diff quotes a name that contains a space.
+        DeltaTest::with_args(&[])
+            .with_input(DIFF_UNIFIED_QUOTED_FILE_NAMES)
+            .expect_contains("\na/my file.rs ⟶   b/my file.rs\n");
+    }
+
+    #[test]
     fn test_diff_unified_concatenated() {
         // See #1002. Line buffers were not being flushed correctly, leading to material from first
         // file last hunk appearing at beginning of second file first hunk.
@@ -2891,6 +2899,14 @@ Only in b/: just_b
  with a name that start with 'm' making it come after the 'Only in'
 -This is different from b
 +This is different from a
+";
+
+    const DIFF_UNIFIED_QUOTED_FILE_NAMES: &str = "\
+--- \"a/my file.rs\"	2026-01-01 00:00:00.000000000 +0000
++++ \"b/my file.rs\"	2026-01-01 00:00:00.000000000 +0000
+@@ -1 +1 @@
+-fn a() {}
++fn b() {}
 ";
 
     const DIFF_UNIFIED_CONCATENATED: &str = "\
