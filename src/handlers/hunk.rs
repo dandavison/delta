@@ -521,6 +521,14 @@ index 797be14,0c02ccc..db3c03a
         }
 
         #[test]
+        fn test_word_diff_none_is_rendered_as_normal_diff() {
+            let config = make_config_from_args(&[]);
+            let expected = run_delta(GIT_DIFF_WITH_COLOR, &config);
+            let _args = FakeParentArgs::for_scope("git diff --word-diff=none");
+            assert_eq!(run_delta(GIT_DIFF_WITH_COLOR, &config), expected);
+        }
+
+        #[test]
         fn test_word_diff() {
             DeltaTest::with_args(&[])
                 .with_calling_process("git diff --word-diff")
