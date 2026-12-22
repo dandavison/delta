@@ -2,7 +2,7 @@ use std::borrow::Cow;
 use std::path::Path;
 
 use lazy_static::lazy_static;
-use regex::{Match, Regex};
+use regex::Regex;
 
 use crate::ansi::{osc8_hyperlink_uri, AnsiElementIterator, Element};
 use crate::config::Config;
@@ -29,91 +29,74 @@ lazy_static! {
     static ref COMMIT_HASH_REGEX: Regex = Regex::new(r"\b[0-9a-f]{7,40}\b").unwrap();
 }
 
-// Keep the original match offsets, but don't link hashes inside terminal control
-// strings or text that already has an OSC 8 link.
-fn unlinked_commit_hashes(line: &str) -> impl Iterator<Item = Match<'_>> {
-    let mut sequences = line.contains("\x1b]").then(|| {
-        AnsiElementIterator::new(line)
-            .filter_map(|element| match element {
-                Element::Osc(start, end) => Some((start, end)),
-                _ => None,
-            })
-            .peekable()
-    });
-    let mut in_link = false;
-    let mut osc_end = 0;
-    COMMIT_HASH_REGEX.find_iter(line).filter(move |m| {
-        let Some(sequences) = &mut sequences else {
-            return true;
-        };
-        while let Some((start, end)) = sequences.next_if(|&(start, _)| start < m.end()) {
-            osc_end = end;
-            if let Some(uri) = osc8_hyperlink_uri(&line[start..end]) {
-                in_link = !uri.is_empty();
-            }
-        }
-        !in_link && m.start() >= osc_end
-    })
-}
+/// Examine at most this many hash-like matches per line, since an exhaustive `find_iter` is
+/// O(len(line) * len(regex)^2).
+const MAX_COMMIT_HASH_MATCHES_PER_LINE: usize = 13;
 
+/// Link commit hashes using the configured commit link format or the remote's commit URL format.
+/// Skips ANSI escape sequences and existing OSC 8 hyperlinks.
 pub fn format_commit_line_with_osc8_commit_hyperlink<'a>(
     line: &'a str,
     config: &Config,
 ) -> Cow<'a, str> {
-    // Given matches in a line, m = matches[0] and pos = 0: store line[pos..m.start()] first, then
-    // store the T(line[m.start()..m.end()]) match transformation, then set pos = m.end().
-    // Repeat for matches[1..]. Finally, store line[pos..].
-    struct HyperlinkCommits<T>(T)
-    where
-        T: Fn(&str) -> String;
-    impl<T: for<'b> Fn(&'b str) -> String> HyperlinkCommits<T> {
-        fn _m(&self, result: &mut String, line: &str, m: &Match, prev_pos: usize) -> usize {
-            result.push_str(&line[prev_pos..m.start()]);
-            let commit = &line[m.start()..m.end()];
-            // Do not link numbers, require at least one non-decimal:
-            if commit.contains(|c| matches!(c, 'a'..='f')) {
-                result.push_str(&format_osc8_hyperlink(&self.0(commit), commit));
-            } else {
-                result.push_str(commit);
+    if let Some(commit_link_format) = &config.hyperlinks_commit_link_format {
+        format_commit_hyperlinks(line, |commit| {
+            commit_link_format.replace("{commit}", commit)
+        })
+    } else if let Some(repo) = config
+        .git_config()
+        .and_then(|gc| gc.get_remote_url().as_ref())
+    {
+        format_commit_hyperlinks(line, |commit| repo.format_commit_url(commit))
+    } else {
+        Cow::Borrowed(line)
+    }
+}
+
+fn format_commit_hyperlinks<'a>(
+    line: &'a str,
+    commit_url: impl Fn(&str) -> String,
+) -> Cow<'a, str> {
+    let mut in_osc8_link = false;
+    let mut result: Option<String> = None;
+    let mut copied_up_to = 0;
+    let mut matches_examined = 0;
+
+    for element in AnsiElementIterator::new(line) {
+        match element {
+            Element::Osc(start, end) => {
+                if let Some(uri) = osc8_hyperlink_uri(&line[start..end]) {
+                    in_osc8_link = !uri.is_empty();
+                }
             }
-            m.end()
-        }
-        fn with_input<'a>(
-            &self,
-            line: &str,
-            m0: &Match,
-            matches123: impl Iterator<Item = Match<'a>>,
-        ) -> String {
-            let mut result = String::new();
-            let mut pos = self._m(&mut result, line, m0, 0);
-            // limit number of matches per line, an exhaustive `find_iter` is O(len(line) * len(regex)^2)
-            for m in matches123.take(12) {
-                pos = self._m(&mut result, line, &m, pos);
+            Element::Text(seg_start, seg_end) if !in_osc8_link => {
+                for m in COMMIT_HASH_REGEX.find_iter(&line[seg_start..seg_end]) {
+                    if matches_examined == MAX_COMMIT_HASH_MATCHES_PER_LINE {
+                        break;
+                    }
+                    matches_examined += 1;
+                    let commit = m.as_str();
+                    // Do not link numbers, require at least one non-decimal:
+                    if !commit.contains(|c| matches!(c, 'a'..='f')) {
+                        continue;
+                    }
+                    let out = result.get_or_insert_with(|| String::with_capacity(line.len() + 64));
+                    out.push_str(&line[copied_up_to..seg_start + m.start()]);
+                    out.push_str(&format_osc8_hyperlink(&commit_url(commit), commit));
+                    copied_up_to = seg_start + m.end();
+                }
             }
-            result.push_str(&line[pos..]);
-            result
+            _ => {}
         }
     }
 
-    if let Some(commit_link_format) = &config.hyperlinks_commit_link_format {
-        let mut matches = unlinked_commit_hashes(line);
-        if let Some(first_match) = matches.next() {
-            let result =
-                HyperlinkCommits(|commit_hash| commit_link_format.replace("{commit}", commit_hash))
-                    .with_input(line, &first_match, &mut matches);
-            return Cow::from(result);
+    match result {
+        Some(mut out) => {
+            out.push_str(&line[copied_up_to..]);
+            Cow::Owned(out)
         }
-    } else if let Some(config) = config.git_config() {
-        if let Some(repo) = config.get_remote_url() {
-            let mut matches = unlinked_commit_hashes(line);
-            if let Some(first_match) = matches.next() {
-                let result = HyperlinkCommits(|commit_hash| repo.format_commit_url(commit_hash))
-                    .with_input(line, &first_match, &mut matches);
-                return Cow::from(result);
-            }
-        }
+        None => Cow::Borrowed(line),
     }
-    Cow::from(line)
 }
 
 /// Format commit hashes and `#123` / `owner/repo#123` issue and PR references as OSC 8 hyperlinks.
@@ -431,26 +414,41 @@ pub mod tests {
     }
 
     #[test]
-    fn test_commit_hyperlinks_preserve_existing_links() {
+    fn test_commit_hyperlinks_do_not_modify_existing_hyperlinks() {
         let config = make_config_from_args(&["--hyperlinks-commit-link-format", "HERE:{commit}"]);
-        let linked = format_osc8_hyperlink("https://example.org/commit/abcdef0", "abcdef0");
-        let line = format!("{linked} and fedcba9");
-        assert_eq!(
-            format_commit_line_with_osc8_commit_hyperlink(&line, &config),
-            format!(
-                "{linked} and {}",
-                format_osc8_hyperlink("HERE:fedcba9", "fedcba9")
-            )
-        );
+
+        for terminator in ["\u{1b}\\", "\u{7}"] {
+            let existing = format!(
+                "\u{1b}]8;;https://example.org/commit/abcdef0{terminator}abcdef0\u{1b}]8;;{terminator}"
+            );
+            let line = format!("{existing} then 1234abcd");
+            let result = format_commit_line_with_osc8_commit_hyperlink(&line, &config);
+            assert_eq!(
+                result,
+                format!(
+                    "{existing} then {}",
+                    format_osc8_hyperlink("HERE:1234abcd", "1234abcd")
+                )
+            );
+        }
+
+        let line = "\u{1b}]0;title abcdef0\u{7}x";
+        let result = format_commit_line_with_osc8_commit_hyperlink(line, &config);
+        assert_eq!(result, line);
     }
 
     #[test]
-    fn test_commit_hyperlinks_skip_osc_payloads_and_bel_terminated_links() {
+    fn test_commit_hyperlinks_on_colored_commit_hash() {
         let config = make_config_from_args(&["--hyperlinks-commit-link-format", "HERE:{commit}"]);
-        let line = "\x1b]0;abcdef0\x07\x1b]8;id=1;https://example.org\x07abcdef0\x1b]8;;\x07";
+
+        let line = "\u{1b}[33m9e52d03f\u{1b}[m Update README";
+        let result = format_commit_line_with_osc8_commit_hyperlink(line, &config);
         assert_eq!(
-            format_commit_line_with_osc8_commit_hyperlink(line, &config),
-            line
+            result,
+            format!(
+                "\u{1b}[33m{}\u{1b}[m Update README",
+                format_osc8_hyperlink("HERE:9e52d03f", "9e52d03f")
+            )
         );
     }
 
