@@ -433,6 +433,97 @@ Custom signature\n\n";
         .expect_raw_contains("\n-- \nCustom signature\n\n");
     }
 
+    const FORMAT_PATCH_SERIES: &str = "\
+From 1111111111111111111111111111111111111111 Mon Sep 17 00:00:00 2001
+Subject: [PATCH 1/2] One
+
+---
+ f | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/f b/f
+--- a/f
++++ b/f
+@@ -1 +1 @@
+-a
++b
+-- 
+2.55.0
+
+From 2222222222222222222222222222222222222222 Mon Sep 17 00:00:00 2001
+Subject: [PATCH 2/2] Two
+
+---
+ f | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/f b/f
+--- a/f
++++ b/f
+@@ -1 +1 @@
+-b
++c
+-- 
+2.55.0
+";
+
+    #[test]
+    fn test_format_patch_series_later_patch_is_not_a_hunk() {
+        // The "---" line and the diffstat of the second patch are not lines of the first patch's
+        // hunk: they are shown unchanged, as those of the first patch are.
+        let output = run_delta(FORMAT_PATCH_SERIES, &make_config_from_args(&[]));
+        let output = strip_ansi_codes(&output);
+        assert_eq!(
+            output.matches("\n---\n f | 2 +-\n").count(),
+            2,
+            "{}",
+            output
+        );
+        DeltaTest::with_args(&["--color-only"])
+            .with_input(FORMAT_PATCH_SERIES)
+            .expect_raw_contains("\nSubject: [PATCH 2/2] Two\n\n---\n f | 2 +-\n");
+    }
+
+    #[test]
+    fn test_format_patch_series_after_mode_change() {
+        // A patch with no hunk, here a mode change, used to hide the patches after it.
+        let input = "\
+From 1111111111111111111111111111111111111111 Mon Sep 17 00:00:00 2001
+Subject: [PATCH 1/2] Make f executable
+
+---
+ f | 0
+ 1 file changed, 0 insertions(+), 0 deletions(-)
+ mode change 100644 => 100755 f
+
+diff --git a/f b/f
+old mode 100644
+new mode 100755
+-- 
+2.55.0
+
+From 2222222222222222222222222222222222222222 Mon Sep 17 00:00:00 2001
+Subject: [PATCH 2/2] Two
+
+---
+ f | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/f b/f
+--- a/f
++++ b/f
+@@ -1 +1 @@
+-b
++c
+-- 
+2.55.0
+";
+        DeltaTest::with_args(&[])
+            .with_input(input)
+            .expect_contains("\nf (mode +x)\n")
+            .expect_contains("\nSubject: [PATCH 2/2] Two\n\n---\n f | 2 +-\n");
+    }
+
     // `git log -p --cc --format=%s`: the subject of the next commit follows the merge commit's
     // combined diff hunk directly, without the indentation of the default format.
     const COMBINED_DIFF_FOLLOWED_BY_MULTIBYTE_LINE: &str = "\
