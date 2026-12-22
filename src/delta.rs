@@ -70,7 +70,7 @@ impl DiffType {
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub enum Source {
     GitDiff,     // Coming from a `git diff` command
     DiffUnified, // Coming from a `diff -u` command
@@ -214,6 +214,7 @@ impl<'a> StateMachine<'a> {
                 // `--- ...` (e.g. Lua comments) must not trigger unified diff parsing.
             } else {
                 self.source = detected;
+                let _ = self.config.source.set(detected);
                 // Handle (rare) plain `diff -u file1 file2` header. Done here to avoid having
                 // to introduce and handle a Source::DiffUnifiedAmbiguous variant everywhere.
                 if self.source == Source::DiffUnified && self.line.starts_with("--- ") {

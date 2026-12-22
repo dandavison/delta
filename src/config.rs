@@ -52,6 +52,13 @@ pub struct Config {
     pub cwd_of_delta_process: Option<PathBuf>,
     pub cwd_of_user_shell_process: Option<PathBuf>,
     pub cwd_relative_to_repo_root: Option<String>,
+    /// Source of the input, published by the state machine as soon as it is known.
+    pub source: std::sync::OnceLock<crate::delta::Source>,
+    /// (prefix, toplevel) for a piped git diff whose paths are proven repo-root-relative.
+    /// Empty until the first path is seen; `Some(None)` means the decision was "leave as master".
+    pub piped_base: std::sync::OnceLock<Option<(String, PathBuf)>>,
+    /// git's `diff.relative` setting, read once.
+    pub diff_relative: std::sync::OnceLock<Option<bool>>,
     pub decorations_width: cli::Width,
     pub default_language: String,
     pub diff_args: String,
@@ -306,6 +313,9 @@ impl From<cli::Opt> for Config {
             cwd_of_delta_process,
             cwd_of_user_shell_process,
             cwd_relative_to_repo_root,
+            source: std::sync::OnceLock::new(),
+            piped_base: std::sync::OnceLock::new(),
+            diff_relative: std::sync::OnceLock::new(),
             decorations_width: opt.computed.decorations_width,
             default_language: opt.default_language,
             diff_args: opt.diff_args,
