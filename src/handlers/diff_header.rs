@@ -76,7 +76,7 @@ impl StateMachine<'_> {
     #[inline]
     fn test_diff_header_minus_line(&self) -> bool {
         (matches!(self.state, State::DiffHeader(_)) || self.source == Source::DiffUnified)
-            && ((self.line.starts_with("--- ") && self.minus_line_counter.three_dashes_expected())
+            && ((self.line.starts_with("--- ") && self.minus_line_counter.header_expected())
                 || self.line.starts_with("rename from ")
                 || self.line.starts_with("copy from "))
     }
@@ -118,7 +118,7 @@ impl StateMachine<'_> {
     #[inline]
     fn test_diff_header_plus_line(&self) -> bool {
         (matches!(self.state, State::DiffHeader(_)) || self.source == Source::DiffUnified)
-            && (self.line.starts_with("+++ ")
+            && ((self.line.starts_with("+++ ") && self.plus_line_counter.header_expected())
                 || self.line.starts_with("rename to ")
                 || self.line.starts_with("copy to "))
     }
@@ -932,6 +932,84 @@ index 0000000..323fae0
  print("")
 --- End
 "#;
+
+    pub const DIFF_AMBIGUOUS_HEADER_3X_PLUS: &str = r#"--- a.lua
++++ b.lua
+@@ -1,4 +1,5 @@
+ #!/usr/bin/env lua
+ 
+ print("Hello")
+ print("..")
++++ World?
+"#;
+    pub const DIFF_AMBIGUOUS_HEADER_3X_PLUS_LAST_LINE: &str = r#"--- c.lua
++++ d.lua
+@@ -1,3 +1,4 @@
+ #!/usr/bin/env lua
+ 
+ print("Hello")
++++ World?
+"#;
+
+    #[test]
+    fn test_diff_header_ambiguous_3x_plus() {
+        let result = DeltaTest::with_args(&[])
+            .explain_ansi()
+            .with_input(DIFF_AMBIGUOUS_HEADER_3X_PLUS);
+
+        assert_snapshot!(result.output, @r###"
+        (normal)
+        (blue)a.lua ⟶   b.lua(normal)
+        (blue)───────────────────────────────────────────(normal)
+
+        (blue)───(blue)┐(normal)
+        (blue)1(normal): (blue)│(normal)
+        (blue)───(blue)┘(normal)
+        (203)#(231)!(203)/(231)usr(203)/(231)bin(203)/(231)env lua(normal)
+
+        (81)print(231)((186)"Hello"(231))(normal)
+        (81)print(231)((186)".."(231))(normal)
+        (203 22)++(231) World?(normal)
+
+        "###);
+    }
+
+    #[test]
+    fn test_diff_header_ambiguous_3x_plus_concatenated() {
+        let result = DeltaTest::with_args(&[])
+            .explain_ansi()
+            .with_input(&format!(
+                "{}{}",
+                DIFF_AMBIGUOUS_HEADER_3X_PLUS, DIFF_AMBIGUOUS_HEADER_3X_PLUS_LAST_LINE
+            ));
+
+        assert_snapshot!(result.output, @r###"
+        (normal)
+        (blue)a.lua ⟶   b.lua(normal)
+        (blue)───────────────────────────────────────────(normal)
+
+        (blue)───(blue)┐(normal)
+        (blue)1(normal): (blue)│(normal)
+        (blue)───(blue)┘(normal)
+        (203)#(231)!(203)/(231)usr(203)/(231)bin(203)/(231)env lua(normal)
+
+        (81)print(231)((186)"Hello"(231))(normal)
+        (81)print(231)((186)".."(231))(normal)
+        (203 22)++(231) World?(normal)
+
+        (blue)c.lua ⟶   d.lua(normal)
+        (blue)───────────────────────────────────────────(normal)
+
+        (blue)───(blue)┐(normal)
+        (blue)1(normal): (blue)│(normal)
+        (blue)───(blue)┘(normal)
+        (203)#(231)!(203)/(231)usr(203)/(231)bin(203)/(231)env lua(normal)
+
+        (81)print(231)((186)"Hello"(231))(normal)
+        (203 22)++(231) World?(normal)
+
+        "###);
+    }
 
     #[test]
     fn test_diff_header_ambiguous_3x_minus() {

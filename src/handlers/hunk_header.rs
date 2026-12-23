@@ -60,14 +60,15 @@ pub enum HunkHeaderIncludeBlankRowAbove {
 
 // The output of `diff -u file1 file2` does not contain a header before the
 // `--- old.lua` / `+++ new.lua` block, and the hunk can of course contain lines
-// starting with '-- '. To avoid interpreting '--- lua comment' as a new header,
-// count the minus lines in a hunk (provided by the '@@ -1,4 +1,3 @@' header).
+// starting with '-- ' or '++ '. To avoid interpreting '--- lua comment' or
+// '+++ lua comment' as a new header, count the minus and plus lines in a hunk
+// (provided by the '@@ -1,4 +1,3 @@' header).
 // `diff` itself can not generate two diffs in this ambiguous format, so a second header
 // could just be ignored. But concatenated diffs exist and are accepted by `patch`.
 #[derive(Debug)]
-pub struct AmbiguousDiffMinusCounter(isize);
+pub struct AmbiguousDiffCounter(isize);
 
-impl AmbiguousDiffMinusCounter {
+impl AmbiguousDiffCounter {
     // The internal isize representation avoids calling `if let Some(..)` on every line. For
     // nearly all input the counter is not needed, in this case it is decremented but ignored.
     // [min, COUNTER_RELEVANT_IF_GT]   unambiguous diff
@@ -82,7 +83,7 @@ impl AmbiguousDiffMinusCounter {
     pub fn prepare_to_count() -> Self {
         Self(Self::EXPECT_DIFF_3DASH_HEADER)
     }
-    pub fn three_dashes_expected(&self) -> bool {
+    pub fn header_expected(&self) -> bool {
         if self.0 > Self::COUNTER_RELEVANT_IF_GREATER_THAN {
             self.0 <= Self::EXPECT_DIFF_3DASH_HEADER
         } else {
@@ -144,11 +145,14 @@ impl StateMachine<'_> {
                 _ => Unified,
             };
 
-            if self.minus_line_counter.must_count() {
-                if let &[(_, minus_lines), (_, _plus_lines), ..] =
-                    parsed_hunk_header.line_numbers_and_hunk_lengths.as_slice()
-                {
-                    self.minus_line_counter = AmbiguousDiffMinusCounter::count_from(minus_lines);
+            if let &[(_, minus_lines), (_, plus_lines), ..] =
+                parsed_hunk_header.line_numbers_and_hunk_lengths.as_slice()
+            {
+                if self.minus_line_counter.must_count() {
+                    self.minus_line_counter = AmbiguousDiffCounter::count_from(minus_lines);
+                }
+                if self.plus_line_counter.must_count() {
+                    self.plus_line_counter = AmbiguousDiffCounter::count_from(plus_lines);
                 }
             }
 
