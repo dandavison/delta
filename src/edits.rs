@@ -135,7 +135,6 @@ pub fn infer_edits<'a, EditOperation>(
     noop_insertions: Vec<EditOperation>,
     insertion: EditOperation,
     tokenization_regex: &Regex,
-    normalize_moved_escapes: bool,
     max_line_distance: f64,
     max_line_distance_for_naively_paired_lines: f64,
 ) -> (
@@ -201,7 +200,7 @@ where
                 minus_tok.ids[0],
                 align::MAX_TABLE_CELLS,
             );
-            let (mut annotated_minus_line, mut annotated_plus_line, distance) = annotate(
+            let (annotated_minus_line, annotated_plus_line, distance) = annotate(
                 coalesced_ops,
                 &minus_tok.tokens,
                 &plus_tok.tokens,
@@ -215,23 +214,6 @@ where
             if distance <= threshold {
                 // minus_line and plus_line are inferred to be a homologous pair.
 
-                if normalize_moved_escapes {
-                    if let Some(ops) =
-                        normalize_escape_moves(coalesced_ops, &minus_tok.tokens, &plus_tok.tokens)
-                    {
-                        (annotated_minus_line, annotated_plus_line, _) = annotate(
-                            &ops,
-                            &minus_tok.tokens,
-                            &plus_tok.tokens,
-                            noop_deletions[minus_index],
-                            deletion,
-                            noop_insertions[plus_index],
-                            insertion,
-                            minus_line,
-                            plus_line,
-                        );
-                    }
-                }
                 // Emit as unpaired the plus lines already considered and rejected
                 for plus_line in &plus_lines[plus_index..(plus_index + considered)] {
                     annotated_plus_lines.push(vec![(noop_insertions[plus_index], plus_line)]);
@@ -268,82 +250,6 @@ where
     }
 
     (annotated_minus_lines, annotated_plus_lines, line_alignment)
-}
-
-// Normalize a local swap of `\P` (escaped ASCII punctuation) and `\M`.
-// Both orientations can align as two opposite two-token edits around a match.
-// Shift the shared leading backslash into the middle match, and, if the
-// alignment matched P instead of M, exchange the edit order to match `\M`.
-// Either rewrite preserves the token match/edit counts and the window endpoints.
-fn normalize_escape_moves(
-    ops: &[(align::Operation, usize)],
-    minus: &[&str],
-    plus: &[&str],
-) -> Option<Vec<(align::Operation, usize)>> {
-    use align::Operation::{Deletion, Insertion, NoOp};
-
-    let is_punctuation =
-        |token: &str| matches!(token.as_bytes(), [p] if p.is_ascii_punctuation() && *p != b'\\');
-    let mut normalized = None;
-    let mut next_window = 0;
-    let (mut x, mut y) = (0, 0);
-    for (i, &(op, n)) in ops.iter().enumerate() {
-        let (old_start, new_start) = (x, y);
-        if op != Insertion {
-            x += n;
-        }
-        if op != Deletion {
-            y += n;
-        }
-        if i < next_window {
-            continue;
-        }
-        let [(NoOp, before), (first, 2), (NoOp, middle), (last, 2), ..] = &ops[i..] else {
-            continue;
-        };
-        let (split, split_start, intact, intact_start) = match (first, last) {
-            (Deletion, Insertion) => (minus, old_start, plus, new_start),
-            (Insertion, Deletion) => (plus, new_start, minus, old_start),
-            _ => continue,
-        };
-        let boundary = split_start + before;
-        let moved = intact_start + before + middle;
-        // Keep the leading match nonempty and non-whitespace so the
-        // renderer's special treatment of whitespace cannot change.
-        if *before <= 1
-            || split[boundary - 2].trim().is_empty()
-            || split[boundary - 2].ends_with('\\')
-            || split[boundary - 1] != "\\"
-            || split[boundary + 1] != "\\"
-            || intact[moved] != "\\"
-        {
-            continue;
-        }
-        let first_token = split[boundary];
-        let match_first = intact[intact_start + before];
-        let keep_order = is_punctuation(first_token)
-            && intact[moved + 1] == first_token
-            && !match_first.trim().is_empty()
-            && !intact[moved - 1].ends_with('\\');
-        // Reverse tie: after the shared backslash, the only tokens in
-        // the window must be [M, \\, P] and [P, \\, M]. Require a single
-        // ASCII letter so exchanging the middle match keeps its byte
-        // length and width as well as its token count.
-        let swap_order = *middle == 1
-            && is_punctuation(match_first)
-            && matches!(first_token.as_bytes(), [c] if c.is_ascii_alphabetic())
-            && intact[moved + 1] == first_token;
-        if keep_order || swap_order {
-            let updated = normalized.get_or_insert_with(|| ops.to_vec());
-            updated[i].1 -= 1;
-            updated[i + 2].1 += 1;
-            if swap_order {
-                updated.swap(i + 1, i + 3);
-            }
-            next_window = i + 4;
-        }
-    }
-    normalized
 }
 
 // Return `None` if there is no trailing whitespace.
@@ -1167,7 +1073,6 @@ mod tests {
             noop_insertions,
             Insertion,
             &DEFAULT_TOKENIZATION_REGEXP,
-            true,
             max_line_distance,
             0.0,
         );
@@ -1372,6 +1277,98 @@ mod tests {
         assert!(exceeds_distance_lower_bound(&a, &b, &token_widths, 0.6));
         assert!(!exceeds_distance_lower_bound(&a, &b, &token_widths, 1.0));
         assert!(!exceeds_distance_lower_bound(&a, &c, &token_widths, 0.1));
+    }
+
+    #[test]
+    fn test_infer_edits_moved_escape_in_regex_class() {
+        assert_paired_edits(
+            vec![r"    if not string match --regex --quiet '^\w[\-\w]*$' -- $short"],
+            vec![r"    if not string match --regex --quiet '^\w[\w\-]*$' -- $short"],
+            (
+                vec![vec![
+                    (MinusNoop, r"    if not string match --regex --quiet '^\w["),
+                    (Deletion, r"\-"),
+                    (MinusNoop, r"\w"),
+                    (MinusNoop, r"]*$' -- $short"),
+                ]],
+                vec![vec![
+                    (PlusNoop, r"    if not string match --regex --quiet '^\w["),
+                    (PlusNoop, r"\w"),
+                    (Insertion, r"\-"),
+                    (PlusNoop, r"]*$' -- $short"),
+                ]],
+            ),
+        );
+    }
+
+    #[test]
+    fn test_infer_edits_moved_escape_reversed() {
+        assert_paired_edits(
+            vec![r"    if not string match --regex --quiet '^\w[\w\-]*$' -- $short"],
+            vec![r"    if not string match --regex --quiet '^\w[\-\w]*$' -- $short"],
+            (
+                vec![vec![
+                    (MinusNoop, r"    if not string match --regex --quiet '^\w["),
+                    (Deletion, r"\w"),
+                    (MinusNoop, r"\-"),
+                    (MinusNoop, r"]*$' -- $short"),
+                ]],
+                vec![vec![
+                    (PlusNoop, r"    if not string match --regex --quiet '^\w["),
+                    (PlusNoop, r"\-"),
+                    (Insertion, r"\w"),
+                    (PlusNoop, r"]*$' -- $short"),
+                ]],
+            ),
+        );
+    }
+
+    #[test]
+    fn test_infer_edits_two_moved_escapes_on_same_line() {
+        assert_paired_edits(
+            vec![r"[\-\w][\+\d]"],
+            vec![r"[\w\-][\d\+]"],
+            (
+                vec![vec![
+                    (MinusNoop, "["),
+                    (Deletion, r"\-"),
+                    (MinusNoop, r"\w"),
+                    (MinusNoop, "]["),
+                    (Deletion, r"\+"),
+                    (MinusNoop, r"\d"),
+                    (MinusNoop, "]"),
+                ]],
+                vec![vec![
+                    (PlusNoop, "["),
+                    (PlusNoop, r"\w"),
+                    (Insertion, r"\-"),
+                    (PlusNoop, "]["),
+                    (PlusNoop, r"\d"),
+                    (Insertion, r"\+"),
+                    (PlusNoop, "]"),
+                ]],
+            ),
+        );
+    }
+
+    #[test]
+    fn test_infer_edits_moved_delimited_item() {
+        assert_paired_edits(
+            vec!["foo.bar.baz"],
+            vec!["foo.baz.bar"],
+            (
+                vec![vec![
+                    (MinusNoop, "foo"),
+                    (Deletion, ".bar"),
+                    (MinusNoop, ".baz"),
+                ]],
+                vec![vec![
+                    (PlusNoop, "foo"),
+                    (PlusNoop, ".baz"),
+                    (Insertion, ".bar"),
+                ]],
+            ),
+        );
     }
 
     #[test]

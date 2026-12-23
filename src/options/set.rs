@@ -51,7 +51,6 @@ macro_rules! set_options {
                 "dark",
                 "light",
                 "syntax-theme",
-                "word-diff-regex",
             ]);
             let expected_option_names: HashSet<_> = $expected_option_name_map
                 .values()
@@ -215,21 +214,6 @@ pub fn set_options(
         arg_matches,
     );
 
-    // Explicit word boundaries (including an explicit copy of the default) keep
-    // their original rendering behavior. Resolve them with normal precedence.
-    if !config::user_supplied_option("tokenization_regex", arg_matches) {
-        if let Some(regex) = crate::options::get::get_option_value(
-            "word-diff-regex",
-            &builtin_features,
-            opt,
-            git_config,
-        ) {
-            opt.tokenization_regex = regex;
-        } else {
-            opt.computed.normalize_moved_escapes = true;
-        }
-    }
-
     set_options!(
         [
             blame_code_style,
@@ -331,6 +315,7 @@ pub fn set_options(
             wrap_right_symbol,
             wrap_left_symbol,
             tab_width,
+            tokenization_regex,
             true_color,
             whitespace_error_style,
             width,

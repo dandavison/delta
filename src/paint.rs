@@ -1051,7 +1051,6 @@ fn get_diff_style_sections<'a>(
             plus_styles,
             config.plus_emph_style, // FIXME
             &config.tokenization_regex,
-            config.normalize_moved_escapes,
             config.max_line_distance,
             config.max_line_distance_for_naively_paired_lines,
         );
