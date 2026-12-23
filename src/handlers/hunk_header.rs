@@ -152,6 +152,8 @@ impl StateMachine<'_> {
                 }
             }
 
+            self.hunk_lines_remaining = parsed_hunk_header.unified_hunk_lengths().unwrap_or((0, 0));
+
             self.state = HunkHeader(
                 diff_type,
                 parsed_hunk_header,
