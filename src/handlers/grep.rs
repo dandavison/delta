@@ -446,7 +446,7 @@ fn make_output_config() -> GrepOutputConfig {
     match &*process::calling_process() {
         process::CallingProcess::GitGrep(command_line)
             if command_line.short_options.contains("-W")
-                || command_line.long_options.contains("--function-context") =>
+                || command_line.has_long_option("--function-context") =>
         {
             // --function-context is in effect: i.e. the entire function is
             // being displayed. In that case we don't render the first line as a
@@ -464,7 +464,7 @@ fn make_output_config() -> GrepOutputConfig {
         }
         process::CallingProcess::GitGrep(command_line)
             if command_line.short_options.contains("-p")
-                || command_line.long_options.contains("--show-function") =>
+                || command_line.has_long_option("--show-function") =>
         {
             // --show-function is in effect, i.e. the function header is being
             // displayed, along with matches within the function. Therefore we
@@ -694,7 +694,7 @@ pub fn parse_grep_line(line: &str) -> Option<GrepLine<'_>> {
             // `path=code` grep line. Skip heuristic parsing entirely.
             process::CallingProcess::GitGrep(command_line)
                 if command_line.short_options.contains("-h")
-                    || command_line.long_options.contains("--no-filename") =>
+                    || command_line.has_long_option("--no-filename") =>
             {
                 None
             }
@@ -711,7 +711,7 @@ pub fn parse_grep_line(line: &str) -> Option<GrepLine<'_>> {
                         "--heading",
                     ]
                     .iter()
-                    .any(|o| command_line.long_options.contains(*o)) =>
+                    .any(|o| command_line.has_long_option(o)) =>
             {
                 None
             }
@@ -726,7 +726,7 @@ pub fn parse_grep_line(line: &str) -> Option<GrepLine<'_>> {
                 if !git_grep_emits_context_lines(command_line) =>
             {
                 if command_line.short_options.contains("-n")
-                    || command_line.long_options.contains("--line-number")
+                    || command_line.has_long_option("--line-number")
                 {
                     _parse_git_grep_match_line(&GIT_GREP_NUMBERED_MATCH_LINE_REGEX, line)
                 } else {
@@ -738,7 +738,7 @@ pub fn parse_grep_line(line: &str) -> Option<GrepLine<'_>> {
                 if command_line.short_options.contains("-l")
                     || ["--files-with-matches", "--files-without-match"]
                         .iter()
-                        .any(|o| command_line.long_options.contains(*o)) =>
+                        .any(|o| command_line.has_long_option(o)) =>
             {
                 None
             }
@@ -768,7 +768,7 @@ fn git_grep_emits_context_lines(command_line: &process::CommandLine) -> bool {
         "--show-function",
     ]
     .iter()
-    .any(|o| command_line.long_options.contains(*o))
+    .any(|o| command_line.has_long_option(o))
 }
 
 lazy_static! {

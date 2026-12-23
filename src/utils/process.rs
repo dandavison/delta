@@ -34,8 +34,8 @@ impl CallingProcess {
     /// `git_diff_relative` is the value of the git config option diff.relative.
     pub fn paths_in_input_are_relative_to_cwd(&self, git_diff_relative: bool) -> bool {
         let is_relative = |cmd: &CommandLine| {
-            cmd.long_options.contains("--relative")
-                || git_diff_relative && !cmd.long_options.contains("--no-relative")
+            cmd.has_long_option("--relative")
+                || git_diff_relative && !cmd.has_long_option("--no-relative")
         };
         match self {
             CallingProcess::GitDiff(cmd)
@@ -51,9 +51,18 @@ impl CallingProcess {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CommandLine {
-    pub long_options: HashSet<String>,
+    /// Long options in command line order, with any `=value` suffix.
+    pub long_options: Vec<String>,
     pub short_options: HashSet<String>,
     pub last_arg: Option<String>,
+}
+
+impl CommandLine {
+    pub fn has_long_option(&self, name: &str) -> bool {
+        self.long_options
+            .iter()
+            .any(|option| option.split('=').next() == Some(name))
+    }
 }
 
 lazy_static! {
@@ -238,10 +247,10 @@ fn is_git_binary(git: &str) -> bool {
         .unwrap_or(false)
 }
 
-// Given `--aa val -bc -d val e f -- ...` return
-// ({"--aa"}, {"-b", "-c", "-d"})
+// Given `--aa val --bb=x -bc -d val e f -- ...` return
+// (["--aa", "--bb=x"], {"-b", "-c", "-d"})
 fn parse_command_line<'a>(args: impl Iterator<Item = &'a str>) -> CommandLine {
-    let mut long_options = HashSet::new();
+    let mut long_options = Vec::new();
     let mut short_options = HashSet::new();
     let mut last_arg = None;
     let mut after_double_dash = false;
@@ -252,7 +261,7 @@ fn parse_command_line<'a>(args: impl Iterator<Item = &'a str>) -> CommandLine {
         } else if s == "--" {
             after_double_dash = true;
         } else if s.starts_with("--") {
-            long_options.insert(s.split('=').next().unwrap().to_owned());
+            long_options.push(s.to_owned());
         } else if let Some(suffix) = s.strip_prefix('-') {
             short_options.extend(suffix.chars().map(|c| format!("-{c}")));
         } else {
@@ -966,7 +975,7 @@ pub mod tests {
         assert_eq!(
             calling_process_cmdline(parent, describe_calling_process),
             Some(CallingProcess::GitBlame(CommandLine {
-                long_options: ["--help.txt".into()].into(),
+                long_options: vec!["--help.txt".into()],
                 short_options: [].into(),
                 last_arg: None,
             }))
@@ -1002,7 +1011,12 @@ pub mod tests {
         // here -C2 is parsed as -C and -2. It doesn't really matters because we only use last_arg from options
         // to determine the file type.
         let expected_result = Some(CallingProcess::GitBlame(CommandLine {
-            long_options: set(&["--incremental", "--color-by-age", "--since", "--contents"]),
+            long_options: vec![
+                "--incremental".into(),
+                "--color-by-age".into(),
+                "--since=3.weeks".into(),
+                "--contents".into(),
+            ],
             short_options: set(&["-f", "-n", "-b", "-t", "-M", "-C", "-2"]),
             last_arg: Some("hello.txt".to_string()),
         }));
@@ -1059,7 +1073,7 @@ pub mod tests {
         assert_eq!(
             calling_process_cmdline(indirect_sibling, describe_calling_process),
             Some(CallingProcess::GitBlame(CommandLine {
-                long_options: set(&["--correct"]),
+                long_options: vec!["--correct".into()],
                 short_options: [].into(),
                 last_arg: Some("src/main.abc".into())
             }))
@@ -1164,7 +1178,11 @@ pub mod tests {
             "git grep -ab --function-context -n --show-function -W --foo=val pattern hello.txt";
 
         let expected_result = Some(CallingProcess::GitGrep(CommandLine {
-            long_options: set(&["--function-context", "--show-function", "--foo"]),
+            long_options: vec![
+                "--function-context".into(),
+                "--show-function".into(),
+                "--foo=val".into(),
+            ],
             short_options: set(&["-a", "-b", "-n", "-W"]),
             last_arg: Some("hello.txt".to_string()),
         }));
@@ -1215,7 +1233,7 @@ pub mod tests {
             if let Some(CallingProcess::GitShow(cmd_line, filename)) =
                 calling_process_cmdline(parent, describe_calling_process)
             {
-                assert_eq!(cmd_line.long_options, set(&["--abbrev-commit"]));
+                assert_eq!(cmd_line.long_options, vec!["--abbrev-commit"]);
                 assert_eq!(cmd_line.short_options, set(&["-w"]));
                 assert_eq!(filename, Some(expected_extension.to_string()));
             } else {
