@@ -19,7 +19,7 @@ impl StateMachine<'_> {
             }
         }
         if matches!(self.state, State::GitShowFile) {
-            self.painter.set_highlighter();
+            self.painter.set_highlighter_mid_file();
             self.painter.syntax_highlight_and_paint_line(
                 &self.line,
                 StyleSectionSpecifier::Style(self.config.zero_style),

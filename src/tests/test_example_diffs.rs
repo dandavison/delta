@@ -9,6 +9,7 @@ mod tests {
     use crate::tests::integration_test_utils;
     use crate::tests::integration_test_utils::DeltaTest;
     use insta::assert_snapshot;
+    use rstest::rstest;
 
     #[test]
     fn test_added_file() {
@@ -136,6 +137,128 @@ mod tests {
             State::HunkZero(DiffType::Unified, None),
             &config,
         );
+    }
+
+    /// The raw output for `lines`, as the context lines of a hunk in the middle of `file`.
+    fn highlight_hunk(file: &str, lines: &[&str]) -> Vec<String> {
+        let n = lines.len();
+        let input = format!(
+            "diff --git a/{file} b/{file}\nindex 1111111..2222222 100644\n--- a/{file}\n+++ b/{file}\n\
+             @@ -20,{n} +20,{n} @@\n {}\n",
+            lines.join("\n ")
+        );
+        let output = DeltaTest::with_args(&["--color-only"]).with_input(&input);
+        let mut output: Vec<_> = output.raw_output.lines().map(String::from).collect();
+        output.split_off(output.len() - n)
+    }
+
+    const PHP_CODE: &[&str] = &[
+        "public function posts(): HasMany",
+        "{",
+        "    return $this->hasMany(Post::class, 'author_id');",
+        "}",
+    ];
+
+    #[rstest]
+    #[case(PHP_CODE)]
+    // The code ends within the hunk
+    #[case(&["foreach ($posts as $post) { ?>", "<li class=\"post\">", "<?php } ?>"])]
+    // Tags in a string and in a heredoc
+    #[case(&["$html = '", "<b>bold</b>", "' . $name;", "return $html;"])]
+    #[case(&["$html = <<<HTML", "<b>bold</b>", "HTML;", "return $html;"])]
+    fn test_php_hunk_without_opening_tag_is_highlighted_as_php(#[case] lines: &[&str]) {
+        let with_tag = [&["<?php"], lines].concat();
+        assert_eq!(
+            highlight_hunk("a.php", lines),
+            highlight_hunk("a.php", &with_tag)[1..]
+        );
+    }
+
+    #[rstest]
+    #[case(&["<ul class=\"posts\">", "  <li>It's <?= $title ?></li>", "</ul>"])]
+    #[case(&["<?php foreach ($posts as $post): ?>", "<li class=\"post\">", "<?php endforeach; ?>"])]
+    fn test_php_hunk_that_starts_in_html_is_highlighted_as_html(#[case] lines: &[&str]) {
+        let after_html = [&["<html>"], lines].concat();
+        assert_eq!(
+            highlight_hunk("a.php", lines),
+            highlight_hunk("a.php", &after_html)[1..]
+        );
+    }
+
+    #[test]
+    fn test_php_blade_template_hunk_is_highlighted_as_html() {
+        let lines = ["@if ($user->isOwner())", "It's yours", "@endif"];
+        let after_html = [&["<html>"], &lines[..]].concat();
+        assert_eq!(
+            highlight_hunk("a.blade.php", &lines),
+            highlight_hunk("a.php", &after_html)[1..]
+        );
+    }
+
+    #[test]
+    fn test_php_hunk_that_starts_in_a_doc_comment() {
+        let lines = [
+            " * The user's posts.",
+            " */",
+            "public function posts(): HasMany",
+        ];
+        let after_start = [&["<?php", "/**"], &lines[..]].concat();
+        assert_eq!(
+            highlight_hunk("a.php", &lines),
+            highlight_hunk("a.php", &after_start)[2..]
+        );
+    }
+
+    #[rstest]
+    #[case("git grep -n user", "src/User.php:20:", "src/User.php:30:")]
+    #[case("git grep user", "src/User.php:", "src/User.php:")]
+    fn test_grep_match_does_not_continue_syntax_of_previous_match(
+        #[case] calling_process: &str,
+        #[case] prefix_1: &str,
+        #[case] prefix_2: &str,
+    ) {
+        let code = "return $this->belongsTo(User::class);";
+        let grep = |input: &str| {
+            let test = DeltaTest::with_args(&["--grep-match-line-style", "syntax"])
+                .with_calling_process(calling_process)
+                .with_input(input);
+            test.raw_output.lines().last().unwrap().to_string()
+        };
+        assert_eq!(
+            grep(&format!(
+                "{prefix_1} * The user's posts.\n{prefix_2}{code}\n"
+            )),
+            grep(&format!("{prefix_2}{code}\n"))
+        );
+    }
+
+    #[test]
+    fn test_php_hunk_is_highlighted_as_html_from_the_first_tag() {
+        let lines = ["Hello", "<b class=\"name\">", "$name"];
+        assert_eq!(
+            highlight_hunk("a.php", &lines)[1..],
+            highlight_hunk("a.php", &lines[1..])
+        );
+    }
+
+    #[rstest]
+    #[case("git grep -n posts", "src/User.php:20:")]
+    #[case(
+        "git blame src/User.php",
+        "ea82f2d0 (Dan Davison 2021-08-22 18:20:19 -0700 20) "
+    )]
+    #[case("git show HEAD:src/User.php", "")]
+    fn test_php_line_without_opening_tag_is_highlighted_as_php(
+        #[case] calling_process: &str,
+        #[case] prefix: &str,
+    ) {
+        let code = "return $this->hasMany(Post::class, 'author_id');";
+        let output = DeltaTest::with_args(&["--grep-match-line-style", "syntax"])
+            .with_calling_process(calling_process)
+            .with_input(&format!("{prefix}{code}\n"));
+        let expected = &highlight_hunk("a.php", &["<?php", code])[1];
+        assert!(output.output.contains(code));
+        assert!(output.raw_output.contains(expected.trim_start()));
     }
 
     #[test]

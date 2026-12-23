@@ -116,15 +116,17 @@ impl StateMachine<'_> {
         let new_path = first_path || previous_path.as_deref() != Some(&grep_line.path);
         let line_number_jump = previous_line < &grep_line.line_number.as_ref().map(|n| n - 1);
         // Emit a '--' section separator when output contains context lines (i.e. *grep option -A, -B, -C is in effect).
-        let new_section = !new_path
-            && (previous_line_type == Some(&LineType::Context)
-                || grep_line.line_type == LineType::Context)
-            && line_number_jump;
+        let has_context = previous_line_type == Some(&LineType::Context)
+            || grep_line.line_type == LineType::Context;
+        let new_section = !new_path && has_context && line_number_jump;
         if new_path {
             self.painter.set_syntax(Some(grep_line.path.as_ref()));
         }
-        if new_path || new_section {
-            self.painter.set_highlighter()
+        // Do not carry the syntax state over to a line that does not follow the previous one.
+        let may_follow_previous_line =
+            !line_number_jump && (has_context || grep_line.line_number.is_some());
+        if new_path || !may_follow_previous_line {
+            self.painter.set_highlighter_mid_file()
         }
         self.state = State::Grep(
             self.config
