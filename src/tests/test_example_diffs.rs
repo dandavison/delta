@@ -329,6 +329,20 @@ index 0123456..1234567 100644
     }
 
     #[test]
+    fn test_sha256_submodule_diff() {
+        DeltaTest::with_args(&["--width", "30"])
+            .with_input(SUBMODULE_SHA256)
+            .inspect()
+            .expect_after_skip(
+                1,
+                r#"
+            some_submodule
+            ──────────────────────────────
+            52f6587fb667..d55607a5d722 (dirty)"#,
+            );
+    }
+
+    #[test]
     fn test_dirty_submodule_at_same_commit_diff() {
         DeltaTest::with_args(&["--width", "30"])
             .with_input(SUBMODULE_DIRTY_AT_SAME_COMMIT)
@@ -2932,6 +2946,17 @@ index ca030fd1a0..803be42ca4 160000
 @@ -1 +1 @@
 -Subproject commit ca030fd1a02225a6fc1a834c480276d9c97a8c6f
 +Subproject commit 803be42ca46af0fbc65b54a9abfb499389516939-dirty
+";
+
+    // A submodule in a repository created with `git init --object-format=sha256`
+    const SUBMODULE_SHA256: &str = "\
+diff --git a/some_submodule b/some_submodule
+index 52f6587..d55607a 160000
+--- a/some_submodule
++++ b/some_submodule
+@@ -1 +1 @@
+-Subproject commit 52f6587fb6678390ada11c0aa23d0335127a96e8241452b43d24df6b57d52277
++Subproject commit d55607a5d7224a7484ecd1c65907f3a4223002edc43d873c37fd77ff5a147e38-dirty
 ";
 
     const SUBMODULE_CLEAN: &str = "\
