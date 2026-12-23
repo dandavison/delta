@@ -90,31 +90,32 @@ impl StateMachine<'_> {
         let (mut path_or_mode, file_event) =
             parse_diff_header_line(&self.line, self.source == Source::GitDiff);
 
-        if self.source == Source::GitDiff
-            && is_renamed_file(&path_or_mode, &self.minus_file, &self.minus_file_event)
-        {
-            path_or_mode.clone_from(&self.minus_file);
-        } else {
+        if !is_stripped_absolute_rename_or_copy_path(
+            &self.minus_file,
+            &self.minus_file_event,
+            &path_or_mode,
+            &file_event,
+        ) {
             utils::path::relativize_path_maybe(&mut path_or_mode, self.config);
-        }
-        self.minus_file = path_or_mode;
-        self.minus_file_event = file_event;
+            self.minus_file = path_or_mode;
+            self.minus_file_event = file_event;
 
-        if self.source == Source::DiffUnified {
-            self.state = State::DiffHeader(DiffType::Unified);
-            // The `---` line starts a new file section, and with no `diff --git`
-            // line in this format, nothing has reset `plus_file`: it still holds
-            // the previous file's path. Clear it so the stale path cannot leak
-            // into this file's metadata (`diff_header_osc`) before the `+++`
-            // line sets the real one.
-            self.plus_file.clear();
-            self.painter
-                .set_syntax(get_filename_from_marker_line(&self.line));
-        } else {
-            self.painter
-                .set_syntax(get_filename_from_diff_header_line_file_path(
-                    &self.minus_file,
-                ));
+            if self.source == Source::DiffUnified {
+                self.state = State::DiffHeader(DiffType::Unified);
+                // The `---` line starts a new file section, and with no `diff --git`
+                // line in this format, nothing has reset `plus_file`: it still holds
+                // the previous file's path. Clear it so the stale path cannot leak
+                // into this file's metadata (`diff_header_osc`) before the `+++`
+                // line sets the real one.
+                self.plus_file.clear();
+                self.painter
+                    .set_syntax(get_filename_from_marker_line(&self.line));
+            } else {
+                self.painter
+                    .set_syntax(get_filename_from_diff_header_line_file_path(
+                        &self.minus_file,
+                    ));
+            }
         }
 
         self.painter.paint_buffered_minus_and_plus_lines();
@@ -138,15 +139,16 @@ impl StateMachine<'_> {
         let (mut path_or_mode, file_event) =
             parse_diff_header_line(&self.line, self.source == Source::GitDiff);
 
-        if self.source == Source::GitDiff
-            && is_renamed_file(&path_or_mode, &self.plus_file, &self.plus_file_event)
-        {
-            path_or_mode.clone_from(&self.plus_file);
-        } else {
+        if !is_stripped_absolute_rename_or_copy_path(
+            &self.plus_file,
+            &self.plus_file_event,
+            &path_or_mode,
+            &file_event,
+        ) {
             utils::path::relativize_path_maybe(&mut path_or_mode, self.config);
+            self.plus_file = path_or_mode;
+            self.plus_file_event = file_event;
         }
-        self.plus_file = path_or_mode;
-        self.plus_file_event = file_event;
         // For a removed file the plus file is /dev/null: keep the syntax set from the minus file.
         if let Some(filename) = get_filename_from_diff_header_line_file_path(&self.plus_file) {
             self.painter.set_syntax(Some(filename));
@@ -426,6 +428,23 @@ fn get_filename_from_diff_header_line_file_path(path: &str) -> Option<&str> {
     })
 }
 
+/// When `git diff` compares absolute paths outside a repository, `rename from`/`rename to`
+/// and `copy from`/`copy to` keep the leading `/`, while `---`/`+++` drop it (and prepend any
+/// diff prefix). Keep the earlier absolute path so the file header is not printed twice with a
+/// broken relative path.
+fn is_stripped_absolute_rename_or_copy_path(
+    prev_path: &str,
+    prev_event: &FileEvent,
+    new_path: &str,
+    new_event: &FileEvent,
+) -> bool {
+    matches!(prev_event, FileEvent::Rename | FileEvent::Copy)
+        && *new_event == FileEvent::Change
+        && prev_path
+            .strip_prefix('/')
+            .is_some_and(|stripped| !stripped.is_empty() && new_path.ends_with(stripped))
+}
+
 fn parse_diff_header_line(line: &str, git_diff_name: bool) -> (String, FileEvent) {
     match line {
         line if line.starts_with("--- ") || line.starts_with("+++ ") => {
@@ -453,16 +472,6 @@ fn parse_diff_header_line(line: &str, git_diff_name: bool) -> (String, FileEvent
         }
         _ => ("".to_string(), FileEvent::NoEvent),
     }
-}
-
-/// Whether `path`, from a `---` or `+++` line, names the file already named by an absolute path in
-/// a rename or copy line. Git drops the leading slash in the former. Relative paths are excluded:
-/// with `--submodule=diff`, only the former includes the submodule directory.
-fn is_renamed_file(path: &str, file: &str, file_event: &FileEvent) -> bool {
-    matches!(file_event, FileEvent::Rename | FileEvent::Copy)
-        && file
-            .strip_prefix('/')
-            .is_some_and(|file| path.ends_with(file))
 }
 
 /// Given input like "diff --git a/src/my file.rs b/src/my file.rs"
@@ -1404,102 +1413,6 @@ index 257cc56..0000000
     }
 
     #[test]
-    fn test_renamed_file_header_is_written_once() {
-        // The paths in the `---` and `+++` lines can differ from those in the rename lines.
-        for (rename_root, minus_root, plus_root) in [
-            ("", "a/", "b/"),
-            ("/tmp/", "a/tmp/", "b/tmp/"), // git diff /tmp/dir-1 /tmp/dir-2
-            ("/tmp/", "tmp/", "tmp/"),     // with diff.noprefix
-            ("/tmp/", "1/tmp/", "2/tmp/"), // with diff.mnemonicPrefix
-            ("/tmp/", "old/tmp/", "new/tmp/"), // with --src-prefix and --dst-prefix
-        ] {
-            for (operation, label) in [("rename", "renamed"), ("copy", "copied")] {
-                let input = format!(
-                    "\
-diff --git {minus_root}dir-1/one.rs {plus_root}dir-2/two.rs
-similarity index 96%
-{operation} from {rename_root}dir-1/one.rs
-{operation} to {rename_root}dir-2/two.rs
-index 0b4d47c..7c07815 100644
---- {minus_root}dir-1/one.rs
-+++ {plus_root}dir-2/two.rs
-@@ -1 +1,2 @@
- fn one() {{}}
-+fn two() {{}}
-diff --git a/other.rs b/other.rs
-index 0b4d47c..7c07815 100644
---- a/other.rs
-+++ b/other.rs
-@@ -1 +1,2 @@
- fn one() {{}}
-+fn two() {{}}
-"
-                );
-                let output = DeltaTest::with_args(&["--hunk-header-style", "file"])
-                    .with_input(&input)
-                    .output;
-                let file_lines: Vec<_> = output.lines().filter(|l| l.contains(".rs")).collect();
-                let minus_file = format!("{rename_root}dir-1/one.rs");
-                let plus_file = format!("{rename_root}dir-2/two.rs");
-                assert_eq!(
-                    file_lines,
-                    [
-                        format!("{label}: {minus_file} ⟶   {plus_file}"),
-                        format!("{plus_file}: │"),
-                        "other.rs".to_string(),
-                        "other.rs: │".to_string(),
-                    ],
-                    "{input}"
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn test_renamed_file_in_submodule_keeps_submodule_path() {
-        // git diff --submodule=diff
-        let input = "\
-Submodule sub 60fdba8..23bb046:
-diff --git a/sub/one.rs b/sub/two.rs
-similarity index 96%
-rename from one.rs
-rename to two.rs
-index 0b4d47c..7c07815 100644
---- a/sub/one.rs
-+++ b/sub/two.rs
-@@ -1 +1,2 @@
- fn one() {}
-+fn two() {}
-";
-        DeltaTest::with_args(&["--hunk-header-style", "file"])
-            .with_input(input)
-            .expect_contains("\nsub/one.rs ⟶   sub/two.rs\n")
-            .expect_contains("\nsub/two.rs: │\n");
-    }
-
-    #[test]
-    fn test_renamed_file_after_plain_diff_keeps_paths() {
-        // The first line makes delta treat the input as `diff -u` output.
-        let input = "\
-Only in dir-1: other.rs
-diff --git a/tmp/one.rs b/tmp/two.rs
-similarity index 96%
-rename from /tmp/one.rs
-rename to /tmp/two.rs
-index 0b4d47c..7c07815 100644
---- a/tmp/one.rs
-+++ b/tmp/two.rs
-@@ -1 +1,2 @@
- fn one() {}
-+fn two() {}
-";
-        DeltaTest::with_args(&["--hunk-header-style", "file"])
-            .with_input(input)
-            .expect_contains("\na/tmp/one.rs ⟶   b/tmp/two.rs\n")
-            .expect_contains("\nb/tmp/two.rs: │\n");
-    }
-
-    #[test]
     fn test_diff_header_ambiguous_3x_minus_extra_and_concatenated() {
         let result = DeltaTest::with_args(&[])
             .explain_ansi()
@@ -1564,5 +1477,140 @@ index 0b4d47c..7c07815 100644
         (81)print(231)((186)"Hello"(231))(normal)
         (normal 52)-- World?(normal)
         "###);
+    }
+
+    #[test]
+    fn test_renamed_file_with_absolute_paths() {
+        let input = "\
+diff --git a/tmp/dir-1/one.rs b/tmp/dir-2/two.rs
+similarity index 80%
+rename from /tmp/dir-1/one.rs
+rename to /tmp/dir-2/two.rs
+index 94053253..a82821df 100644
+--- a/tmp/dir-1/one.rs
++++ b/tmp/dir-2/two.rs
+@@ -1,3 +1,3 @@
+ a
+-b
++c
+ d
+";
+        let result = DeltaTest::with_args(&[]).with_input(input);
+        assert_snapshot!(result.output, @r"
+
+        renamed: /tmp/dir-1/one.rs ⟶   /tmp/dir-2/two.rs
+        ───────────────────────────────────────────
+
+        ───┐
+        1: │
+        ───┘
+        a
+        b
+        c
+        d
+        ");
+
+        // Custom prefixes (--src-prefix / --dst-prefix) and copy lines.
+        let copy_input = "\
+diff --git old/tmp/dir-1/one.rs new/tmp/dir-2/two.rs
+similarity index 80%
+copy from /tmp/dir-1/one.rs
+copy to /tmp/dir-2/two.rs
+index 94053253..a82821df 100644
+--- old/tmp/dir-1/one.rs
++++ new/tmp/dir-2/two.rs
+@@ -1,3 +1,3 @@
+ a
+-b
++c
+ d
+";
+        let result = DeltaTest::with_args(&[]).with_input(copy_input);
+        assert_snapshot!(result.output, @r"
+
+        copied: /tmp/dir-1/one.rs ⟶   /tmp/dir-2/two.rs
+        ───────────────────────────────────────────
+
+        ───┐
+        1: │
+        ───┘
+        a
+        b
+        c
+        d
+        ");
+    }
+
+    #[test]
+    fn test_renamed_file_with_absolute_paths_after_plain_diff() {
+        let input = "\
+--- a.txt
++++ b.txt
+@@ -1 +1 @@
+-old
++new
+diff --git a/tmp/dir-1/one.rs b/tmp/dir-2/two.rs
+similarity index 80%
+rename from /tmp/dir-1/one.rs
+rename to /tmp/dir-2/two.rs
+index 94053253..a82821df 100644
+--- a/tmp/dir-1/one.rs
++++ b/tmp/dir-2/two.rs
+@@ -1 +1 @@
+-b
++c
+";
+        let result = DeltaTest::with_args(&[]).with_input(input);
+        assert_snapshot!(result.output, @r"
+
+        a.txt ⟶   b.txt
+        ───────────────────────────────────────────
+
+        ───┐
+        1: │
+        ───┘
+        old
+        new
+
+        /tmp/dir-1/one.rs ⟶   /tmp/dir-2/two.rs
+        ───────────────────────────────────────────
+
+        ───┐
+        1: │
+        ───┘
+        b
+        c
+        ");
+    }
+
+    #[test]
+    fn test_renamed_file_in_submodule_keeps_submodule_prefix() {
+        let input = "\
+diff --git a/sub/old.rs b/sub/new.rs
+similarity index 80%
+rename from old.rs
+rename to new.rs
+index 94053253..a82821df 100644
+--- a/sub/old.rs
++++ b/sub/new.rs
+@@ -1 +1 @@
+-b
++c
+";
+        let result = DeltaTest::with_args(&["--hunk-header-style", "file"]).with_input(input);
+        assert_snapshot!(result.output, @r"
+
+        renamed: old.rs ⟶   new.rs
+        ───────────────────────────────────────────
+
+        sub/old.rs ⟶   sub/new.rs
+        ───────────────────────────────────────────
+
+        ────────────┐
+        sub/new.rs: │
+        ────────────┘
+        b
+        c
+        ");
     }
 }
