@@ -371,11 +371,20 @@ impl<'p> Painter<'p> {
         }
     }
 
-    pub fn paint_zero_line(&mut self, line: &str, state: State) {
+    /// Paint an unchanged line. `has_marker` is false for an empty line whose leading space was
+    /// stripped (see handle_hunk_line): no marker is put back for it with
+    /// --keep-plus-minus-markers, so that --color-only keeps the line as it is.
+    pub fn paint_zero_line(&mut self, line: &str, state: State, has_marker: bool) {
         let lines = &[(line.to_string(), state.clone())];
-        let syntax_style_sections =
+        let mut syntax_style_sections =
             get_syntax_style_sections_for_lines(lines, self.highlighter.as_mut(), self.config);
         let mut diff_style_sections = vec![vec![(self.config.zero_style, lines[0].0.as_str())]]; // TODO: compute style from state
+        let mut painted_prefix = painted_prefix(state.clone(), self.config);
+        if !has_marker && painted_prefix.take().is_some() && !self.side_by_side {
+            // With no sections, paint_lines puts no marker before the (empty) line.
+            syntax_style_sections = vec![vec![]];
+            diff_style_sections = vec![vec![]];
+        }
         Painter::update_diff_style_sections(
             lines,
             &mut diff_style_sections,
@@ -395,7 +404,7 @@ impl<'p> Painter<'p> {
                 &mut self.line_numbers_data.as_mut(),
                 &mut self.diff_line_metadata.as_mut(),
                 &state,
-                painted_prefix(state.clone(), self.config),
+                painted_prefix,
                 BgShouldFill::With(BgFillMethod::Spaces),
             );
         } else {

@@ -1321,7 +1321,7 @@ src/align.rs
         for (n, input_line) in input_lines.into_iter().enumerate() {
             // If config.line_numbers is enabled,
             // we should remove line_numbers decoration while checking.
-            let output_line = if config.line_numbers && n > 11 {
+            let output_line = if config.line_numbers && n >= 11 {
                 &output_lines[n][14..]
             } else {
                 output_lines[n]
@@ -2398,26 +2398,27 @@ src/align.rs:71: impl<'a> Alignment<'a> { │
         (blue)─────────────────────────────(blue)┐(normal)
         (blue)71(normal):(231) (81)impl(231)<(203)'a(231)> (149)Alignment(231)<(203)'a(normal)> { (blue)│(normal)
         (blue)─────────────────────────────(blue)┘(normal)
-
-        (blue)│(238) 71 (blue)│(231)        (203)for(231) (i, x_i)(blue)↵(blue) │(238) 71 (blue)│(231)        (203)for(231) (i, x_i)(blue)↵(normal)
+        (blue)│(238) 71 (blue)│(normal)                     (blue) │(238) 71 (blue)│(normal)
+        (blue)│(238) 72 (blue)│(231)        (203)for(231) (i, x_i)(blue)↵(blue) │(238) 72 (blue)│(231)        (203)for(231) (i, x_i)(blue)↵(normal)
         (blue)│(238)    (blue)│(231) i(normal)n self.x.iter().en(reverse normal)→(blue) │(238)    (blue)│(231) i(normal)n self.x.iter().en(reverse normal)→(normal)
-        (blue)│(238) 72 (blue)│(231)            (203)for(231) (j, (blue)↵(blue) │(238) 72 (blue)│(231)            (203)for(231) (j, (blue)↵(normal)
+        (blue)│(238) 73 (blue)│(231)            (203)for(231) (j, (blue)↵(blue) │(238) 73 (blue)│(231)            (203)for(231) (j, (blue)↵(normal)
         (blue)│(238)    (blue)│(231)y_(normal)j) in self.y.iter((reverse normal)→(blue) │(238)    (blue)│(231)y_(normal)j) in self.y.iter((reverse normal)→(normal)
-        (blue)│(88) 73 (blue)│(231 52)                (81)let(231) (blue)↵(blue) │(28) 73 (blue)│(231 22)                (81)let(231) (blue)↵(normal)
+        (blue)│(88) 74 (blue)│(231 52)                (81)let(231) (blue)↵(blue) │(28) 74 (blue)│(231 22)                (81)let(231) (blue)↵(normal)
         (blue)│(88)    (blue)│(231 52)(l(normal 52)eft, diag, up) =(normal 124) ((normal 52) (blue) │(28)    (blue)│(231 22)(l(normal 22)eft, diag, up) =(normal)
-        (blue)│(88) 74 (blue)│(231 52)                    (blue)↵(blue) │(28) 74 (blue)│(231 22)                    (blue)↵(normal)
+        (blue)│(88) 75 (blue)│(231 52)                    (blue)↵(blue) │(28) 75 (blue)│(231 22)                    (blue)↵(normal)
         (blue)│(88)    (blue)│(231 52)se(normal 52)lf.index(i, j + 1),(blue) │(28)    (blue)│(231 28)((normal 22)s(normal 22)elf.index(i, j + 1(reverse normal)→(normal)
-        (blue)│(88) 75 (blue)│(231 52)                    (blue)↵(blue) │(238)    (blue)│(normal)
-        (blue)│(88)    (blue)│(231 52)se(normal 52)lf.index(i, j),(normal 52)    (blue) │(238)    (blue)│(normal)
         (blue)│(88) 76 (blue)│(231 52)                    (blue)↵(blue) │(238)    (blue)│(normal)
+        (blue)│(88)    (blue)│(231 52)se(normal 52)lf.index(i, j),(normal 52)    (blue) │(238)    (blue)│(normal)
+        (blue)│(88) 77 (blue)│(231 52)                    (blue)↵(blue) │(238)    (blue)│(normal)
         (blue)│(88)    (blue)│(231 52)se(normal 52)lf.index(i + 1, j),(blue) │(238)    (blue)│(normal)
-        (blue)│(88) 77 (blue)│(231 52)                );(normal 52)   (blue) │(238)    (blue)│(normal)
-        (blue)│(238) 78 (blue)│(231)                (81)let(231) (blue)↵(blue) │(238) 75 (blue)│(231)                (81)let(231) (blue)↵(normal)
+        (blue)│(88) 78 (blue)│(231 52)                );(normal 52)   (blue) │(238)    (blue)│(normal)
+        (blue)│(238) 79 (blue)│(231)                (81)let(231) (blue)↵(blue) │(238) 76 (blue)│(231)                (81)let(231) (blue)↵(normal)
         (blue)│(238)    (blue)│(231)ca(normal)ndidates = [       (blue) │(238)    (blue)│(231)ca(normal)ndidates = [
-        (blue)│(238) 79 (blue)│(231)                    (blue)↵(blue) │(238) 76 (blue)│(231)                    (blue)↵(normal)
-        (blue)│(238)    (blue)│(231)Ce(normal)ll {               (blue) │(238)    (blue)│(231)Ce(normal)ll {
         (blue)│(238) 80 (blue)│(231)                    (blue)↵(blue) │(238) 77 (blue)│(231)                    (blue)↵(normal)
+        (blue)│(238)    (blue)│(231)Ce(normal)ll {               (blue) │(238)    (blue)│(231)Ce(normal)ll {
+        (blue)│(238) 81 (blue)│(231)                    (blue)↵(blue) │(238) 78 (blue)│(231)                    (blue)↵(normal)
         (blue)│(238)    (blue)│(231)  (normal)  parent: left,    (blue) │(238)    (blue)│(231)  (normal)  parent: left,
+
         "###);
     }
 

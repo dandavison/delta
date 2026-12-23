@@ -88,7 +88,34 @@ impl StateMachine<'_> {
         if let State::HunkHeader(_, parsed_hunk_header, line, raw_line) = &self.state.clone() {
             self.emit_hunk_header_line(parsed_hunk_header, line, raw_line)?;
         }
-        let new_state = new_line_state(&self.line, &self.raw_line, &self.state, self.config);
+        // An empty line is an unchanged line whose trailing space was stripped, as with
+        // `diff.suppressBlankEmpty` or `diff -u --suppress-blank-empty`, while the hunk header says
+        // that lines of both sides are still to come. Otherwise it is not a hunk line, e.g. the
+        // blank line after the last hunk of a commit in `git log -p`.
+        let empty_line_is_unchanged = self.line.is_empty()
+            && self.hunk_lines_remaining.0 > 0
+            && self.hunk_lines_remaining.1 > 0
+            && !is_word_diff();
+        let new_state = new_line_state(
+            &self.line,
+            &self.raw_line,
+            &self.state,
+            empty_line_is_unchanged,
+            self.config,
+        );
+        let (minus_remaining, plus_remaining) = &mut self.hunk_lines_remaining;
+        match new_state {
+            Some(HunkMinus(_, _)) => *minus_remaining = minus_remaining.saturating_sub(1),
+            Some(HunkPlus(_, _)) => *plus_remaining = plus_remaining.saturating_sub(1),
+            Some(HunkZero(_, _)) => {
+                *minus_remaining = minus_remaining.saturating_sub(1);
+                *plus_remaining = plus_remaining.saturating_sub(1);
+            }
+            // "\ No newline at end of file"
+            _ if self.line.starts_with('\\') => {}
+            // Not a hunk line: the hunk is shorter than its header says.
+            _ => self.hunk_lines_remaining = (0, 0),
+        }
         if let (
             Some(
                 HunkMinus(Combined(MergeParents::Prefix(prefix), _), _)
@@ -137,7 +164,8 @@ impl StateMachine<'_> {
                     prepare(&self.line, n_parents, self.config)
                 };
                 let state = State::HunkZero(diff_type, raw_line);
-                self.painter.paint_zero_line(&line, state.clone());
+                self.painter
+                    .paint_zero_line(&line, state.clone(), !empty_line_is_unchanged);
                 self.minus_line_counter.count_line();
                 state
             }
@@ -222,6 +250,7 @@ fn new_line_state(
     new_line: &str,
     new_raw_line: &str,
     prev_state: &State,
+    empty_line_is_unchanged: bool,
     config: &Config,
 ) -> Option<State> {
     use DiffType::*;
@@ -268,6 +297,7 @@ fn new_line_state(
 
     // 2. Given the new diff state, and the new line, compute the new prefix.
     let (prefix_char, prefix, in_merge_conflict) = match diff_type.clone() {
+        Unified if empty_line_is_unchanged => (Some(' '), None, None),
         Unified => (new_line.chars().next(), None, None),
         Combined(Number(n_parents), in_merge_conflict) => {
             // A hunk line's prefix is ASCII, so a line whose prefix would end inside a
@@ -342,7 +372,9 @@ fn new_line_state(
 #[cfg(test)]
 mod tests {
     use crate::ansi::strip_ansi_codes;
-    use crate::tests::integration_test_utils::{make_config_from_args, run_delta, DeltaTest};
+    use crate::tests::integration_test_utils::{
+        make_config_from_args, run_delta, run_delta_with_diff_line_metadata, DeltaTest,
+    };
 
     const DIFF_WITH_MINUS_NO_NEWLINE_MARKER: &str = r#"diff --git i/test.json w/test.json
 index d89de76..34d7810 100644
@@ -387,6 +419,84 @@ index d89de76..34d7810 100644
         let config = make_config_from_args(&["--color-only"]);
         let output = run_delta(DIFF_WITH_MINUS_NO_NEWLINE_MARKER, &config);
         assert_eq!(strip_ansi_codes(&output), DIFF_WITH_MINUS_NO_NEWLINE_MARKER);
+    }
+
+    // `git -c diff.suppressBlankEmpty=true log -p`: an unchanged empty line is written as an empty
+    // line instead of a single space. The hunk ends with one, and the blank line after it is not
+    // part of the hunk.
+    const LOG_WITH_EMPTY_UNCHANGED_LINES: &str = "\
+commit 2222222222222222222222222222222222222222
+Author: A <a@example.com>
+Date:   Wed Dec 23 12:00:00 2026 +0000
+
+    Two
+
+diff --git a/f.txt b/f.txt
+index 1111111..2222222 100644
+--- a/f.txt
++++ b/f.txt
+@@ -1,6 +1,6 @@
+ a
+
+-b
++B
+
+ c
+
+
+commit 1111111111111111111111111111111111111111
+Author: A <a@example.com>
+Date:   Wed Dec 23 11:00:00 2026 +0000
+
+    One
+";
+
+    #[test]
+    fn test_suppress_blank_empty() {
+        // The line numbers, hyperlinks and OSC 1717 records are those of the diff without the
+        // option.
+        let with_spaces = LOG_WITH_EMPTY_UNCHANGED_LINES
+            .replace(" a\n\n-b\n+B\n\n c\n\n", " a\n \n-b\n+B\n \n c\n \n");
+        for args in [
+            &[][..],
+            &["--line-numbers"],
+            &["--side-by-side"],
+            &["--side-by-side=hunk"],
+            &["--hyperlinks", "--line-numbers"],
+        ] {
+            let config = make_config_from_args(args);
+            for run in [run_delta, run_delta_with_diff_line_metadata] {
+                assert_eq!(
+                    run(LOG_WITH_EMPTY_UNCHANGED_LINES, &config),
+                    run(&with_spaces, &config),
+                    "args: {args:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn test_suppress_blank_empty_color_only() {
+        // Each line is given back as it is: no space is added to the empty lines.
+        let config = make_config_from_args(&["--color-only"]);
+        let output = run_delta(LOG_WITH_EMPTY_UNCHANGED_LINES, &config);
+        assert_eq!(strip_ansi_codes(&output), LOG_WITH_EMPTY_UNCHANGED_LINES);
+        DeltaTest::with_args(&["--color-only", "--line-numbers"])
+            .with_input(LOG_WITH_EMPTY_UNCHANGED_LINES)
+            .expect_contains(
+                "\
+@@ -1,6 +1,6 @@
+  1 ⋮  1 │ a
+  2 ⋮  2 │
+  3 ⋮    │-b
+    ⋮  3 │+B
+  4 ⋮  4 │
+  5 ⋮  5 │ c
+  6 ⋮  6 │
+
+commit 1111111111111111111111111111111111111111
+",
+            );
     }
 
     const FORMAT_PATCH_TAIL: &str = "\
