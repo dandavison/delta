@@ -1018,6 +1018,107 @@ index 0000000..323fae0
         "###);
     }
 
+    pub const DIFF_AMBIGUOUS_HEADER_3X_PLUS: &str = r#"--- a.txt
++++ b.txt
+@@ -1,4 +1,5 @@
+ first
+ second
++++ added line
+ third
+ fourth
+"#;
+
+    pub const DIFF_AMBIGUOUS_HEADER_3X_PLUS_LAST_LINE: &str = r#"--- c.txt
++++ d.txt
+@@ -1,2 +1,3 @@
+ first
+ second
++++ last line
+"#;
+
+    #[test]
+    fn test_diff_header_ambiguous_3x_plus() {
+        let result = DeltaTest::with_args(&[])
+            .explain_ansi()
+            .with_input(DIFF_AMBIGUOUS_HEADER_3X_PLUS);
+
+        assert_snapshot!(result.output, @r###"
+        (normal)
+        (blue)a.txt ⟶   b.txt(normal)
+        (blue)───────────────────────────────────────────(normal)
+
+        (blue)───(blue)┐(normal)
+        (blue)1(normal): (blue)│(normal)
+        (blue)───(blue)┘(normal)
+        (231)first(normal)
+        (231)second(normal)
+        (231 22)++ added line(normal)
+        (231)third(normal)
+        (231)fourth(normal)
+        "###);
+    }
+
+    #[test]
+    fn test_diff_header_ambiguous_3x_plus_concatenated() {
+        let result = DeltaTest::with_args(&[])
+            .explain_ansi()
+            .with_input(&format!(
+                "{}{}",
+                DIFF_AMBIGUOUS_HEADER_3X_PLUS_LAST_LINE, DIFF_AMBIGUOUS_HEADER_3X_PLUS
+            ));
+
+        assert_snapshot!(result.output, @r###"
+        (normal)
+        (blue)c.txt ⟶   d.txt(normal)
+        (blue)───────────────────────────────────────────(normal)
+
+        (blue)───(blue)┐(normal)
+        (blue)1(normal): (blue)│(normal)
+        (blue)───(blue)┘(normal)
+        (231)first(normal)
+        (231)second(normal)
+        (231 22)++ last line(normal)
+
+        (blue)a.txt ⟶   b.txt(normal)
+        (blue)───────────────────────────────────────────(normal)
+
+        (blue)───(blue)┐(normal)
+        (blue)1(normal): (blue)│(normal)
+        (blue)───(blue)┘(normal)
+        (231)first(normal)
+        (231)second(normal)
+        (231 22)++ added line(normal)
+        (231)third(normal)
+        (231)fourth(normal)
+        "###);
+    }
+
+    #[test]
+    fn test_diff_header_ambiguous_3x_plus_diff_ru() {
+        let input = r#"diff -ru dir1/a.txt dir2/a.txt
+--- dir1/a.txt
++++ dir2/a.txt
+@@ -1,2 +1,3 @@
+ first
++++ added line
+ second
+"#;
+        let result = DeltaTest::with_args(&[]).explain_ansi().with_input(input);
+
+        assert_snapshot!(result.output, @r###"
+        (normal)
+        (blue)dir1/a.txt ⟶   dir2/a.txt(normal)
+        (blue)───────────────────────────────────────────(normal)
+
+        (blue)───(blue)┐(normal)
+        (blue)1(normal): (blue)│(normal)
+        (blue)───(blue)┘(normal)
+        (231)first(normal)
+        (231 22)++ added line(normal)
+        (231)second(normal)
+        "###);
+    }
+
     /// Run delta with OSC 1717 metadata emission and render the output for
     /// asserting on the records: each `ESC ] 1717 ; … ESC \` becomes a
     /// visible `⟦…⟧`, colors are stripped.
