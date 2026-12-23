@@ -138,6 +138,7 @@ pub struct Config {
     pub syntax_theme: Option<SyntaxTheme>,
     pub tab_cfg: utils::tabs::TabCfg,
     pub tokenization_regex: Regex,
+    pub normalize_moved_escapes: bool,
     pub true_color: bool,
     pub unified_line_numbers_format: LeftRight<String>,
     pub truncation_symbol: String,
@@ -445,6 +446,7 @@ impl From<cli::Opt> for Config {
             syntax_theme: opt.computed.syntax_theme,
             tab_cfg: utils::tabs::TabCfg::new(opt.tab_width),
             tokenization_regex,
+            normalize_moved_escapes: opt.computed.normalize_moved_escapes,
             true_color: opt.computed.true_color,
             unified_line_numbers_format: LeftRight::new(
                 opt.computed.unified_line_numbers_left_format,

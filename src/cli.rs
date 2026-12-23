@@ -1322,6 +1322,7 @@ pub struct ComputedValues {
     pub background_color_extends_to_terminal_width: bool,
     pub decorations_width: Width,
     pub inspect_raw_lines: InspectRawLines,
+    pub normalize_moved_escapes: bool,
     pub color_mode: ColorMode,
     /// The terminal's background, if this delta asked the terminal.
     pub terminal_color_mode: Option<ColorMode>,
