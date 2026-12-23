@@ -88,13 +88,18 @@ impl StateMachine<'_> {
         if let State::HunkHeader(_, parsed_hunk_header, line, raw_line) = &self.state.clone() {
             self.emit_hunk_header_line(parsed_hunk_header, line, raw_line)?;
         }
-        let allow_empty_context =
-            self.hunk_lines_remaining.0 > 0 && self.hunk_lines_remaining.1 > 0;
+        // An empty line is an unchanged line whose leading space was stripped, as with
+        // `diff.suppressBlankEmpty` or `diff -u --suppress-blank-empty`, while the hunk header
+        // says both sides still have lines left.
+        let empty_line_is_unchanged = self.line.is_empty()
+            && self.hunk_lines_remaining.0 > 0
+            && self.hunk_lines_remaining.1 > 0
+            && !is_word_diff();
         let new_state = new_line_state(
             &self.line,
             &self.raw_line,
             &self.state,
-            allow_empty_context,
+            empty_line_is_unchanged,
             self.config,
         );
         if let (
@@ -148,7 +153,7 @@ impl StateMachine<'_> {
                 };
                 let state = State::HunkZero(diff_type, raw_line);
                 self.painter
-                    .paint_zero_line(&line, state.clone(), !self.line.is_empty());
+                    .paint_zero_line(&line, state.clone(), !empty_line_is_unchanged);
                 self.minus_line_counter.count_line();
                 self.hunk_lines_remaining.0 = self.hunk_lines_remaining.0.saturating_sub(1);
                 self.hunk_lines_remaining.1 = self.hunk_lines_remaining.1.saturating_sub(1);
@@ -166,6 +171,10 @@ impl StateMachine<'_> {
                 self.state.clone()
             }
             _ => {
+                if !self.line.starts_with('\\') {
+                    // Not a hunk line: the hunk is shorter than its header says.
+                    self.hunk_lines_remaining = (0, 0);
+                }
                 // The first character here could be e.g. '\' from '\ No newline at end of file'. This
                 // is not a hunk line, but the parser does not have a more accurate state corresponding
                 // to this.
@@ -235,7 +244,7 @@ fn new_line_state(
     new_line: &str,
     new_raw_line: &str,
     prev_state: &State,
-    allow_empty_context: bool,
+    empty_line_is_unchanged: bool,
     config: &Config,
 ) -> Option<State> {
     use DiffType::*;
@@ -282,14 +291,8 @@ fn new_line_state(
 
     // 2. Given the new diff state, and the new line, compute the new prefix.
     let (prefix_char, prefix, in_merge_conflict) = match diff_type.clone() {
-        Unified => (
-            new_line
-                .chars()
-                .next()
-                .or_else(|| allow_empty_context.then_some(' ')),
-            None,
-            None,
-        ),
+        Unified if empty_line_is_unchanged => (Some(' '), None, None),
+        Unified => (new_line.chars().next(), None, None),
         Combined(Number(n_parents), in_merge_conflict) => {
             // A hunk line's prefix is ASCII, so a line whose prefix would end inside a
             // multi-byte character is not a hunk line.
@@ -363,7 +366,9 @@ fn new_line_state(
 #[cfg(test)]
 mod tests {
     use crate::ansi::strip_ansi_codes;
-    use crate::tests::integration_test_utils::{make_config_from_args, run_delta, DeltaTest};
+    use crate::tests::integration_test_utils::{
+        make_config_from_args, run_delta, run_delta_with_diff_line_metadata, DeltaTest,
+    };
 
     const DIFF_WITH_MINUS_NO_NEWLINE_MARKER: &str = r#"diff --git i/test.json w/test.json
 index d89de76..34d7810 100644
@@ -507,7 +512,8 @@ index 3333333..4444444 100644
     #[test]
     fn test_empty_context_lines_match_space_context_lines() {
         for args in [
-            &["--line-numbers"][..],
+            &[][..],
+            &["--line-numbers"],
             &["--side-by-side"],
             &["--side-by-side=hunk"],
             &[
@@ -518,27 +524,14 @@ index 3333333..4444444 100644
             ],
         ] {
             let config = make_config_from_args(args);
-            assert_eq!(
-                run_delta(DIFF_WITH_EMPTY_CONTEXT_LINES, &config),
-                run_delta(DIFF_WITH_SPACE_CONTEXT_LINES, &config),
-                "args: {args:?}"
-            );
+            for run in [run_delta, run_delta_with_diff_line_metadata] {
+                assert_eq!(
+                    run(DIFF_WITH_EMPTY_CONTEXT_LINES, &config),
+                    run(DIFF_WITH_SPACE_CONTEXT_LINES, &config),
+                    "args: {args:?}"
+                );
+            }
         }
-
-        // Also check OSC 1717 diff line metadata records.
-        let run_with_osc1717 = |input: &str| {
-            let config = make_config_from_args(&[]);
-            let mut writer: Vec<u8> = Vec::new();
-            let mut sm = crate::delta::StateMachine::new(&mut writer, &config);
-            sm.painter.diff_line_metadata =
-                Some(crate::features::diff_line_metadata::DiffLineMetadata::v1_for_tests());
-            sm.consume(input.as_bytes()).unwrap();
-            String::from_utf8(writer).unwrap()
-        };
-        assert_eq!(
-            run_with_osc1717(DIFF_WITH_EMPTY_CONTEXT_LINES),
-            run_with_osc1717(DIFF_WITH_SPACE_CONTEXT_LINES),
-        );
     }
 
     #[test]
