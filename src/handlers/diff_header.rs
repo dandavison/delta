@@ -10,6 +10,7 @@ use crate::delta::{DiffType, Source, State, StateMachine};
 use crate::{features, utils};
 
 // https://git-scm.com/docs/git-config#Documentation/git-config.txt-diffmnemonicPrefix
+// "1/" and "2/" are the prefixes of git diff --no-index.
 const DIFF_PREFIXES: [&str; 8] = ["a/", "b/", "c/", "i/", "o/", "w/", "1/", "2/"];
 
 #[derive(Debug, PartialEq, Eq)]
