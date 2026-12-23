@@ -10,7 +10,6 @@ use crate::delta::{DiffType, Source, State, StateMachine};
 use crate::{features, utils};
 
 // https://git-scm.com/docs/git-config#Documentation/git-config.txt-diffmnemonicPrefix
-// "1/" and "2/" are the prefixes of git diff --no-index.
 const DIFF_PREFIXES: [&str; 8] = ["a/", "b/", "c/", "i/", "o/", "w/", "1/", "2/"];
 
 #[derive(Debug, PartialEq, Eq)]
@@ -939,31 +938,6 @@ index 0000000..323fae0
 "#;
 
     #[test]
-    fn test_diff_no_index_mnemonic_prefix() {
-        // `git -c diff.mnemonicPrefix=true diff --no-index d1/f.rs d2/f.rs`, which is also what
-        // `delta d1/f.rs d2/f.rs` runs with that setting in the user's git config.
-        let input = "\
-diff --git 1/d1/f.rs 2/d2/f.rs
-index 83021ca..e23128e 100644
---- 1/d1/f.rs
-+++ 2/d2/f.rs
-@@ -1,2 +1,2 @@
- fn a() {}
--fn b() {}
-+fn c() {}
-";
-        let path = utils::path::fake_delta_cwd_for_tests().join("d2/f.rs");
-        DeltaTest::with_args(&[
-            "--hyperlinks",
-            "--hyperlinks-file-link-format",
-            "file://{path}",
-        ])
-        .with_input(input)
-        .expect_contains("\nd1/f.rs ⟶   d2/f.rs\n")
-        .expect_raw_contains(&format!("\x1b]8;;file://{}\x1b\\", path.display()));
-    }
-
-    #[test]
     fn test_diff_header_ambiguous_3x_minus() {
         // check ansi output to ensure output is highlighted
         let result = DeltaTest::with_args(&[])
@@ -1409,6 +1383,45 @@ index 257cc56..0000000
         ])
         .with_input(input)
         .expect_raw_contains("removed: gone.txt");
+    }
+
+    #[test]
+    fn test_diff_no_index_mnemonic_prefix() {
+        let input = "\
+diff --git 1/d1/f.rs 2/d2/f.rs
+index 7898192..6178079 100644
+--- 1/d1/f.rs
++++ 2/d2/f.rs
+@@ -1 +1 @@
+-a
++b
+";
+        let cwd = utils::path::fake_delta_cwd_for_tests();
+        let path1 = cwd.join("d1").join("f.rs");
+        let path2 = cwd.join("d2").join("f.rs");
+        DeltaTest::with_args(&[
+            "--hyperlinks",
+            "--hyperlinks-file-link-format",
+            "file://{path}",
+        ])
+        .with_input(input)
+        .expect_raw_contains(&format!(
+            "\x1b]8;;file://{}\x1b\\d1/f.rs\x1b]8;;\x1b\\ ⟶   \x1b]8;;file://{}\x1b\\d2/f.rs\x1b]8;;\x1b\\",
+            path1.display(),
+            path2.display()
+        ));
+
+        // Standalone diff (not git) must keep 1/ and 2/ prefixes.
+        let standalone_input = "\
+--- 1/f.rs\t2026-01-01 00:00:00.000000000 +0000
++++ 2/f.rs\t2026-01-01 00:00:00.000000000 +0000
+@@ -1 +1 @@
+-a
++b
+";
+        DeltaTest::with_args(&[])
+            .with_input(standalone_input)
+            .expect_contains("1/f.rs ⟶   2/f.rs");
     }
 
     #[test]
