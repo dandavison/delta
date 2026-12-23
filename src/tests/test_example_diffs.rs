@@ -1321,7 +1321,7 @@ src/align.rs
         for (n, input_line) in input_lines.into_iter().enumerate() {
             // If config.line_numbers is enabled,
             // we should remove line_numbers decoration while checking.
-            let output_line = if config.line_numbers && n >= 11 {
+            let output_line = if config.line_numbers && n > 10 {
                 &output_lines[n][14..]
             } else {
                 output_lines[n]
@@ -2418,7 +2418,6 @@ src/align.rs:71: impl<'a> Alignment<'a> { │
         (blue)│(238)    (blue)│(231)Ce(normal)ll {               (blue) │(238)    (blue)│(231)Ce(normal)ll {
         (blue)│(238) 81 (blue)│(231)                    (blue)↵(blue) │(238) 78 (blue)│(231)                    (blue)↵(normal)
         (blue)│(238)    (blue)│(231)  (normal)  parent: left,    (blue) │(238)    (blue)│(231)  (normal)  parent: left,
-
         "###);
     }
 

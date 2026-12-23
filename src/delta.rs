@@ -122,8 +122,7 @@ pub struct StateMachine<'a> {
     // With --side-by-side=hunk, the layout of the hunk whose header has been read but not yet
     // emitted. See look_ahead_at_hunk.
     pub hunk_side_by_side: Option<bool>,
-    // The numbers of minus and plus side lines of the current unified diff hunk still to come,
-    // according to its header. See handle_hunk_line.
+    /// Remaining (minus, plus) lines in the current unified diff hunk, from its `@@` header.
     pub hunk_lines_remaining: (usize, usize),
 }
 

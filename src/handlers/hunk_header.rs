@@ -151,8 +151,7 @@ impl StateMachine<'_> {
                     self.minus_line_counter = AmbiguousDiffMinusCounter::count_from(minus_lines);
                 }
             }
-            // A combined diff hunk has no unified lengths, and an empty line in it is never
-            // taken as an unchanged line.
+
             self.hunk_lines_remaining = parsed_hunk_header.unified_hunk_lengths().unwrap_or((0, 0));
 
             self.state = HunkHeader(

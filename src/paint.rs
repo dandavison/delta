@@ -371,20 +371,11 @@ impl<'p> Painter<'p> {
         }
     }
 
-    /// Paint an unchanged line. `has_marker` is false for an empty line whose leading space was
-    /// stripped (see handle_hunk_line): no marker is put back for it with
-    /// --keep-plus-minus-markers, so that --color-only keeps the line as it is.
-    pub fn paint_zero_line(&mut self, line: &str, state: State, has_marker: bool) {
+    pub fn paint_zero_line(&mut self, line: &str, state: State, emit_prefix: bool) {
         let lines = &[(line.to_string(), state.clone())];
-        let mut syntax_style_sections =
+        let syntax_style_sections =
             get_syntax_style_sections_for_lines(lines, self.highlighter.as_mut(), self.config);
         let mut diff_style_sections = vec![vec![(self.config.zero_style, lines[0].0.as_str())]]; // TODO: compute style from state
-        let mut painted_prefix = painted_prefix(state.clone(), self.config);
-        if !has_marker && painted_prefix.take().is_some() && !self.side_by_side {
-            // With no sections, paint_lines puts no marker before the (empty) line.
-            syntax_style_sections = vec![vec![]];
-            diff_style_sections = vec![vec![]];
-        }
         Painter::update_diff_style_sections(
             lines,
             &mut diff_style_sections,
@@ -394,6 +385,9 @@ impl<'p> Painter<'p> {
             self.config,
         );
         if self.side_by_side {
+            let prefix = emit_prefix
+                .then(|| painted_prefix(state.clone(), self.config))
+                .flatten();
             // `lines[0].0` so the line has the '\n' already added (as in the +- case)
             side_by_side::paint_zero_lines_side_by_side(
                 &lines[0].0,
@@ -404,11 +398,11 @@ impl<'p> Painter<'p> {
                 &mut self.line_numbers_data.as_mut(),
                 &mut self.diff_line_metadata.as_mut(),
                 &state,
-                painted_prefix,
+                prefix,
                 BgShouldFill::With(BgFillMethod::Spaces),
             );
         } else {
-            Painter::paint_lines(
+            Painter::paint_lines_inner(
                 lines,
                 &syntax_style_sections,
                 diff_style_sections.as_slice(),
@@ -419,6 +413,7 @@ impl<'p> Painter<'p> {
                 &mut self.diff_line_metadata.as_mut(),
                 None,
                 BgShouldFill::default(),
+                emit_prefix,
             );
         }
     }
@@ -437,6 +432,35 @@ impl<'p> Painter<'p> {
         diff_line_metadata: &mut Option<&mut DiffLineMetadata>,
         empty_line_style: Option<Style>, // a style with background color to highlight an empty line
         background_color_extends_to_terminal_width: BgShouldFill,
+    ) {
+        Painter::paint_lines_inner(
+            lines,
+            syntax_style_sections,
+            diff_style_sections,
+            lines_have_homolog,
+            output_buffer,
+            config,
+            line_numbers_data,
+            diff_line_metadata,
+            empty_line_style,
+            background_color_extends_to_terminal_width,
+            true,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn paint_lines_inner<'a>(
+        lines: &'a [(String, State)],
+        syntax_style_sections: &[LineSections<'a, SyntectStyle>],
+        diff_style_sections: &[LineSections<'a, Style>],
+        lines_have_homolog: &[bool],
+        output_buffer: &mut String,
+        config: &config::Config,
+        line_numbers_data: &mut Option<&mut line_numbers::LineNumbersData>,
+        diff_line_metadata: &mut Option<&mut DiffLineMetadata>,
+        empty_line_style: Option<Style>,
+        background_color_extends_to_terminal_width: BgShouldFill,
+        emit_prefix: bool,
     ) {
         // There's some unfortunate hackery going on here for two reasons:
         //
@@ -457,7 +481,9 @@ impl<'p> Painter<'p> {
                 state,
                 line_numbers_data,
                 None,
-                painted_prefix(state.clone(), config),
+                emit_prefix
+                    .then(|| painted_prefix(state.clone(), config))
+                    .flatten(),
                 config,
             );
             let (bg_fill_mode, fill_style) =
@@ -871,9 +897,10 @@ pub fn prepare(line: &str, prefix_length: usize, config: &config::Config) -> Str
 // Remove initial -/+ characters, expand tabs as spaces, retaining ANSI sequences. Terminate with
 // newline character.
 pub fn prepare_raw_line(raw_line: &str, prefix_length: usize, config: &config::Config) -> String {
-    let mut line = tabs::expand(raw_line, &config.tab_cfg);
+    let expanded = tabs::expand(raw_line, &config.tab_cfg);
+    let mut line = ansi::ansi_preserving_slice(&expanded, prefix_length);
     line.push('\n');
-    ansi::ansi_preserving_slice(&line, prefix_length)
+    line
 }
 
 /// The line numbers data for painting unified lines. Side-by-side mode always has line numbers
