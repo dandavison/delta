@@ -1480,65 +1480,55 @@ index 257cc56..0000000
     }
 
     #[test]
-    fn test_renamed_file_with_absolute_paths() {
-        let input = "\
-diff --git a/tmp/dir-1/one.rs b/tmp/dir-2/two.rs
-similarity index 80%
-rename from /tmp/dir-1/one.rs
-rename to /tmp/dir-2/two.rs
-index 94053253..a82821df 100644
---- a/tmp/dir-1/one.rs
-+++ b/tmp/dir-2/two.rs
-@@ -1,3 +1,3 @@
- a
--b
-+c
- d
-";
-        let result = DeltaTest::with_args(&[]).with_input(input);
-        assert_snapshot!(result.output, @r"
-
-        renamed: /tmp/dir-1/one.rs ⟶   /tmp/dir-2/two.rs
-        ───────────────────────────────────────────
-
-        ───┐
-        1: │
-        ───┘
-        a
-        b
-        c
-        d
-        ");
-
-        // Custom prefixes (--src-prefix / --dst-prefix) and copy lines.
-        let copy_input = "\
-diff --git old/tmp/dir-1/one.rs new/tmp/dir-2/two.rs
-similarity index 80%
-copy from /tmp/dir-1/one.rs
-copy to /tmp/dir-2/two.rs
-index 94053253..a82821df 100644
---- old/tmp/dir-1/one.rs
-+++ new/tmp/dir-2/two.rs
-@@ -1,3 +1,3 @@
- a
--b
-+c
- d
-";
-        let result = DeltaTest::with_args(&[]).with_input(copy_input);
-        assert_snapshot!(result.output, @r"
-
-        copied: /tmp/dir-1/one.rs ⟶   /tmp/dir-2/two.rs
-        ───────────────────────────────────────────
-
-        ───┐
-        1: │
-        ───┘
-        a
-        b
-        c
-        d
-        ");
+    fn test_renamed_file_header_is_written_once() {
+        // The paths in the `---` and `+++` lines can differ from those in the rename lines.
+        for (rename_root, minus_root, plus_root) in [
+            ("", "a/", "b/"),
+            ("/tmp/", "a/tmp/", "b/tmp/"), // git diff /tmp/dir-1 /tmp/dir-2
+            ("/tmp/", "tmp/", "tmp/"),     // with diff.noprefix
+            ("/tmp/", "1/tmp/", "2/tmp/"), // with diff.mnemonicPrefix
+            ("/tmp/", "old/tmp/", "new/tmp/"), // with --src-prefix and --dst-prefix
+        ] {
+            for (operation, label) in [("rename", "renamed"), ("copy", "copied")] {
+                let input = format!(
+                    "\
+diff --git {minus_root}dir-1/one.rs {plus_root}dir-2/two.rs
+similarity index 96%
+{operation} from {rename_root}dir-1/one.rs
+{operation} to {rename_root}dir-2/two.rs
+index 0b4d47c..7c07815 100644
+--- {minus_root}dir-1/one.rs
++++ {plus_root}dir-2/two.rs
+@@ -1 +1,2 @@
+ fn one() {{}}
++fn two() {{}}
+diff --git a/other.rs b/other.rs
+index 0b4d47c..7c07815 100644
+--- a/other.rs
++++ b/other.rs
+@@ -1 +1,2 @@
+ fn one() {{}}
++fn two() {{}}
+"
+                );
+                let output = DeltaTest::with_args(&["--hunk-header-style", "file"])
+                    .with_input(&input)
+                    .output;
+                let file_lines: Vec<_> = output.lines().filter(|l| l.contains(".rs")).collect();
+                let minus_file = format!("{rename_root}dir-1/one.rs");
+                let plus_file = format!("{rename_root}dir-2/two.rs");
+                assert_eq!(
+                    file_lines,
+                    [
+                        format!("{label}: {minus_file} ⟶   {plus_file}"),
+                        format!("{plus_file}: │"),
+                        "other.rs".to_string(),
+                        "other.rs: │".to_string(),
+                    ],
+                    "{input}"
+                );
+            }
+        }
     }
 
     #[test]
