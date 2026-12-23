@@ -10,7 +10,8 @@ use crate::delta::{DiffType, Source, State, StateMachine};
 use crate::{features, utils};
 
 // https://git-scm.com/docs/git-config#Documentation/git-config.txt-diffmnemonicPrefix
-const DIFF_PREFIXES: [&str; 6] = ["a/", "b/", "c/", "i/", "o/", "w/"];
+// "1/" and "2/" are the prefixes of git diff --no-index.
+const DIFF_PREFIXES: [&str; 8] = ["a/", "b/", "c/", "i/", "o/", "w/", "1/", "2/"];
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum FileEvent {
@@ -791,6 +792,10 @@ mod tests {
             get_repeated_file_path_from_diff_line(r#"diff --git "a/quoted" "b/quoted""#),
             Some("quoted".to_string())
         );
+        assert_eq!(
+            get_repeated_file_path_from_diff_line("diff --git 1/src/main.rs 2/src/main.rs"),
+            Some("src/main.rs".to_string())
+        );
     }
 
     #[test]
@@ -932,6 +937,31 @@ index 0000000..323fae0
  print("")
 --- End
 "#;
+
+    #[test]
+    fn test_diff_no_index_mnemonic_prefix() {
+        // `git -c diff.mnemonicPrefix=true diff --no-index d1/f.rs d2/f.rs`, which is also what
+        // `delta d1/f.rs d2/f.rs` runs with that setting in the user's git config.
+        let input = "\
+diff --git 1/d1/f.rs 2/d2/f.rs
+index 83021ca..e23128e 100644
+--- 1/d1/f.rs
++++ 2/d2/f.rs
+@@ -1,2 +1,2 @@
+ fn a() {}
+-fn b() {}
++fn c() {}
+";
+        let path = utils::path::fake_delta_cwd_for_tests().join("d2/f.rs");
+        DeltaTest::with_args(&[
+            "--hyperlinks",
+            "--hyperlinks-file-link-format",
+            "file://{path}",
+        ])
+        .with_input(input)
+        .expect_contains("\nd1/f.rs ⟶   d2/f.rs\n")
+        .expect_raw_contains(&format!("\x1b]8;;file://{}\x1b\\", path.display()));
+    }
 
     #[test]
     fn test_diff_header_ambiguous_3x_minus() {
