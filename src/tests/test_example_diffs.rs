@@ -2153,6 +2153,88 @@ src/align.rs:71: impl<'a> Alignment<'a> { │
     }
 
     #[test]
+    fn test_indentation_is_not_underlined_or_struck_through() {
+        for (diff, args, line_number, indentation, text) in [
+            // Unpaired lines
+            (
+                DIFF_WITH_INDENTED_LINES,
+                ["--plus-style", "red blue ul"],
+                9,
+                "    ",
+                "added();",
+            ),
+            (
+                DIFF_WITH_REMOVED_INDENTED_LINE,
+                ["--minus-style", "red blue strike"],
+                8,
+                "    ",
+                "removed();",
+            ),
+            (
+                DIFF_WITH_INDENTED_LINES,
+                ["--zero-style", "red blue ul strike"],
+                8,
+                "    ",
+                "context();",
+            ),
+            // The unchanged part of paired lines
+            (
+                DIFF_WITH_INDENTED_LINES,
+                ["--minus-non-emph-style", "red blue strike"],
+                11,
+                "    ",
+                "call(",
+            ),
+            (
+                DIFF_WITH_INDENTED_LINES,
+                ["--plus-non-emph-style", "red blue ul"],
+                12,
+                "    ",
+                "call(",
+            ),
+        ] {
+            let config = integration_test_utils::make_config_from_args(&args);
+            let output = integration_test_utils::run_delta(diff, &config);
+            let line = output.lines().nth(line_number).unwrap();
+            let text_style = style::Style::from_str(args[1], None, None, true, None);
+            let indentation_style = style::Style::from_str("red blue", None, None, true, None);
+            let expected = format!(
+                "{}",
+                ansi_term::ANSIStrings(&[
+                    indentation_style.paint(indentation),
+                    text_style.paint(text)
+                ])
+            );
+            let expected = expected.trim_end_matches(ansi::ANSI_SGR_RESET);
+            assert!(
+                line.starts_with(expected),
+                "{:?}: {:?} does not start with {:?}",
+                args,
+                line,
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn test_changed_indentation_is_underlined() {
+        let args = ["--plus-emph-style", "red ul"];
+        let config = integration_test_utils::make_config_from_args(&args);
+        let output = integration_test_utils::run_delta(DIFF_WITH_CHANGED_INDENTATION, &config);
+        ansi_test_utils::assert_line_contain_substring_style(
+            &output, 9, "", "    ", args[1], &config,
+        );
+    }
+
+    #[test]
+    fn test_removed_whitespace_only_line_is_struck_through() {
+        let args = ["--minus-style", "red strike"];
+        let config = integration_test_utils::make_config_from_args(&args);
+        let output = integration_test_utils::run_delta(DIFF_WITH_REMOVED_INDENTED_LINE, &config);
+        ansi_test_utils::assert_line_has_style(&output, 9, "    ", args[1], &config);
+    }
+
+    #[test]
     fn test_color_only_mode() {
         let config = integration_test_utils::make_config_from_args(&["--color-only"]);
         let output = integration_test_utils::run_delta(GIT_DIFF_SINGLE_HUNK, &config);
@@ -3417,6 +3499,39 @@ index 0ec702f..8c75341 100644
 +  foo0 
 +  foo1   
 +  bAr  
+";
+
+    const DIFF_WITH_INDENTED_LINES: &str = r"
+diff --git a/a b/a
+index 0ec702f..8c75341 100644
+--- a/a
++++ b/a
+@@ -1,3 +1,4 @@
+     context();
++    added();
+     context();
+-    call(one, two, three);
++    call(one, two, four);
+";
+
+    const DIFF_WITH_REMOVED_INDENTED_LINE: &str = r"
+diff --git a/a b/a
+index 0ec702f..8c75341 100644
+--- a/a
++++ b/a
+@@ -1,2 +0,0 @@
+-    removed();
+-    
+";
+
+    const DIFF_WITH_CHANGED_INDENTATION: &str = r"
+diff --git a/a b/a
+index 0ec702f..8c75341 100644
+--- a/a
++++ b/a
+@@ -1 +1 @@
+-call();
++    call();
 ";
 
     const DIFF_WITH_TWO_ADDED_LINES: &str = r#"
