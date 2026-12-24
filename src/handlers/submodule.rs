@@ -1,7 +1,9 @@
 use lazy_static::lazy_static;
 use regex::Regex;
 
+use crate::config::HunkHeaderIncludeFilePath;
 use crate::delta::{State, StateMachine};
+use crate::paint;
 
 impl StateMachine<'_> {
     #[inline]
@@ -87,7 +89,31 @@ impl StateMachine<'_> {
                     .diff_line_metadata
                     .as_ref()
                     .map_or(String::new(), |md| md.osc_for_hunk_header());
-                writeln!(self.painter.writer, "{osc}{range}{dirty}")?;
+                let path = if self.config.file_style.is_omitted
+                    && !self.config.hunk_header_style.is_omitted
+                    && matches!(
+                        self.config.hunk_header_style_include_file_path,
+                        HunkHeaderIncludeFilePath::Yes
+                    ) {
+                    let file = if self.plus_file == "/dev/null" {
+                        &self.minus_file
+                    } else {
+                        &self.plus_file
+                    };
+                    paint::paint_file_path_with_line_number(
+                        None,
+                        file,
+                        false,
+                        ":",
+                        true,
+                        Some(self.config.hunk_header_file_style),
+                        None,
+                        self.config,
+                    ) + " "
+                } else {
+                    String::new()
+                };
+                writeln!(self.painter.writer, "{osc}{path}{range}{dirty}")?;
             }
         }
         Ok(true)
