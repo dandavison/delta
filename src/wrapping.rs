@@ -200,21 +200,21 @@ where
             break Stop::LineLimit;
         }
 
-        let (style, text, graphemes) = stack
-            .pop()
-            .map(|(style, text)| {
-                (
-                    style,
-                    text,
-                    text.graphemes(true)
-                        .map(|item| (item.len(), item.width()))
-                        .collect::<Vec<_>>(),
-                )
-            })
-            .unwrap();
+        let (style, text) = stack.pop().unwrap();
 
-        let graphemes_width: usize = graphemes.iter().map(|(_, w)| w).sum();
-        let new_len = curr_line.len + graphemes_width;
+        // Measure `text` only until it no longer fits. Everything after that point is pushed back
+        // onto the stack below, so measuring all of it for every wrapped line would take time
+        // quadratic in the length of the input line.
+        let mut graphemes = Vec::new();
+        let mut new_len = curr_line.len;
+        for item in text.graphemes(true) {
+            let item_width = item.width();
+            graphemes.push((item.len(), item_width));
+            new_len += item_width;
+            if new_len > line_width {
+                break;
+            }
+        }
 
         #[allow(clippy::comparison_chain)]
         let must_split = if new_len < line_width {
@@ -245,8 +245,8 @@ where
         // Text must be split, one part (or just `wrap_symbol`) is added to the
         // current line, the other is pushed onto the stack.
         if must_split {
-            let mut width_left = graphemes_width
-                .saturating_sub(new_len - line_width)
+            let mut width_left = line_width
+                .saturating_sub(curr_line.len)
                 .saturating_sub(wrap_config.left_symbol.width());
 
             // The length does not matter anymore and `curr_line` will be reset
@@ -652,6 +652,7 @@ pub fn wrap_zero_block<'c: 'a, 'a>(
 mod tests {
     use lazy_static::lazy_static;
     use syntect::highlighting::Style as SyntectStyle;
+    use unicode_width::UnicodeWidthStr;
 
     use super::wrap_line;
     use super::WrapConfig;
@@ -971,6 +972,33 @@ mod tests {
                 vec![(*S1, "ghij")]
             ]
         );
+    }
+
+    #[test]
+    fn test_wrap_line_unlimited_keeps_all_text() {
+        const WIDTH: usize = 7;
+        let cfg = mk_wrap_cfg(&WrapConfig {
+            max_lines: 0,
+            ..TEST_WRAP_CFG.clone()
+        });
+
+        // Zero-width, combining and double-width characters end up on both sides of the wraps.
+        let text = "abc\u{200b}de\u{301}バーfg \u{308}".repeat(50);
+        let line = vec![(*S1, text.as_str()), (*S2, text.as_str()), (*S1, "\n")];
+        let lines = wrap_test(&cfg, line, WIDTH);
+
+        let mut unwrapped = String::new();
+        let (last, wrapped) = lines.split_last().unwrap();
+        for sections in wrapped {
+            let (symbol, sections) = sections.split_last().unwrap();
+            assert_eq!(symbol, &(*SD, W));
+            let row: String = sections.iter().map(|(_, s)| *s).collect();
+            // A double-width character that does not fit leaves a gap of one column.
+            assert!((WIDTH - 2..WIDTH).contains(&row.width()), "{:?}", row);
+            unwrapped.push_str(&row);
+        }
+        unwrapped.extend(last.iter().map(|(_, s)| *s));
+        assert_eq!(unwrapped, format!("{text}{text}\n"));
     }
 
     const HUNK_ZERO_DIFF: &str = "\
