@@ -737,6 +737,7 @@ impl<'p> Painter<'p> {
     ///    are going to be preserved in the output, then replace delta's
     ///    computed diff styles with these styles from the raw line. (This is
     ///    how support for git's --color-moved is implemented.)
+    /// 4. Unchanged indentation is not underlined or struck through.
     fn update_diff_style_sections<'a>(
         lines: &'a [(String, State)],
         diff_style_sections: &mut Vec<LineSections<'a, Style>>,
@@ -790,6 +791,34 @@ impl<'p> Painter<'p> {
                     }
                 }
             }
+            remove_underline_and_strikethrough_from_indentation(style_sections);
+        }
+    }
+}
+
+/// Emph sections keep their style, since it may be all that shows a change of indentation. So do
+/// lines containing only whitespace, which have no indented text.
+fn remove_underline_and_strikethrough_from_indentation(style_sections: &mut LineSections<Style>) {
+    // The section containing the first non-whitespace character
+    let Some(i) = style_sections
+        .iter()
+        .position(|(_, s)| !s.trim().is_empty())
+    else {
+        return;
+    };
+    let (style, s) = style_sections[i];
+    let (indentation, text) = s.split_at(s.len() - s.trim_start().len());
+    let has_line = style.ansi_term_style.is_underline || style.ansi_term_style.is_strikethrough;
+    let mut n_indentation_sections = i;
+    if has_line && !indentation.is_empty() {
+        style_sections[i].1 = indentation;
+        style_sections.insert(i + 1, (style, text));
+        n_indentation_sections += 1;
+    }
+    for (style, _) in &mut style_sections[..n_indentation_sections] {
+        if !style.is_emph {
+            style.ansi_term_style.is_underline = false;
+            style.ansi_term_style.is_strikethrough = false;
         }
     }
 }
