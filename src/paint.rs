@@ -1189,7 +1189,7 @@ fn style_sections_contain_more_than_one_style(sections: &[(Style, &str)]) -> boo
 mod superimpose_style_sections {
     use std::borrow::Cow;
 
-    use syntect::highlighting::Style as SyntectStyle;
+    use syntect::highlighting::{FontStyle, Style as SyntectStyle};
 
     use crate::style::Style;
     use crate::utils::bat::terminal::to_ansi_color;
@@ -1202,9 +1202,15 @@ mod superimpose_style_sections {
         null_syntect_style: SyntectStyle,
     ) -> Style {
         if style.is_syntax_highlighted && syntect_style != null_syntect_style {
+            // Like bat, take bold and underline from the syntax theme as well as the
+            // foreground color (but not italic, which bat only uses when asked to).
+            let font_style = syntect_style.font_style;
             Style {
                 ansi_term_style: ansi_term::Style {
                     foreground: to_ansi_color(syntect_style.foreground, true_color),
+                    is_bold: style.ansi_term_style.is_bold || font_style.contains(FontStyle::BOLD),
+                    is_underline: style.ansi_term_style.is_underline
+                        || font_style.contains(FontStyle::UNDERLINE),
                     ..style.ansi_term_style
                 },
                 ..style
@@ -1405,6 +1411,7 @@ mod superimpose_style_sections {
                 ansi_term_style: ansi_term::Style {
                     foreground: to_ansi_color(SyntectColor::BLACK, true),
                     background: Some(Color::White),
+                    is_bold: true,
                     is_underline: true,
                     ..ansi_term::Style::new()
                 },
@@ -1466,6 +1473,36 @@ mod superimpose_style_sections {
                     (*NON_SYNTAX_HIGHLIGHTED_STYLE, Cow::Borrowed("ー")),
                 ]
             );
+        }
+
+        #[test]
+        fn test_superimpose_style_sections_uses_syntax_theme_font_style() {
+            let syntax_style = SyntectStyle {
+                foreground: SyntectColor::BLACK,
+                background: SyntectColor::BLACK,
+                font_style: SyntectFontStyle::BOLD
+                    | SyntectFontStyle::UNDERLINE
+                    | SyntectFontStyle::ITALIC,
+            };
+            let plain_syntax_style = Style {
+                ansi_term_style: ansi_term::Style::new(),
+                ..*SYNTAX_HIGHLIGHTED_STYLE
+            };
+            let superimposed = superimpose_style_sections(
+                &[(syntax_style, "ab")],
+                &[(plain_syntax_style, "ab")],
+                true,
+                SyntectStyle::default(),
+            );
+            let ansi_term_style = superimposed[0].0.ansi_term_style;
+            assert_eq!(
+                ansi_term_style.foreground,
+                to_ansi_color(SyntectColor::BLACK, true)
+            );
+            assert!(ansi_term_style.is_bold);
+            assert!(ansi_term_style.is_underline);
+            // As in bat, italic from the syntax theme is not used.
+            assert!(!ansi_term_style.is_italic);
         }
 
         #[test]
