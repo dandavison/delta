@@ -14,6 +14,9 @@ pub struct AnsiElementIterator<'a> {
     // This is never Element::Text.
     element: Option<Element>,
 
+    // Byte offset of the end of `element`.
+    element_end: usize,
+
     // Number of text bytes seen since the last element was emitted.
     text_length: usize,
 
@@ -67,6 +70,7 @@ impl<'a> AnsiElementIterator<'a> {
             machine: anstyle_parse::Parser::<anstyle_parse::DefaultCharAccumulator>::new(),
             bytes: s.bytes(),
             element: None,
+            element_end: 0,
             text_length: 0,
             start: 0,
             pos: 0,
@@ -80,8 +84,27 @@ impl<'a> AnsiElementIterator<'a> {
         };
         self.machine.advance(&mut performer, byte);
         self.element = performer.element;
-        self.text_length += performer.text_length;
         self.pos += 1;
+
+        if self.element.is_some() {
+            // The C1 control byte 0x9c ends some sequences, but in UTF-8 it can also be part of a
+            // character. Do not end the element inside that character.
+            while matches!(self.bytes.clone().next(), Some(0x80..=0xbf)) {
+                self.bytes.next();
+                self.pos += 1;
+            }
+            self.element_end = self.pos;
+        } else if performer.text_length > 0 {
+            // The parser drops some malformed sequences, e.g. "\x1b[1<m", without calling the
+            // performer. Then there are unaccounted bytes before this text: they are the sequence.
+            let text_start = self.pos - performer.text_length;
+            if self.start + self.text_length < text_start {
+                self.element = Some(Element::Esc(0, 0));
+                self.element_end = text_start;
+                return;
+            }
+        }
+        self.text_length += performer.text_length;
     }
 }
 
@@ -109,9 +132,10 @@ impl Iterator for AnsiElementIterator<'_> {
                 return Some(Element::Text(start, self.start));
             }
 
-            let start = self.start;
-            self.start = self.pos;
-            element.set_range(start, self.pos);
+            element.set_range(self.start, self.element_end);
+            self.start = self.element_end;
+            // Text that was parsed before it was clear that the element had ended.
+            self.text_length = self.pos - self.element_end;
 
             return Some(element);
         }
@@ -517,5 +541,22 @@ mod tests {
             strip_ansi_codes("a\x1b\u{fffd}\x00\x00"),
             "a\x1b\u{fffd}\x00\x00"
         );
+    }
+
+    #[test]
+    fn test_iterator_malformed_escape_sequence_before_multibyte_character() {
+        use crate::ansi::strip_ansi_codes;
+
+        // The parser drops these sequences without reporting them.
+        assert_eq!(
+            strip_ansi_codes("a\x1b[1<m\u{fffd}b\x1b[0mc"),
+            "a\u{fffd}bc"
+        );
+        assert_eq!(strip_ansi_codes("\x1b[ 1m\u{fffd}\x1b[31mb"), "\u{fffd}b");
+        // "✓" is e2 9c 93, and 9c ends a device control string.
+        assert_eq!(strip_ansi_codes("a\x1bPq✓b\x1b[0mc"), "abc");
+        assert_eq!(strip_ansi_codes("a\x1bX✓é\x1b[0mc"), "aéc");
+        // From a gzip-compressed file that git shows as text.
+        assert_eq!(strip_ansi_codes("\x1bX\u{b72d}\u{fffd}\x1bS"), "\u{fffd}");
     }
 }
