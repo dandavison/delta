@@ -103,6 +103,7 @@ fn resolve_style_references(
                 None => {
                     let style = parse_as_reference_to_git_config(node, opt);
                     resolved_styles.extend(visited.iter().map(|node| (node.to_string(), style)));
+                    break;
                 }
             }
         }
@@ -707,5 +708,35 @@ mod tests {
             resolve_style_references(edges).keys().next().unwrap(),
             "__cycle__"
         );
+    }
+
+    #[test]
+    fn test_resolve_style_references_to_git_config() {
+        let git_config_contents = b"
+[delta]
+    my-red-style = red
+";
+        let git_config_path = "delta__test_resolve_style_references_to_git_config.gitconfig";
+        let opt = integration_test_utils::make_options_from_args_and_git_config(
+            &[],
+            Some(git_config_contents),
+            Some(git_config_path),
+        );
+
+        let edges: HashMap<&str, StyleReference> =
+            [("a", StyleReference::Reference("my-red-style".to_string()))]
+                .iter()
+                .map(|(a, b)| (*a, b.clone()))
+                .collect();
+
+        let style = Style::from_git_str("red");
+        let expected = [("a", style), ("my-red-style", style)]
+            .iter()
+            .map(|(a, b)| (a.to_string(), *b))
+            .collect();
+
+        let resolved = super::resolve_style_references(edges, &opt);
+        std::fs::remove_file(git_config_path).unwrap();
+        assert_eq!(resolved, expected);
     }
 }
