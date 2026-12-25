@@ -33,8 +33,10 @@ Options:
           Format string for git blame commit metadata.
 
           Available placeholders are "{timestamp}", "{author}", "{initials}",
-          and "{commit}". "{initials}" is the first character of each word in
-          the author name, e.g. "JD" for "John Doe".
+          "{commit}", and "{file}". "{initials}" is the first character of
+          each word in the author name, e.g. "JD" for "John Doe". "{file}" is
+          the file that the line comes from, if git blame shows it, e.g. with
+          -C or -f.
 
           [default: "{timestamp:<15} {author:<15.14} {commit:<8}"]
 
