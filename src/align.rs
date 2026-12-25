@@ -78,10 +78,12 @@ impl AlignWorkspace {
         max_cells: usize,
     ) -> &[(Operation, usize)] {
         if table_fits(x.len(), y.len(), max_cells) {
-            self.coalesced_operations_for(x, y)
+            self.coalesced_operations_for(x, y);
         } else {
-            self.coalesced_operations_between_common_ends(x, y, sentinel, max_cells)
+            self.coalesced_operations_between_common_ends(x, y, sentinel, max_cells);
         }
+        align_moved_spans(&mut self.rle_buf, x, y);
+        &self.rle_buf
     }
 
     fn coalesced_operations_between_common_ends<T: PartialEq + Copy>(
@@ -256,6 +258,135 @@ impl AlignWorkspace {
         }
 
         self.prev_cost[x.len()] as usize
+    }
+}
+
+fn find_left_shift<T: PartialEq>(
+    seq: &[T],
+    pos: usize,
+    len: usize,
+    target: &[T],
+    max_k: usize,
+) -> Option<usize> {
+    (1..=max_k.min(len - 1)).find(|&k| {
+        seq[pos - k..pos] == seq[pos + len - k..pos + len] && seq[pos - k..pos + len - k] == *target
+    })
+}
+
+fn find_right_shift<T: PartialEq>(
+    seq: &[T],
+    pos: usize,
+    len: usize,
+    target: &[T],
+    max_k: usize,
+) -> Option<usize> {
+    (1..=max_k.min(len - 1)).find(|&k| {
+        seq[pos..pos + k] == seq[pos + len..pos + len + k] && seq[pos + k..pos + len + k] == *target
+    })
+}
+
+/// When a deletion and insertion of equal length are separated by unchanged tokens (a moved span)
+/// and differ only by a cyclic shift over an adjacent unchanged delimiter (e.g. `-\` vs `\-` in
+/// `[\-\w]` -> `[\w\-]`), slide one of the edits by an equal-cost shift so both sides highlight
+/// the same token sequence.
+fn align_moved_spans<T: PartialEq>(ops: &mut Vec<(Operation, usize)>, x: &[T], y: &[T]) {
+    let mut xi = 0usize;
+    let mut yi = 0usize;
+    let mut i = 0usize;
+
+    while i + 2 < ops.len() {
+        let (op_a, d) = ops[i];
+        let (op_m, len_m) = ops[i + 1];
+        let (op_b, len_b) = ops[i + 2];
+
+        let is_move_pair = op_m == NoOp
+            && d == len_b
+            && d >= 2
+            && matches!((op_a, op_b), (Deletion, Insertion) | (Insertion, Deletion));
+
+        if is_move_pair {
+            let (seq_a, pos_a, seq_b, pos_b) = if op_a == Deletion {
+                (x, xi, y, yi + len_m)
+            } else {
+                (y, yi, x, xi + len_m)
+            };
+
+            let slice_a = &seq_a[pos_a..pos_a + d];
+            let slice_b = &seq_b[pos_b..pos_b + d];
+            if slice_a != slice_b {
+                let prev_noop = (i > 0 && ops[i - 1].0 == NoOp).then(|| ops[i - 1].1);
+                let next_noop = (i + 3 < ops.len() && ops[i + 3].0 == NoOp).then(|| ops[i + 3].1);
+                let prev_limit = prev_noop.map(|n| {
+                    if i >= 2 && ops[i - 2].0 == op_a {
+                        n.saturating_sub(1)
+                    } else {
+                        n
+                    }
+                });
+                let next_limit = next_noop.map(|n| {
+                    if i + 4 < ops.len() && ops[i + 4].0 == op_b {
+                        n.saturating_sub(1)
+                    } else {
+                        n
+                    }
+                });
+
+                if let Some(k) =
+                    prev_limit.and_then(|lim| find_left_shift(seq_a, pos_a, d, slice_b, lim))
+                {
+                    ops[i - 1].1 -= k;
+                    ops[i + 1].1 += k;
+                    xi -= k;
+                    yi -= k;
+                } else if let Some(k) =
+                    next_limit.and_then(|lim| find_right_shift(seq_b, pos_b, d, slice_a, lim))
+                {
+                    ops[i + 1].1 += k;
+                    ops[i + 3].1 -= k;
+                } else if let Some(k) = prev_noop
+                    .filter(|_| len_m > 1)
+                    .and_then(|_| find_right_shift(seq_a, pos_a, d, slice_b, len_m - 1))
+                {
+                    ops[i - 1].1 += k;
+                    ops[i + 1].1 -= k;
+                    xi += k;
+                    yi += k;
+                } else if let Some(k) = next_noop
+                    .filter(|_| len_m > 1)
+                    .and_then(|_| find_left_shift(seq_b, pos_b, d, slice_a, len_m - 1))
+                {
+                    ops[i + 1].1 -= k;
+                    ops[i + 3].1 += k;
+                }
+            }
+        }
+
+        match ops[i] {
+            (NoOp, n) => {
+                xi += n;
+                yi += n;
+            }
+            (Deletion, n) => xi += n,
+            (Insertion, n) => yi += n,
+        }
+        i += 1;
+    }
+
+    if ops.iter().any(|&(_, n)| n == 0) {
+        let mut write = 0;
+        for read in 0..ops.len() {
+            let (op, n) = ops[read];
+            if n == 0 {
+                continue;
+            }
+            if write > 0 && ops[write - 1].0 == op {
+                ops[write - 1].1 += n;
+            } else {
+                ops[write] = (op, n);
+                write += 1;
+            }
+        }
+        ops.truncate(write);
     }
 }
 
@@ -674,6 +805,37 @@ mod tests {
         pub fn levenshtein_distance(&self) -> usize {
             self.last_cost
         }
+    }
+
+    #[test]
+    fn test_align_moved_spans() {
+        // Moved escape with common prefix delimiter (slides Deletion left).
+        assert_eq!(
+            coalesced_operations(
+                &["", "[", "\\", "-", "\\", "w", "]"],
+                &["", "[", "\\", "w", "\\", "-", "]"],
+                MAX_TABLE_CELLS,
+            ),
+            vec![
+                (NoOp, 2),
+                (Deletion, 2),
+                (NoOp, 2),
+                (Insertion, 2),
+                (NoOp, 1)
+            ]
+        );
+
+        // No leading sentinel: ops[0] shrinks to 0 and is dropped.
+        let mut ws = AlignWorkspace::new();
+        assert_eq!(
+            ws.coalesced_operations_bounded(
+                &["\\", "-", "\\", "w"],
+                &["\\", "w", "\\", "-"],
+                "",
+                MAX_TABLE_CELLS,
+            ),
+            &[(Deletion, 2), (NoOp, 2), (Insertion, 2)]
+        );
     }
 
     #[test]

@@ -1280,6 +1280,98 @@ mod tests {
     }
 
     #[test]
+    fn test_infer_edits_moved_escape_in_regex_class() {
+        assert_paired_edits(
+            vec![r"    if not string match --regex --quiet '^\w[\-\w]*$' -- $short"],
+            vec![r"    if not string match --regex --quiet '^\w[\w\-]*$' -- $short"],
+            (
+                vec![vec![
+                    (MinusNoop, r"    if not string match --regex --quiet '^\w["),
+                    (Deletion, r"\-"),
+                    (MinusNoop, r"\w"),
+                    (MinusNoop, r"]*$' -- $short"),
+                ]],
+                vec![vec![
+                    (PlusNoop, r"    if not string match --regex --quiet '^\w["),
+                    (PlusNoop, r"\w"),
+                    (Insertion, r"\-"),
+                    (PlusNoop, r"]*$' -- $short"),
+                ]],
+            ),
+        );
+    }
+
+    #[test]
+    fn test_infer_edits_moved_escape_reversed() {
+        assert_paired_edits(
+            vec![r"    if not string match --regex --quiet '^\w[\w\-]*$' -- $short"],
+            vec![r"    if not string match --regex --quiet '^\w[\-\w]*$' -- $short"],
+            (
+                vec![vec![
+                    (MinusNoop, r"    if not string match --regex --quiet '^\w["),
+                    (Deletion, r"\w"),
+                    (MinusNoop, r"\-"),
+                    (MinusNoop, r"]*$' -- $short"),
+                ]],
+                vec![vec![
+                    (PlusNoop, r"    if not string match --regex --quiet '^\w["),
+                    (PlusNoop, r"\-"),
+                    (Insertion, r"\w"),
+                    (PlusNoop, r"]*$' -- $short"),
+                ]],
+            ),
+        );
+    }
+
+    #[test]
+    fn test_infer_edits_two_moved_escapes_on_same_line() {
+        assert_paired_edits(
+            vec![r"[\-\w][\+\d]"],
+            vec![r"[\w\-][\d\+]"],
+            (
+                vec![vec![
+                    (MinusNoop, "["),
+                    (Deletion, r"\-"),
+                    (MinusNoop, r"\w"),
+                    (MinusNoop, "]["),
+                    (Deletion, r"\+"),
+                    (MinusNoop, r"\d"),
+                    (MinusNoop, "]"),
+                ]],
+                vec![vec![
+                    (PlusNoop, "["),
+                    (PlusNoop, r"\w"),
+                    (Insertion, r"\-"),
+                    (PlusNoop, "]["),
+                    (PlusNoop, r"\d"),
+                    (Insertion, r"\+"),
+                    (PlusNoop, "]"),
+                ]],
+            ),
+        );
+    }
+
+    #[test]
+    fn test_infer_edits_moved_delimited_item() {
+        assert_paired_edits(
+            vec!["foo.bar.baz"],
+            vec!["foo.baz.bar"],
+            (
+                vec![vec![
+                    (MinusNoop, "foo"),
+                    (Deletion, ".bar"),
+                    (MinusNoop, ".baz"),
+                ]],
+                vec![vec![
+                    (PlusNoop, "foo"),
+                    (PlusNoop, ".baz"),
+                    (Insertion, ".bar"),
+                ]],
+            ),
+        );
+    }
+
+    #[test]
     fn test_push_graphemes_matches_unicode_segmentation() {
         let cases = [
             "",
