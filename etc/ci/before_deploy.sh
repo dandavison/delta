@@ -108,6 +108,11 @@ make_deb() {
     depends="$(dpkg-shlibdeps $library_dir -O "$tempdir/usr/bin/$PROJECT_NAME" 2> /dev/null | sed 's/^shlibs:Depends=//')"
     rm -rf "./debian"
 
+    # shell completions
+    install -Dm644 etc/completion/completion.bash "$tempdir/usr/share/bash-completion/completions/$PROJECT_NAME"
+    install -Dm644 etc/completion/completion.fish "$tempdir/usr/share/fish/vendor_completions.d/$PROJECT_NAME.fish"
+    install -Dm644 etc/completion/completion.zsh "$tempdir/usr/share/zsh/vendor-completions/_$PROJECT_NAME"
+
     # readme and license
     install -Dm644 README.md "$tempdir/usr/share/doc/$dpkgname/README.md"
     cat > "$tempdir/usr/share/doc/$dpkgname/copyright" <<EOF
