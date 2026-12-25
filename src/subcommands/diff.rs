@@ -7,8 +7,12 @@ use crate::utils::git::retrieve_git_version;
 
 use crate::subcommands::{SubCmdKind, SubCommand};
 
+/// Git's xdiff refuses to diff files larger than `MAX_XDIFF_SIZE` (`1024 * 1024 * 1023`, i.e.,
+/// 1 GiB - 1 MiB); see `xdiff-interface.h` and `xdi_diff()` in `xdiff-interface.c`.
+const MAX_GIT_XDIFF_SIZE: u64 = 1024 * 1024 * 1023;
+
 /// Build `git diff` command for the files provided on the command line. Fall back to
-/// `diff` if the supplied "files" use process substitution.
+/// `diff` if the supplied "files" use process substitution or exceed git's xdiff size limit.
 pub fn build_diff_cmd(
     minus_file: &Path,
     plus_file: &Path,
@@ -38,12 +42,16 @@ pub fn build_diff_cmd(
     let resolved_plus = resolve_symlink(plus_file, config)?;
 
     // https://stackoverflow.com/questions/22706714/why-does-git-diff-not-work-with-process-substitution
-    // git <2.42 does not support process substitution
+    // git <2.42 does not support process substitution.
+    // git's xdiff also refuses files larger than MAX_GIT_XDIFF_SIZE (1 GiB - 1 MiB).
+    let exceeds_git_xdiff_limit =
+        exceeds_git_xdiff_size(&resolved_minus) || exceeds_git_xdiff_size(&resolved_plus);
     let (differ, mut diff_cmd) = match retrieve_git_version() {
         Some(version)
-            if version >= (2, 42)
-                || !(via_process_substitution(&resolved_minus)
-                    || via_process_substitution(&resolved_plus)) =>
+            if !exceeds_git_xdiff_limit
+                && (version >= (2, 42)
+                    || !(via_process_substitution(&resolved_minus)
+                        || via_process_substitution(&resolved_plus))) =>
         {
             (
                 SubCmdKind::GitDiff,
@@ -75,6 +83,12 @@ pub fn build_diff_cmd(
 
 fn via_process_substitution(f: &Path) -> bool {
     f.starts_with("/proc/self/fd/") || f.starts_with("/dev/fd/")
+}
+
+fn exceeds_git_xdiff_size(path: &Path) -> bool {
+    std::fs::metadata(path)
+        .map(|metadata| metadata.is_file() && metadata.len() > MAX_GIT_XDIFF_SIZE)
+        .unwrap_or(false)
 }
 
 /// If `path` is a symlink (and not a process-substitution fd), resolve it to its target so
@@ -360,6 +374,164 @@ mod main_tests {
             let exit_code = crate::run_app(runargs, None).unwrap();
             assert_eq!(exit_code, 2);
             assert!(!marker.exists(), "pager should not be spawned on error");
+        }
+    }
+
+    #[cfg(unix)]
+    mod large_file_tests {
+        use std::ffi::OsString;
+        use std::fs::{self, File};
+        use std::os::unix::fs::symlink;
+        use std::path::{Path, PathBuf};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        use super::super::{build_diff_cmd, MAX_GIT_XDIFF_SIZE};
+        use crate::subcommands::SubCmdKind;
+        use crate::tests::integration_test_utils::make_config_from_args;
+        use crate::utils::git::retrieve_git_version;
+
+        static COUNTER: AtomicUsize = AtomicUsize::new(0);
+
+        struct TempDir(PathBuf);
+
+        impl TempDir {
+            fn new() -> Self {
+                let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+                let path = std::env::temp_dir().join(format!(
+                    "delta-diff-large-file-test-{}-{n}",
+                    std::process::id()
+                ));
+                let _ = fs::remove_dir_all(&path);
+                fs::create_dir_all(&path).unwrap();
+                Self(path)
+            }
+        }
+
+        impl Drop for TempDir {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+
+        fn create_sparse_file(path: &Path, size: u64) {
+            let file = File::create(path).unwrap();
+            file.set_len(size).unwrap();
+        }
+
+        fn make_diff_config(
+            minus: &Path,
+            plus: &Path,
+            extra_args: &[&str],
+        ) -> crate::config::Config {
+            let mut config = make_config_from_args(extra_args);
+            config.minus_file = Some(minus.to_path_buf());
+            config.plus_file = Some(plus.to_path_buf());
+            config
+        }
+
+        #[test]
+        fn test_build_diff_cmd_uses_diff_when_minus_file_exceeds_git_xdiff_limit() {
+            let dir = TempDir::new();
+            let large = dir.0.join("large.txt");
+            let small = dir.0.join("small.txt");
+            create_sparse_file(&large, MAX_GIT_XDIFF_SIZE + 1);
+            fs::write(&small, "hello\n").unwrap();
+
+            let config = make_diff_config(&large, &small, &[]);
+            let subcmd = build_diff_cmd(&large, &small, &config).unwrap();
+
+            assert_eq!(subcmd.kind, SubCmdKind::Diff);
+            assert_eq!(
+                subcmd.args,
+                vec![
+                    OsString::from("diff"),
+                    OsString::from("-U3"),
+                    OsString::from("--"),
+                    large.into_os_string(),
+                    small.into_os_string(),
+                ]
+            );
+        }
+
+        #[test]
+        fn test_build_diff_cmd_uses_diff_when_plus_file_exceeds_git_xdiff_limit() {
+            let dir = TempDir::new();
+            let small = dir.0.join("small.txt");
+            let large = dir.0.join("large.txt");
+            fs::write(&small, "hello\n").unwrap();
+            create_sparse_file(&large, MAX_GIT_XDIFF_SIZE + 1);
+
+            let config = make_diff_config(&small, &large, &[]);
+            let subcmd = build_diff_cmd(&small, &large, &config).unwrap();
+
+            assert_eq!(subcmd.kind, SubCmdKind::Diff);
+            assert_eq!(
+                subcmd.args,
+                vec![
+                    OsString::from("diff"),
+                    OsString::from("-U3"),
+                    OsString::from("--"),
+                    small.into_os_string(),
+                    large.into_os_string(),
+                ]
+            );
+        }
+
+        #[test]
+        fn test_build_diff_cmd_uses_diff_for_symlink_to_large_file() {
+            let dir = TempDir::new();
+            let target = dir.0.join("target.txt");
+            let link = dir.0.join("link.txt");
+            let small = dir.0.join("small.txt");
+            create_sparse_file(&target, MAX_GIT_XDIFF_SIZE + 1);
+            symlink(&target, &link).unwrap();
+            fs::write(&small, "hello\n").unwrap();
+
+            let config = make_diff_config(&link, &small, &[]);
+            let subcmd = build_diff_cmd(&link, &small, &config).unwrap();
+
+            assert_eq!(subcmd.kind, SubCmdKind::Diff);
+        }
+
+        #[test]
+        fn test_build_diff_cmd_large_file_respects_custom_unified_diff_args() {
+            let dir = TempDir::new();
+            let large = dir.0.join("large.txt");
+            let small = dir.0.join("small.txt");
+            create_sparse_file(&large, MAX_GIT_XDIFF_SIZE + 1);
+            fs::write(&small, "hello\n").unwrap();
+
+            let config = make_diff_config(&large, &small, &["--diff-args=-U5"]);
+            let subcmd = build_diff_cmd(&large, &small, &config).unwrap();
+
+            assert_eq!(subcmd.kind, SubCmdKind::Diff);
+            assert_eq!(
+                subcmd.args,
+                vec![
+                    OsString::from("diff"),
+                    OsString::from("-U5"),
+                    OsString::from("--"),
+                    large.into_os_string(),
+                    small.into_os_string(),
+                ]
+            );
+        }
+
+        #[test]
+        fn test_build_diff_cmd_keeps_git_diff_at_git_xdiff_limit() {
+            if retrieve_git_version().is_none() {
+                return;
+            }
+            let dir = TempDir::new();
+            let at_limit = dir.0.join("at_limit.txt");
+            let small = dir.0.join("small.txt");
+            create_sparse_file(&at_limit, MAX_GIT_XDIFF_SIZE);
+            fs::write(&small, "hello\n").unwrap();
+
+            let config = make_diff_config(&at_limit, &small, &[]);
+            let subcmd = build_diff_cmd(&at_limit, &small, &config).unwrap();
+
+            assert_eq!(subcmd.kind, SubCmdKind::GitDiff);
         }
     }
 }
