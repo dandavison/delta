@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::rc::Rc;
 
 use super::draw;
 use crate::delta::{State, StateMachine};
@@ -26,8 +27,18 @@ impl StateMachine<'_> {
             return Ok(false);
         }
         let mut handled_line = false;
+        // Pending file and line links still belong to the previous commit.
         self.painter.paint_buffered_minus_and_plus_lines();
         self.handle_pending_line_with_diff_name()?;
+        self.current_commit = if self.config.hyperlinks
+            && self.config.hyperlinks_file_link_format.contains("{commit}")
+        {
+            commit_id(&self.config.commit_regex, &self.line)
+                .filter(|id| !id.starts_with("stash@"))
+                .map(Rc::from)
+        } else {
+            None
+        };
         self.state = State::CommitMeta;
         if styled && self.should_handle() {
             self.painter.emit()?;

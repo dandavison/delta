@@ -27,6 +27,7 @@ impl StateMachine<'_> {
         self.handle_pending_line_with_diff_name()?;
         self.handled_diff_header_header_line_file_pair = None;
         self.diff_line.clone_from(&self.line);
+        self.diff_commit.clone_from(&self.current_commit);
 
         // Pre-fill header fields from the diff line. For added, removed or renamed files
         // these are updated precisely on actual header minus and header plus lines.

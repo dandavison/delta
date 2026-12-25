@@ -184,11 +184,9 @@ impl StateMachine<'_> {
         } = parsed_hunk_header;
 
         if self.config.line_numbers {
-            self.painter
-                .line_numbers_data
-                .as_mut()
-                .unwrap()
-                .initialize_hunk(line_numbers_and_hunk_lengths, self.plus_file.to_string());
+            let data = self.painter.line_numbers_data.as_mut().unwrap();
+            data.initialize_hunk(line_numbers_and_hunk_lengths, self.plus_file.to_string());
+            data.commit.clone_from(&self.diff_commit);
         }
 
         if let Some(md) = self.painter.diff_line_metadata.as_mut() {
@@ -235,7 +233,7 @@ impl StateMachine<'_> {
                 &HunkHeaderIncludeHunkLabel::Yes,
                 &self.config.hunk_header_style_include_code_fragment,
                 ":",
-                self.config,
+                self.diff_commit.as_deref(),
                 &h_osc,
                 // Add a blank line above the hunk-header-line for readability, unless
                 // color_only mode is active.
@@ -351,10 +349,11 @@ pub fn write_line_of_code_with_optional_path_and_line_number(
     include_hunk_label: &HunkHeaderIncludeHunkLabel,
     include_code_fragment: &HunkHeaderIncludeCodeFragment,
     file_path_separator: &str,
-    config: &Config,
+    commit: Option<&str>,
     metadata_osc: &str,
     include_blank_row_above: &HunkHeaderIncludeBlankRowAbove,
 ) -> std::io::Result<()> {
+    let config = painter.config;
     let (mut draw_fn, _, decoration_ansi_term_style) = draw::get_draw_function(decoration_style);
     let line = match (config.color_only, include_code_fragment) {
         (true, _) => line.to_string(),
@@ -376,6 +375,7 @@ pub fn write_line_of_code_with_optional_path_and_line_number(
         include_file_path,
         include_line_number,
         file_path_separator,
+        commit,
         config,
     );
 
@@ -426,6 +426,7 @@ fn paint_file_path_with_line_number(
     include_file_path: &HunkHeaderIncludeFilePath,
     include_line_number: &HunkHeaderIncludeLineNumber,
     separator: &str,
+    commit: Option<&str>,
     config: &Config,
 ) -> String {
     let file_style = match include_file_path {
@@ -450,6 +451,7 @@ fn paint_file_path_with_line_number(
         false,
         file_style,
         line_number_style,
+        commit,
         config,
     )
 }
@@ -592,6 +594,7 @@ pub mod tests {
             &config.hunk_header_style_include_file_path,
             &config.hunk_header_style_include_line_number,
             ":",
+            None,
             &config,
         );
 
@@ -622,6 +625,7 @@ pub mod tests {
             &config.hunk_header_style_include_file_path,
             &config.hunk_header_style_include_line_number,
             ":",
+            None,
             &config,
         );
 
@@ -655,6 +659,7 @@ pub mod tests {
             &config.hunk_header_style_include_file_path,
             &config.hunk_header_style_include_line_number,
             ":",
+            None,
             &config,
         );
 
@@ -686,6 +691,7 @@ pub mod tests {
             &config.hunk_header_style_include_file_path,
             &config.hunk_header_style_include_line_number,
             ":",
+            None,
             &config,
         );
 
@@ -710,6 +716,7 @@ pub mod tests {
             &config.hunk_header_style_include_file_path,
             &config.hunk_header_style_include_line_number,
             ":",
+            None,
             &config,
         );
 

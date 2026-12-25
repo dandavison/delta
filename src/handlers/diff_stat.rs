@@ -20,9 +20,11 @@ impl StateMachine<'_> {
         }
         let mut handled_line = false;
         if self.config.relative_paths && self.config.cwd_relative_to_repo_root.is_some() {
-            if let Some(replacement_line) =
-                relativize_path_in_diff_stat_line(&self.raw_line, self.config)
-            {
+            if let Some(replacement_line) = relativize_path_in_diff_stat_line(
+                &self.raw_line,
+                self.current_commit.as_deref(),
+                self.config,
+            ) {
                 self.painter.emit()?;
                 writeln!(self.painter.writer, "{replacement_line}")?;
                 handled_line = true
@@ -41,7 +43,11 @@ lazy_static! {
         Regex::new(r" ([^\| ][^\|]+[^\| ]) +(\| +[0-9]+ .+)").unwrap();
 }
 
-pub fn relativize_path_in_diff_stat_line(line: &str, config: &Config) -> Option<String> {
+pub fn relativize_path_in_diff_stat_line(
+    line: &str,
+    commit: Option<&str>,
+    config: &Config,
+) -> Option<String> {
     let caps = DIFF_STAT_LINE_REGEX.captures(line)?;
     let mut relative_path = caps.get(1).unwrap().as_str().to_string();
     utils::path::relativize_path_maybe(&mut relative_path, config);
@@ -54,6 +60,7 @@ pub fn relativize_path_in_diff_stat_line(line: &str, config: &Config) -> Option<
             absolute_path,
             None,
             relative_path,
+            commit,
             config,
         ),
         _ => Cow::from(relative_path),

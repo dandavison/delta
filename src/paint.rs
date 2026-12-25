@@ -1120,6 +1120,7 @@ pub fn paint_file_path_with_line_number(
     terminate_with_separator: bool,
     file_style: Option<Style>,        // None means do not include file path
     line_number_style: Option<Style>, // None means do not include line number
+    commit: Option<&str>,
     config: &Config,
 ) -> String {
     let mut file_with_line_number = Vec::new();
@@ -1168,6 +1169,7 @@ pub fn paint_file_path_with_line_number(
             absolute_path,
             line_number,
             &file_with_line_number,
+            commit,
             config,
         )
         .into(),

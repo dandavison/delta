@@ -448,7 +448,8 @@ fn write_file_header(
     }
     let formatted_name = if config.hyperlinks {
         if let Some(abs) = abs_path {
-            hyperlinks::format_osc8_file_hyperlink(abs, None, display_name, config).into_owned()
+            hyperlinks::format_osc8_file_hyperlink(abs, None, display_name, None, config)
+                .into_owned()
         } else {
             display_name.to_owned()
         }
@@ -574,8 +575,14 @@ fn render_code_reader<R: BufRead>(
             let painted_num = config.line_numbers_zero_style.paint(&num_text).to_string();
             let linked_num = if config.hyperlinks {
                 if let Some(abs) = abs_path {
-                    hyperlinks::format_osc8_file_hyperlink(abs, Some(lineno), &painted_num, config)
-                        .into_owned()
+                    hyperlinks::format_osc8_file_hyperlink(
+                        abs,
+                        Some(lineno),
+                        &painted_num,
+                        None,
+                        config,
+                    )
+                    .into_owned()
                 } else {
                     painted_num
                 }

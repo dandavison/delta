@@ -1,4 +1,5 @@
 use std::cmp::max;
+use std::rc::Rc;
 
 use lazy_static::lazy_static;
 use regex::Regex;
@@ -181,6 +182,7 @@ pub struct LineNumbersData<'a> {
     pub line_number: MinusPlus<usize>,
     pub hunk_max_line_number_width: usize,
     pub plus_file: String,
+    pub commit: Option<Rc<str>>,
 }
 
 pub type SideBySideLineWidth = MinusPlus<usize>;
@@ -318,6 +320,7 @@ fn format_and_paint_line_number_field<'a>(
                     width,
                     placeholder.precision,
                     None,
+                    None,
                     config,
                 )))
             }
@@ -328,6 +331,7 @@ fn format_and_paint_line_number_field<'a>(
                     width,
                     placeholder.precision,
                     Some(plus_file),
+                    line_numbers_data.commit.as_deref(),
                     config,
                 )))
             }
@@ -347,16 +351,21 @@ fn format_line_number(
     width: usize,
     precision: Option<usize>,
     plus_file: Option<&str>,
+    commit: Option<&str>,
     config: &config::Config,
 ) -> String {
     let pad = |n| format::pad(n, width, alignment, precision);
     match (line_number, config.hyperlinks, plus_file) {
         (None, _, _) => " ".repeat(width),
         (Some(n), true, Some(file)) => match utils::path::absolute_path(file, config) {
-            Some(absolute_path) => {
-                hyperlinks::format_osc8_file_hyperlink(absolute_path, line_number, &pad(n), config)
-                    .to_string()
-            }
+            Some(absolute_path) => hyperlinks::format_osc8_file_hyperlink(
+                absolute_path,
+                line_number,
+                &pad(n),
+                commit,
+                config,
+            )
+            .into_owned(),
             None => pad(n),
         },
         (Some(n), _, _) => pad(n),

@@ -176,7 +176,7 @@ impl StateMachine<'_> {
                 &HunkHeaderIncludeHunkLabel::Yes,
                 &HunkHeaderIncludeCodeFragment::YesNoSpace,
                 "",
-                self.config,
+                None,
                 "",
                 &HunkHeaderIncludeBlankRowAbove::No,
             )?
@@ -241,7 +241,7 @@ impl StateMachine<'_> {
             &HunkHeaderIncludeHunkLabel::No,
             &HunkHeaderIncludeCodeFragment::YesNoSpace,
             grep_line.line_type.file_path_separator(),
-            self.config,
+            None,
             "",
             &HunkHeaderIncludeBlankRowAbove::No,
         )
@@ -269,7 +269,7 @@ impl StateMachine<'_> {
                     &HunkHeaderIncludeHunkLabel::Yes,
                     &HunkHeaderIncludeCodeFragment::Yes,
                     grep_line.line_type.file_path_separator(),
-                    self.config,
+                    None,
                     "",
                     &HunkHeaderIncludeBlankRowAbove::No,
                 )?
@@ -323,6 +323,7 @@ impl StateMachine<'_> {
                 true,
                 Some(self.config.grep_file_style),
                 Some(self.config.grep_line_number_style),
+                None,
                 self.config
             )
         )?;
