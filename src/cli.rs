@@ -63,8 +63,9 @@ pub struct Opt {
     )]
     /// Format string for git blame commit metadata.
     ///
-    /// Available placeholders are "{timestamp}", "{author}", "{initials}", and "{commit}".
+    /// Available placeholders are "{timestamp}", "{author}", "{initials}", "{commit}", and "{file}".
     /// "{initials}" is the first character of each word in the author name, e.g. "JD" for "John Doe".
+    /// "{file}" is the file that the line comes from, if git blame shows it, e.g. with -C or -f.
     pub blame_format: String,
 
     #[arg(long = "blame-palette", value_name = "COLORS")]
