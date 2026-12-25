@@ -38,7 +38,7 @@ const TERM_FALLBACK_WIDTH: usize = 79;
     max_term_width = usize::MAX,
 )]
 pub struct Opt {
-    #[cfg(feature = "gitu")]
+    #[cfg(feature = "tui")]
     #[arg(long = "agent-instructions", hide = true)]
     /// Print instructions for AI agents on using delta.
     ///
@@ -1026,7 +1026,7 @@ pub struct Opt {
     /// need to do anything.
     pub true_color: String,
 
-    #[cfg(feature = "gitu")]
+    #[cfg(feature = "tui")]
     #[arg(long = "tui", alias = "gitu", hide = true)]
     /// --tui and --gitu are aliases for `delta tui`. They are not listed in help output.
     pub tui: bool,
@@ -1652,7 +1652,7 @@ mod tests {
 
     /// The help says to run the TUI with `delta tui`. `--tui` and `--gitu` still run it, as delta
     /// 0.22.0 did, but are not listed.
-    #[cfg(feature = "gitu")]
+    #[cfg(feature = "tui")]
     #[test]
     fn help_says_to_run_the_tui_with_delta_tui() {
         let help = Opt::command().render_help().to_string();
@@ -1663,7 +1663,7 @@ mod tests {
 
     /// `--agent-instructions` is for an experimental feature of the TUI, which refuses it unless
     /// git config's `[delta]` section has `experimental = true`, so the help doesn't list it.
-    #[cfg(feature = "gitu")]
+    #[cfg(feature = "tui")]
     #[test]
     fn help_does_not_list_agent_instructions() {
         let help = Opt::command().render_help().to_string();
