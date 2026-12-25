@@ -2,7 +2,7 @@ use std::borrow::Cow;
 use std::path::Path;
 
 use lazy_static::lazy_static;
-use regex::{Match, Matches, Regex};
+use regex::Regex;
 
 use crate::ansi::{osc8_hyperlink_uri, AnsiElementIterator, Element};
 use crate::config::Config;
@@ -29,59 +29,74 @@ lazy_static! {
     static ref COMMIT_HASH_REGEX: Regex = Regex::new(r"\b[0-9a-f]{7,40}\b").unwrap();
 }
 
+/// Examine at most this many hash-like matches per line, since an exhaustive `find_iter` is
+/// O(len(line) * len(regex)^2).
+const MAX_COMMIT_HASH_MATCHES_PER_LINE: usize = 13;
+
+/// Link commit hashes using the configured commit link format or the remote's commit URL format.
+/// Skips ANSI escape sequences and existing OSC 8 hyperlinks.
 pub fn format_commit_line_with_osc8_commit_hyperlink<'a>(
     line: &'a str,
     config: &Config,
 ) -> Cow<'a, str> {
-    // Given matches in a line, m = matches[0] and pos = 0: store line[pos..m.start()] first, then
-    // store the T(line[m.start()..m.end()]) match transformation, then set pos = m.end().
-    // Repeat for matches[1..]. Finally, store line[pos..].
-    struct HyperlinkCommits<T>(T)
-    where
-        T: Fn(&str) -> String;
-    impl<T: for<'b> Fn(&'b str) -> String> HyperlinkCommits<T> {
-        fn _m(&self, result: &mut String, line: &str, m: &Match, prev_pos: usize) -> usize {
-            result.push_str(&line[prev_pos..m.start()]);
-            let commit = &line[m.start()..m.end()];
-            // Do not link numbers, require at least one non-decimal:
-            if commit.contains(|c| matches!(c, 'a'..='f')) {
-                result.push_str(&format_osc8_hyperlink(&self.0(commit), commit));
-            } else {
-                result.push_str(commit);
+    if let Some(commit_link_format) = &config.hyperlinks_commit_link_format {
+        format_commit_hyperlinks(line, |commit| {
+            commit_link_format.replace("{commit}", commit)
+        })
+    } else if let Some(repo) = config
+        .git_config()
+        .and_then(|gc| gc.get_remote_url().as_ref())
+    {
+        format_commit_hyperlinks(line, |commit| repo.format_commit_url(commit))
+    } else {
+        Cow::Borrowed(line)
+    }
+}
+
+fn format_commit_hyperlinks<'a>(
+    line: &'a str,
+    commit_url: impl Fn(&str) -> String,
+) -> Cow<'a, str> {
+    let mut in_osc8_link = false;
+    let mut result: Option<String> = None;
+    let mut copied_up_to = 0;
+    let mut matches_examined = 0;
+
+    for element in AnsiElementIterator::new(line) {
+        match element {
+            Element::Osc(start, end) => {
+                if let Some(uri) = osc8_hyperlink_uri(&line[start..end]) {
+                    in_osc8_link = !uri.is_empty();
+                }
             }
-            m.end()
-        }
-        fn with_input(&self, line: &str, m0: &Match, matches123: &mut Matches) -> String {
-            let mut result = String::new();
-            let mut pos = self._m(&mut result, line, m0, 0);
-            // limit number of matches per line, an exhaustive `find_iter` is O(len(line) * len(regex)^2)
-            for m in matches123.take(12) {
-                pos = self._m(&mut result, line, &m, pos);
+            Element::Text(seg_start, seg_end) if !in_osc8_link => {
+                for m in COMMIT_HASH_REGEX.find_iter(&line[seg_start..seg_end]) {
+                    if matches_examined == MAX_COMMIT_HASH_MATCHES_PER_LINE {
+                        break;
+                    }
+                    matches_examined += 1;
+                    let commit = m.as_str();
+                    // Do not link numbers, require at least one non-decimal:
+                    if !commit.contains(|c| matches!(c, 'a'..='f')) {
+                        continue;
+                    }
+                    let out = result.get_or_insert_with(|| String::with_capacity(line.len() + 64));
+                    out.push_str(&line[copied_up_to..seg_start + m.start()]);
+                    out.push_str(&format_osc8_hyperlink(&commit_url(commit), commit));
+                    copied_up_to = seg_start + m.end();
+                }
             }
-            result.push_str(&line[pos..]);
-            result
+            _ => {}
         }
     }
 
-    if let Some(commit_link_format) = &config.hyperlinks_commit_link_format {
-        let mut matches = COMMIT_HASH_REGEX.find_iter(line);
-        if let Some(first_match) = matches.next() {
-            let result =
-                HyperlinkCommits(|commit_hash| commit_link_format.replace("{commit}", commit_hash))
-                    .with_input(line, &first_match, &mut matches);
-            return Cow::from(result);
+    match result {
+        Some(mut out) => {
+            out.push_str(&line[copied_up_to..]);
+            Cow::Owned(out)
         }
-    } else if let Some(config) = config.git_config() {
-        if let Some(repo) = config.get_remote_url() {
-            let mut matches = COMMIT_HASH_REGEX.find_iter(line);
-            if let Some(first_match) = matches.next() {
-                let result = HyperlinkCommits(|commit_hash| repo.format_commit_url(commit_hash))
-                    .with_input(line, &first_match, &mut matches);
-                return Cow::from(result);
-            }
-        }
+        None => Cow::Borrowed(line),
     }
-    Cow::from(line)
 }
 
 /// Format commit hashes and `#123` / `owner/repo#123` issue and PR references as OSC 8 hyperlinks.
@@ -399,6 +414,45 @@ pub mod tests {
     }
 
     #[test]
+    fn test_commit_hyperlinks_do_not_modify_existing_hyperlinks() {
+        let config = make_config_from_args(&["--hyperlinks-commit-link-format", "HERE:{commit}"]);
+
+        for terminator in ["\u{1b}\\", "\u{7}"] {
+            let existing = format!(
+                "\u{1b}]8;id=1;https://example.org/commit/abcdef0{terminator}abcdef0\u{1b}]8;;{terminator}"
+            );
+            let line = format!("{existing} then 1234abcd");
+            let result = format_commit_line_with_osc8_commit_hyperlink(&line, &config);
+            assert_eq!(
+                result,
+                format!(
+                    "{existing} then {}",
+                    format_osc8_hyperlink("HERE:1234abcd", "1234abcd")
+                )
+            );
+        }
+
+        let line = "\u{1b}]0;title abcdef0\u{7}x";
+        let result = format_commit_line_with_osc8_commit_hyperlink(line, &config);
+        assert_eq!(result, line);
+    }
+
+    #[test]
+    fn test_commit_hyperlinks_on_colored_commit_hash() {
+        let config = make_config_from_args(&["--hyperlinks-commit-link-format", "HERE:{commit}"]);
+
+        let line = "\u{1b}[33m9e52d03f\u{1b}[m Update README";
+        let result = format_commit_line_with_osc8_commit_hyperlink(line, &config);
+        assert_eq!(
+            result,
+            format!(
+                "\u{1b}[33m{}\u{1b}[m Update README",
+                format_osc8_hyperlink("HERE:9e52d03f", "9e52d03f")
+            )
+        );
+    }
+
+    #[test]
     fn test_hyperlinks_to_repo() {
         let mut config = make_config_from_args(&["--hyperlinks"]);
         config.git_config = GitConfig::for_testing();
@@ -587,6 +641,88 @@ pub mod tests {
             path_in_delta_input: "a.txt",
             expected_displayed_path: "a.txt:",
         });
+    }
+
+    #[test]
+    fn test_paths_and_hyperlinks_diff_stat_user_in_subdir() {
+        for (calling_cmd, path_in_delta_input) in [
+            ("git diff --stat", "b/a.txt"),
+            ("git diff --stat --relative", "a.txt"),
+        ] {
+            let config = make_config_for_user_in_subdir_b(&["--relative-paths"], None);
+            DeltaTest::with_config(&config)
+                .with_calling_process(calling_cmd)
+                .with_input(&format!(" {path_in_delta_input} | 2 +-\n"))
+                .expect_raw_contains(&format!(
+                    " {} ",
+                    make_expected_hyperlink_for_file_b_a_txt("a.txt")
+                ));
+        }
+    }
+
+    #[test]
+    fn test_paths_and_hyperlinks_diff_relative_git_config_user_in_subdir() {
+        let git_config = b"[diff]\n    relative = true\n";
+        for relative_paths_option in [&[][..], &["--relative-paths"]] {
+            let config = make_config_for_user_in_subdir_b(relative_paths_option, Some(git_config));
+            DeltaTest::with_config(&config)
+                .with_calling_process("git diff")
+                .with_input(&GIT_DIFF_OUTPUT.replace("__path__", "a.txt"))
+                .expect_raw_contains(&format!(
+                    "Δ {}",
+                    make_expected_hyperlink_for_file_b_a_txt("a.txt")
+                ));
+        }
+        let config = make_config_for_user_in_subdir_b(&["--relative-paths"], Some(git_config));
+        DeltaTest::with_config(&config)
+            .with_calling_process("git diff --stat")
+            .with_input(" a.txt | 2 +-\n")
+            .expect_raw_contains(&format!(
+                " {} ",
+                make_expected_hyperlink_for_file_b_a_txt("a.txt")
+            ));
+        // --no-relative overrides diff.relative
+        DeltaTest::with_config(&config)
+            .with_calling_process("git diff --no-relative")
+            .with_input(&GIT_DIFF_OUTPUT.replace("__path__", "b/a.txt"))
+            .expect_raw_contains(&format!(
+                "Δ {}",
+                make_expected_hyperlink_for_file_b_a_txt("a.txt")
+            ));
+    }
+
+    /// Config for delta invoked by git as its pager, with the user in directory b of the repo.
+    fn make_config_for_user_in_subdir_b(args: &[&str], git_config: Option<&[u8]>) -> Config {
+        let args = [
+            &[
+                "--navigate",
+                "--hyperlinks",
+                "--hyperlinks-file-link-format",
+                "{path}",
+            ],
+            args,
+        ]
+        .concat();
+        let git_config_path = "delta__test_paths_and_hyperlinks_user_in_subdir.gitconfig";
+        let mut config = integration_test_utils::make_config_from_args_and_git_config(
+            &args,
+            git_config,
+            git_config.map(|_| git_config_path),
+        );
+        if git_config.is_some() {
+            std::fs::remove_file(git_config_path).unwrap();
+        }
+        config.cwd_relative_to_repo_root = Some("b".into());
+        config.cwd_of_user_shell_process = utils::path::cwd_of_user_shell_process(
+            config.cwd_of_delta_process.as_ref(),
+            config.cwd_relative_to_repo_root.as_deref(),
+        );
+        config
+    }
+
+    fn make_expected_hyperlink_for_file_b_a_txt(text: &str) -> String {
+        let path = utils::path::fake_delta_cwd_for_tests().join(PathBuf::from_iter(["b", "a.txt"]));
+        format_osc8_hyperlink(&path.to_string_lossy(), text)
     }
 
     const GIT_DIFF_OUTPUT: &str = r#"

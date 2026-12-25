@@ -8,7 +8,7 @@ edition = "2018"
 homepage = "https://github.com/dandavison/delta"
 license = "MIT"
 repository = "https://github.com/dandavison/delta"
-version = "0.23.0"
+version = "0.25.0"
 
 [[bin]]
 name = "delta"
@@ -19,14 +19,13 @@ ansi_colours = "1.2.1"
 ansi_term = "0.12.1"
 anstyle-parse = "0.2.3"
 anyhow = "1.0.70"
-bat = { version = "0.26.0", default-features = false, features = [
+bat = { version = "0.27.0", default-features = false, features = [
     "minimal-application",
     "paging",
     "regex-onig",
 ] }
 bitflags = "2.2.1"
 box_drawing = "0.1.2"
-bytelines = { version = "2.5.0", default-features = false }
 chrono = "0.4.26"
 chrono-humanize = "0.2.2"
 clap_complete = "4.4.4"
@@ -38,7 +37,7 @@ clap = { version = "4.3.14", features = [
 ] }
 console = "0.15.0"
 ctrlc = "3.2.5"
-delta-tui = { version = "0.1.38", default-features = false, optional = true }
+delta-tui = { version = "0.1.41", default-features = false, optional = true }
 dirs = "6.0.0"
 git2 = { version = "0.20.0", default-features = false, features = [] }
 grep-cli = "0.1.8"
@@ -48,9 +47,9 @@ log = { version = "0.4", optional = true }
 palette = "0.7.2"
 pathdiff = "0.2.1"
 pulldown-cmark = { version = "0.12.1", default-features = false, optional = true }
-delta-mdcat = { version = "0.1.0", default-features = false, features = ["regex-onig"], optional = true }
+delta-mdcat = { version = "0.1.2", default-features = false, features = ["regex-onig"], optional = true }
 regex = "1.7.1"
-rgi = { version = "0.1.2", optional = true }
+rgi = { version = "0.1.3", optional = true }
 serde_json = "1.0.96"
 serde = { version = "1.0.163", features = ["derive"] }
 shell-words = "1.0.0"
@@ -67,9 +66,9 @@ unicode-width = ">=0.1.14, <0.2.0"
 xdg = "2.4.1"
 
 [features]
-default = ["gitu", "rgi"]
+default = ["tui", "rgi"]
 # `delta tui`: an interactive git client and pager, with delta as its renderer.
-gitu = ["dep:delta-tui", "dep:delta-mdcat", "dep:log", "dep:pulldown-cmark", "dep:simple-logging"]
+tui = ["dep:delta-tui", "dep:delta-mdcat", "dep:log", "dep:pulldown-cmark", "dep:simple-logging"]
 # `delta rgi`: interactive ripgrep + fzf TUI.
 rgi = ["dep:rgi"]
 

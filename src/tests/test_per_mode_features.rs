@@ -289,16 +289,18 @@ fn features_in_mode_and_builtin_sections_beat_features_in_delta() {
 }
 
 #[test]
-fn the_command_line_beats_the_section_for_the_mode() {
+fn features_on_the_command_line_and_the_section_for_the_mode() {
+    // A feature of the user's own on the command line beats the features the section lists, but
+    // not options set directly in the section, just as it does not beat options set in [delta].
     let git_config = format!(
         "{}[delta \"cli\"]\n    plus-style = cli\n    minus-style = cli\n",
         with_per_mode("")
     );
     let opt = options(&["--dark"], Some("+cli"), &git_config);
     assert_eq!(opt.plus_style, "cli");
-    assert_eq!(opt.minus_style, "cli");
+    assert_eq!(opt.minus_style, "direct-dark");
 
-    // A style feature asked for on the command line beats it, as it beats a theme.
+    // A builtin style feature asked for on the command line beats the section.
     let git_config = r#"
 [delta "dark"]
     file-style = red

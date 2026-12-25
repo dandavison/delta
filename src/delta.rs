@@ -2,8 +2,6 @@ use std::borrow::Cow;
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, Write};
 
-use bytelines::ByteLines;
-
 use crate::ansi;
 use crate::cli;
 use crate::config::delta_unreachable;
@@ -15,6 +13,7 @@ use crate::handlers::hunk_header::{AmbiguousDiffMinusCounter, ParsedHunkHeader};
 use crate::handlers::{self, merge_conflict};
 use crate::paint::Painter;
 use crate::style::DecorationStyle;
+use crate::utils::byte_lines::ByteLines;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum State {
@@ -93,6 +92,8 @@ pub enum Source {
 pub struct StateMachine<'a> {
     pub line: String,
     pub raw_line: String,
+    /// Whether the input line ended with CR LF. The CR is not in `line` or `raw_line`.
+    pub line_ends_with_cr: bool,
     pub state: State,
     pub source: Source,
     pub minus_file: String,
@@ -123,7 +124,7 @@ pub struct StateMachine<'a> {
     pub hunk_side_by_side: Option<bool>,
 }
 
-pub fn delta<I>(lines: ByteLines<I>, writer: &mut dyn Write, config: &Config) -> std::io::Result<()>
+pub fn delta<I>(input: I, writer: &mut dyn Write, config: &Config) -> std::io::Result<()>
 where
     I: BufRead,
 {
@@ -133,7 +134,7 @@ where
     if !handshake.is_empty() {
         writer.write_all(handshake.as_bytes())?;
     }
-    StateMachine::new(writer, config).consume(lines)
+    StateMachine::new(writer, config).consume(input)
 }
 
 impl<'a> StateMachine<'a> {
@@ -141,6 +142,7 @@ impl<'a> StateMachine<'a> {
         Self {
             line: "".to_string(),
             raw_line: "".to_string(),
+            line_ends_with_cr: false,
             state: State::Unknown,
             source: Source::Unknown,
             minus_file: "".to_string(),
@@ -161,10 +163,11 @@ impl<'a> StateMachine<'a> {
         }
     }
 
-    pub(crate) fn consume<I>(&mut self, mut lines: ByteLines<I>) -> std::io::Result<()>
+    pub(crate) fn consume<I>(&mut self, input: I) -> std::io::Result<()>
     where
         I: BufRead,
     {
+        let mut lines = ByteLines::new(input);
         // Lines read ahead of the line being handled, see look_ahead_at_hunk.
         let mut lookahead: VecDeque<Vec<u8>> = VecDeque::new();
         loop {
@@ -271,16 +274,18 @@ impl<'a> StateMachine<'a> {
 
     fn ingest_line(&mut self, raw_line_bytes: &[u8]) {
         self.raw_line = String::from_utf8_lossy(raw_line_bytes).into_owned();
-        // When a file has \r\n line endings, git sometimes adds ANSI escape sequences between the
-        // \r and \n, in which case byte_lines does not remove the \r. Remove it now. [EndCRLF]
+        // Remove the CR of a CR LF line ending, recording that it was there. Then remove one more
+        // CR if only ANSI escape sequences follow it: git sometimes adds them between the CR and
+        // the LF, and a line may end with CR CR LF. [EndCRLF]
         // TODO: Limit the number of characters we examine when looking for the \r?
+        self.line_ends_with_cr = self.raw_line.ends_with('\r');
+        if self.line_ends_with_cr {
+            self.raw_line.pop();
+        }
         if let Some(cr_index) = self.raw_line.rfind('\r') {
             if ansi::measure_text_width(&self.raw_line[cr_index + 1..]) == 0 {
-                self.raw_line = format!(
-                    "{}{}",
-                    &self.raw_line[..cr_index],
-                    &self.raw_line[cr_index + 1..]
-                );
+                self.raw_line.remove(cr_index);
+                self.line_ends_with_cr = true;
             }
         }
         if self.config.max_line_length > 0
@@ -320,7 +325,12 @@ impl<'a> StateMachine<'a> {
         } else {
             format_raw_line(&self.raw_line, self.config)
         };
-        writeln!(self.painter.writer, "{}", formatted)?;
+        let cr = if self.line_ends_with_cr && self.config.raw {
+            "\r"
+        } else {
+            ""
+        };
+        writeln!(self.painter.writer, "{formatted}{cr}")?;
         let handled_line = true;
         Ok(handled_line)
     }
@@ -368,6 +378,7 @@ where
             }
         }
         let line = ansi::strip_ansi_codes(&String::from_utf8_lossy(&lookahead[index]));
+        let line = line.strip_suffix('\r').unwrap_or(&line);
         index += 1;
         match line.bytes().next() {
             Some(b'-') => {

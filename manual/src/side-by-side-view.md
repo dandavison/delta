@@ -5,7 +5,7 @@
     side-by-side = true
 ```
 
-By default, side-by-side view has line-numbers activated, and has syntax highlighting in both the left and right panels: [[config](./side-by-side-view-1.md)]
+By default, side-by-side view has line-numbers activated, and has syntax highlighting in both the left and right panels: [[config](./delta-configs-used-in-screenshots.md#side-by-side-view)]
 
 <table><tr><td><img width=800px src="https://user-images.githubusercontent.com/52205/87230973-412eb900-c381-11ea-8aec-cc200290bd1b.png" alt="image" /></td></tr></table>
 
@@ -51,7 +51,7 @@ export DELTA_FEATURES=+side-by-side # activate
 export DELTA_FEATURES=+             # deactivate
 ```
 
-This works when `side-by-side` is not set in the main `[delta]` section: like any option set there, a `side-by-side` value (`false`, a minimum width, or `hunk`) takes precedence over the `side-by-side` feature.
+This works when `side-by-side` is not set in the main `[delta]` section. `DELTA_FEATURES=+side-by-side` turns side-by-side on even if `[delta]` has `side-by-side = false`, but `DELTA_FEATURES=+` does not turn it off if `[delta]` turns it on.
 
 To disable the line numbers in side-by-side view, but keep a vertical delimiter line between the left and right panels, use the line-numbers format options. For example:
 

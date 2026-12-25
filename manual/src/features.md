@@ -1,5 +1,6 @@
 # Features
 
+- Interactive TUI (`delta tui`): stage lines from delta's output, run git operations, review code with comment threads, discuss it with a coding agent, and review GitHub PRs. See [TUI mode](./tui.md).
 - Language syntax highlighting with color themes
 - Within-line highlights based on a Levenshtein edit inference algorithm
 - Side-by-side view with line-wrapping

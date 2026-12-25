@@ -285,7 +285,8 @@ impl DiffLineMetadata {
 
     /// The `C` (commit) record marking the first row of a commit in `git log`
     /// output. A commit is no line of any file, so it carries no line numbers
-    /// and states its id where a diff row states its file.
+    /// and states its id (a hash, or a stash's selector such as `stash@{0}`)
+    /// where a diff row states its file.
     pub fn osc_for_commit(&self, commit: &str) -> String {
         format!("{OSC};{version};C;;;{commit}{ST}", version = self.version)
     }
@@ -306,18 +307,29 @@ fn no_record() -> Record {
 /// The first line of each commit in `git log`, with or without `--oneline` and
 /// `--graph`: the graph's columns up to its `*`, then `commit <hash>` or
 /// `<hash>`. It also matches a line of other output that starts with a word of
-/// 7 or more hex digits, such as a custom `--format`'s.
+/// 7 or more hex digits, such as a custom `--format`'s, and the first line of
+/// each stash in `git stash list`, which starts with the stash's selector
+/// (`stash@{0}: `) and has no hash of the stash.
 pub fn log_commit_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| {
-        Regex::new(r"^([|\\/ ]*\*[-.|\\/ ]*)?(commit )?(?<commit>[0-9a-f]{7,})( |$)").unwrap()
+        Regex::new(concat!(
+            r"^([|\\/ ]*\*[-.|\\/ ]*)?(commit )?(?<commit>[0-9a-f]{7,})( |$)",
+            r"|^(?<stash>stash@\{[^}]+\}): ",
+        ))
+        .unwrap()
     })
 }
 
-/// The commit hash on a commit-header line, found with `--commit-regex` or, if
-/// that finds none, with `log_commit_regex`.
+/// The commit on a commit-header line: its hash, found with `--commit-regex`
+/// or, if that finds none, its hash or stash selector, found with
+/// `log_commit_regex`.
 pub fn commit_id<'a>(commit_regex: &Regex, line: &'a str) -> Option<&'a str> {
-    hash_located_by(commit_regex, line).or_else(|| hash_located_by(log_commit_regex(), line))
+    hash_located_by(commit_regex, line).or_else(|| {
+        let captures = log_commit_regex().captures(line)?;
+        let commit = captures.name("commit").or_else(|| captures.name("stash"))?;
+        Some(commit.as_str())
+    })
 }
 
 /// What the regex's group named `commit` matched or, if it has none, the first

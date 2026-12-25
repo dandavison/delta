@@ -12,8 +12,6 @@ use crate::utils::bat::output::{OutputType, PagingMode};
 pub fn show_themes(dark: bool, light: bool, color_mode: ColorMode) -> std::io::Result<()> {
     use std::io::BufReader;
 
-    use bytelines::ByteLines;
-
     use super::sample_diff::DIFF;
 
     let env = DeltaEnv::default();
@@ -65,9 +63,7 @@ pub fn show_themes(dark: bool, light: bool, color_mode: ColorMode) -> std::io::R
         {
             writeln!(writer, "\n\nTheme: {}\n", title_style.paint(theme))?;
 
-            if let Err(error) =
-                delta::delta(ByteLines::new(BufReader::new(&input[0..])), writer, &config)
-            {
+            if let Err(error) = delta::delta(BufReader::new(&input[0..]), writer, &config) {
                 match error.kind() {
                     ErrorKind::BrokenPipe => std::process::exit(0),
                     _ => eprintln!("{error}"),

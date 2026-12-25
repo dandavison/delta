@@ -109,7 +109,10 @@ pub mod tests {
     use crate::cli;
     use crate::env::DeltaEnv;
     use crate::features::make_builtin_features;
-    use crate::tests::integration_test_utils::make_options_from_args_and_git_config;
+    use crate::tests::integration_test_utils::{
+        make_options_from_args_and_git_config,
+        make_options_from_args_and_git_config_with_custom_env,
+    };
 
     #[test]
     fn test_builtin_features_have_flags_and_these_set_features() {
@@ -395,7 +398,7 @@ pub mod tests {
             "blue"
         );
 
-        // Passing --features on the command line overrides the main [delta] section.
+        // Even with --features the main section overrides the feature.
         assert_eq!(
             make_options_from_args_and_git_config(
                 &["--features", "my-feature-1"],
@@ -403,7 +406,41 @@ pub mod tests {
                 Some(git_config_path),
             )
             .minus_style,
-            "green"
+            "blue"
+        );
+
+        // And with DELTA_FEATURES, which is how many people choose a theme feature, while
+        // adjusting some of its options in [delta].
+        for delta_features in ["+my-feature-1", "my-feature-1"] {
+            assert_eq!(
+                make_options_from_args_and_git_config_with_custom_env(
+                    DeltaEnv {
+                        features: Some(delta_features.to_string()),
+                        ..DeltaEnv::default()
+                    },
+                    &[],
+                    Some(git_config_contents),
+                    Some(git_config_path),
+                )
+                .minus_style,
+                "blue",
+                "DELTA_FEATURES={delta_features}"
+            );
+        }
+
+        // A builtin feature asked for on the command line does override the main section.
+        let with_file_style = b"
+[delta]
+    file-style = red
+";
+        assert_eq!(
+            make_options_from_args_and_git_config(
+                &["--raw"],
+                Some(with_file_style),
+                Some(git_config_path),
+            )
+            .file_style,
+            "raw"
         );
         remove_file(git_config_path).unwrap();
     }
@@ -572,7 +609,8 @@ pub mod tests {
             "blue reverse"
         );
 
-        // Feature passed on the command line overrides the main [delta] section.
+        // Feature contains key, but main [delta] section still wins, even when the feature is
+        // passed on the command line.
         assert_eq!(
             make_options_from_args_and_git_config(
                 &["--features", "my-whitespace-error-style-feature"],
@@ -580,7 +618,7 @@ pub mod tests {
                 Some(git_config_path)
             )
             .whitespace_error_style,
-            "green reverse"
+            "blue reverse"
         );
 
         remove_file(git_config_path).unwrap();

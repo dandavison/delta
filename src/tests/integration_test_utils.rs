@@ -5,7 +5,6 @@ use std::fs::File;
 use std::io::{BufReader, Write};
 use std::path::Path;
 
-use bytelines::ByteLines;
 use itertools::Itertools;
 
 use crate::ansi;
@@ -312,7 +311,7 @@ pub fn run_delta(input: &str, config: &config::Config) -> String {
 pub fn run_delta_bytes(input: &[u8], config: &config::Config) -> String {
     let mut writer: Vec<u8> = Vec::new();
 
-    delta(ByteLines::new(BufReader::new(input)), &mut writer, config).unwrap();
+    delta(BufReader::new(input), &mut writer, config).unwrap();
     String::from_utf8(writer).unwrap()
 }
 
@@ -328,9 +327,7 @@ pub fn run_delta_with_diff_line_metadata(input: &str, config: &config::Config) -
     let mut writer: Vec<u8> = Vec::new();
     let mut machine = crate::delta::StateMachine::new(&mut writer, config);
     machine.painter.diff_line_metadata = Some(DiffLineMetadata::v1_for_tests());
-    machine
-        .consume(ByteLines::new(BufReader::new(input.as_bytes())))
-        .unwrap();
+    machine.consume(BufReader::new(input.as_bytes())).unwrap();
     drop(machine);
     String::from_utf8(writer).unwrap()
 }

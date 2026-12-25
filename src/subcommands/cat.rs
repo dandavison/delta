@@ -46,6 +46,19 @@ pub struct CatArgs {
     #[arg(long = "color", value_name = "WHEN", value_enum, default_value_t = ColorWhen::Auto)]
     pub color: ColorWhen,
 
+    /// Render a markdown file, rather than syntax-highlighting its source. On by default, unless
+    /// the features contain -render-markdown. Markdown is rendered only with color, and not with
+    /// --lines or --highlight-lines.
+    #[arg(
+        long = "render-markdown",
+        action = clap::ArgAction::Set,
+        num_args(0..=1),
+        require_equals(true),
+        default_missing_value("true"),
+        value_name = "BOOL"
+    )]
+    pub render_markdown: Option<bool>,
+
     /// Files to display (reads stdin when empty or "-").
     pub files: Vec<PathBuf>,
 }
@@ -377,7 +390,7 @@ fn render_source(
     render_markdown_enabled: bool,
     writer: &mut dyn Write,
 ) -> io::Result<()> {
-    #[cfg(feature = "gitu")]
+    #[cfg(feature = "tui")]
     if render_markdown_enabled
         && args.lines.is_empty()
         && args.highlight_lines.is_empty()
@@ -394,7 +407,7 @@ fn render_source(
             writer,
         );
     }
-    #[cfg(not(feature = "gitu"))]
+    #[cfg(not(feature = "tui"))]
     let _ = (color_mode, render_markdown_enabled);
 
     render_code_reader(
@@ -572,7 +585,7 @@ fn render_code_reader<R: BufRead>(
     Ok(())
 }
 
-#[cfg(feature = "gitu")]
+#[cfg(feature = "tui")]
 #[allow(clippy::too_many_arguments)]
 fn render_markdown_output(
     content: &str,
@@ -669,7 +682,7 @@ fn render_markdown_output(
 
 /// Remove OSC 8 hyperlink open/close sequences (`\x1b]8;...;...\x1b\\` or `\x07`) while keeping
 /// the visible link text intact.
-#[cfg(feature = "gitu")]
+#[cfg(feature = "tui")]
 fn strip_osc8_hyperlinks(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut rest = s;

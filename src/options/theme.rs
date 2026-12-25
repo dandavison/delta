@@ -42,6 +42,22 @@ pub fn set_color_mode(opt: &mut cli::Opt) {
     opt.computed.terminal_color_mode = terminal_color_mode;
 }
 
+/// The value of `DELTA_TERMINAL_COLOR_MODE` that a delta about to hand the terminal to other
+/// programs (`delta tui`, `delta rgi`) sets for the deltas they run, whose output goes to pipes and
+/// which therefore cannot ask the terminal its background: what this delta found ("" if it did not
+/// ask or got no answer). `None` when a delta that started this one already set it, as this delta
+/// did not ask the terminal then.
+pub fn terminal_color_mode_for_child_deltas(opt: &cli::Opt) -> Option<&'static str> {
+    if opt.env.terminal_color_mode.is_some() {
+        return None;
+    }
+    Some(match opt.computed.terminal_color_mode {
+        Some(Dark) => "dark",
+        Some(Light) => "light",
+        None => "",
+    })
+}
+
 /// Set the syntax theme, and the syntax set, for the mode [`set_color_mode`] decided.
 #[allow(non_snake_case)]
 pub fn set__syntax_theme__syntax_set(opt: &mut cli::Opt, assets: HighlightingAssets) {
@@ -269,6 +285,41 @@ mod tests {
         );
         assert_eq!(mode("dark", &["--light"]), Light);
         assert_eq!(mode("dark", &["--detect-dark-light", "never"]), Light);
+    }
+
+    #[test]
+    fn test_terminal_color_mode_for_child_deltas() {
+        let opt = |inherited: Option<&str>, found: Option<ColorMode>| {
+            let mut opt =
+                integration_test_utils::make_options_from_args_and_git_config_with_custom_env(
+                    DeltaEnv {
+                        terminal_color_mode: inherited.map(Into::into),
+                        ..DeltaEnv::default()
+                    },
+                    &[],
+                    None,
+                    None,
+                );
+            opt.computed.terminal_color_mode = found;
+            opt
+        };
+        assert_eq!(
+            terminal_color_mode_for_child_deltas(&opt(None, Some(Light))),
+            Some("light")
+        );
+        assert_eq!(
+            terminal_color_mode_for_child_deltas(&opt(None, Some(Dark))),
+            Some("dark")
+        );
+        assert_eq!(
+            terminal_color_mode_for_child_deltas(&opt(None, None)),
+            Some("")
+        );
+        // `delta rgi` run by `delta tui` keeps what `delta tui` found.
+        assert_eq!(
+            terminal_color_mode_for_child_deltas(&opt(Some("light"), None)),
+            None
+        );
     }
 
     /// color-only makes delta ask the terminal its background even when stdout is not the

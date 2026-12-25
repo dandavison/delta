@@ -51,8 +51,9 @@ git config --global merge.conflictStyle zdiff3
 Alternatively, delta can be used as a TUI based on [gitu](https://github.com/altsem/gitu), with many
 keybindings for exploring `git diff`, `git show`, and `git log` views, the ability to stage directly
 from delta-rendered diffs (including side-by-side), reorder and fixup commits in your native log
-view, and all of gitu's other git operations (commit, push, pull, rebase, etc). This is a much more
-powerful way to use delta:
+view, and all of gitu's other git operations (commit, push, pull, rebase, etc). You can also write
+comment threads to review your own or a coding agent's changes, discuss them with the agent, and
+review GitHub PRs. This is a much more powerful way to use delta:
 
 ```gitconfig
 [pager]
@@ -61,19 +62,26 @@ powerful way to use delta:
     log = delta tui
 ```
 
+See the [TUI manual](https://dandavison.github.io/delta/tui.html) and [below](#tui-mode) for videos.
+
 The TUI is experimental: unlike delta itself, the TUI will for the time being make breaking changes
 to its UI, CLI, and config as it evolves.
 
-See [below](#tui-mode) for videos.
 
 <details>
-<summary>A complete tui config with ideas for making it look nice</summary>
+<summary><b>A complete tui config with ideas for making it look nice</b></summary>
 
 ```gitconfig
 [pager]
     diff = delta tui
     show = delta tui
     log = delta tui
+    status = delta tui
+    blame = delta tui
+
+[sequence]
+    # Edit `git rebase -i` todo lists in delta tui.
+    editor = delta tui sequence-editor
 
 # Everything below is optional: suggestions to show what is available.
 
@@ -97,10 +105,8 @@ See [below](#tui-mode) for videos.
     log-args = --date=relative
     log-args = --pretty=commit-format
     show-args = --pretty=commit-format-full
-    # Head each file with its `git diff --stat` row.
-    file-header = stat
-    # Open every patch with its files folded.
-    start-folded = true
+    # Show a folded file as delta's file header, rather than its diffstat row.
+    # file-folded-style = file-style
     # A view of your own; use H to bind features, views, and commands to keys.
     view = ignore-whitespace {command} -w
 
@@ -124,7 +130,7 @@ Delta has many features and is very customizable; please see `delta -h` (short h
 
 ## Features
 
-- Interactive TUI (`delta tui`)
+- Interactive TUI (`delta tui`): stage lines from delta's output, run git operations, review code with comment threads, discuss it with a coding agent, and review GitHub PRs ([manual](https://dandavison.github.io/delta/tui.html))
 - Language syntax highlighting
 - Word-level diff highlighting
 - Side-by-side view with line-wrapping
@@ -238,7 +244,7 @@ Here's what `git show` can look like with git configured to use delta:
     side-by-side = true
 ```
 
-By default, side-by-side view has line-numbers activated, and has syntax highlighting in both the left and right panels: [[config](#side-by-side-view-1)]
+By default, side-by-side view has line-numbers activated, and has syntax highlighting in both the left and right panels: [[config](https://dandavison.github.io/delta/delta-configs-used-in-screenshots.html#side-by-side-view)]
 
 <table><tr><td><img width=800px src="https://user-images.githubusercontent.com/52205/87230973-412eb900-c381-11ea-8aec-cc200290bd1b.png" alt="image" /></td></tr></table>
 
@@ -282,7 +288,8 @@ Side-by-side view wraps long lines automatically:
 [[User manual](https://dandavison.github.io/delta/tui.html)]
 
 `delta tui` is an interactive git client and pager that renders with delta: navigate, fold, stage
-and discard in delta's output. Its codebase started as a fork of
+and discard in delta's output, review code with comment threads, discuss it with a coding agent, and
+review GitHub PRs. Its codebase started as a fork of
 [gitu](https://github.com/altsem/gitu) by altsem, the UI of which was inspired by
 [Magit](https://magit.vc/).
 

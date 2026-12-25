@@ -32,9 +32,19 @@ fn compute_is_word_diff() -> bool {
         | CallingProcess::GitShow(cmd_line, _)
         | CallingProcess::GitLog(cmd_line)
         | CallingProcess::GitReflog(cmd_line) => {
-            cmd_line.long_options.contains("--word-diff")
-                || cmd_line.long_options.contains("--word-diff-regex")
-                || cmd_line.long_options.contains("--color-words")
+            // Apply the options in order, as git does.
+            let mut is_word_diff = false;
+            for option in &cmd_line.long_options {
+                let (name, value) = option
+                    .split_once('=')
+                    .map_or((option.as_str(), None), |(n, v)| (n, Some(v)));
+                match name {
+                    "--word-diff" => is_word_diff = value != Some("none"),
+                    "--color-words" | "--word-diff-regex" => is_word_diff = true,
+                    _ => {}
+                }
+            }
+            is_word_diff
         }
         _ => false,
     }
@@ -73,7 +83,7 @@ impl StateMachine<'_> {
         if self.painter.minus_lines.len() > self.config.line_buffer_size
             || self.painter.plus_lines.len() > self.config.line_buffer_size
         {
-            self.painter.paint_buffered_minus_and_plus_lines();
+            self.painter.paint_full_line_buffers();
         }
         if let State::HunkHeader(_, parsed_hunk_header, line, raw_line) = &self.state.clone() {
             self.emit_hunk_header_line(parsed_hunk_header, line, raw_line)?;
@@ -98,7 +108,7 @@ impl StateMachine<'_> {
                     self.painter.paint_buffered_minus_and_plus_lines();
                 }
                 let n_parents = diff_type.n_parents();
-                let line = prepare(&self.line, n_parents, self.config);
+                let line = self.prepare_with_line_ending(n_parents);
                 let state = HunkMinus(diff_type, raw_line);
                 self.painter.minus_lines.push((line, state.clone()));
                 self.minus_line_counter.count_line();
@@ -106,7 +116,7 @@ impl StateMachine<'_> {
             }
             Some(HunkPlus(diff_type, raw_line)) => {
                 let n_parents = diff_type.n_parents();
-                let line = prepare(&self.line, n_parents, self.config);
+                let line = self.prepare_with_line_ending(n_parents);
                 let state = HunkPlus(diff_type, raw_line);
                 self.painter.plus_lines.push((line, state.clone()));
                 state
@@ -121,7 +131,11 @@ impl StateMachine<'_> {
                 } else {
                     diff_type.n_parents()
                 };
-                let line = prepare(&self.line, n_parents, self.config);
+                let line = if self.config.raw {
+                    self.prepare_with_line_ending(n_parents)
+                } else {
+                    prepare(&self.line, n_parents, self.config)
+                };
                 let state = State::HunkZero(diff_type, raw_line);
                 self.painter.paint_zero_line(&line, state.clone());
                 self.minus_line_counter.count_line();
@@ -150,7 +164,7 @@ impl StateMachine<'_> {
                     && self.painter.plus_lines.is_empty()
                     && matches!(
                         self.painter.minus_lines.last(),
-                        Some((line, HunkMinus(Unified, _))) if line == "- \n"
+                        Some((line, HunkMinus(Unified, _))) if line == "- \n" || line == "- \r\n"
                     );
                 if signature_separator {
                     self.painter.minus_lines.pop();
@@ -162,12 +176,24 @@ impl StateMachine<'_> {
                 self.painter
                     .output_buffer
                     .push_str(&tabs::expand(&self.raw_line, &self.config.tab_cfg));
+                if self.line_ends_with_cr && self.config.raw {
+                    self.painter.output_buffer.push('\r');
+                }
                 self.painter.output_buffer.push('\n');
                 State::HunkZero(Unified, None)
             }
         };
         self.painter.emit()?;
         Ok(true)
+    }
+
+    /// Like `prepare`, but keeping the CR of a CR LF line ending: "line\r\n".
+    fn prepare_with_line_ending(&self, n_parents: usize) -> String {
+        let mut line = prepare(&self.line, n_parents, self.config);
+        if self.line_ends_with_cr {
+            line.insert(line.len() - 1, '\r');
+        }
+        line
     }
 }
 
@@ -244,7 +270,9 @@ fn new_line_state(
     let (prefix_char, prefix, in_merge_conflict) = match diff_type.clone() {
         Unified => (new_line.chars().next(), None, None),
         Combined(Number(n_parents), in_merge_conflict) => {
-            let prefix = &new_line[..min(n_parents, new_line.len())];
+            // A hunk line's prefix is ASCII, so a line whose prefix would end inside a
+            // multi-byte character is not a hunk line.
+            let prefix = new_line.get(..min(n_parents, new_line.len()))?;
             let prefix_char = match prefix.chars().find(|c| c == &'-' || c == &'+') {
                 Some(c) => Some(c),
                 None => match prefix.chars().find(|c| c != &' ') {
@@ -415,8 +443,181 @@ Custom signature\n\n";
         .expect_raw_contains("\n-- \nCustom signature\n\n");
     }
 
+    const FORMAT_PATCH_SERIES: &str = "\
+From 1111111111111111111111111111111111111111 Mon Sep 17 00:00:00 2001
+Subject: [PATCH 1/2] One
+
+---
+ f | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/f b/f
+--- a/f
++++ b/f
+@@ -1 +1 @@
+-a
++b
+-- 
+2.55.0
+
+From 2222222222222222222222222222222222222222 Mon Sep 17 00:00:00 2001
+Subject: [PATCH 2/2] Two
+
+---
+ f | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/f b/f
+--- a/f
++++ b/f
+@@ -1 +1 @@
+-b
++c
+-- 
+2.55.0
+";
+
+    #[test]
+    fn test_format_patch_series_later_patch_is_not_a_hunk() {
+        // The "---" line and the diffstat of the second patch are not lines of the first patch's
+        // hunk: they are shown unchanged, as those of the first patch are.
+        let output = run_delta(FORMAT_PATCH_SERIES, &make_config_from_args(&[]));
+        let output = strip_ansi_codes(&output);
+        assert_eq!(
+            output.matches("\n---\n f | 2 +-\n").count(),
+            2,
+            "{}",
+            output
+        );
+        DeltaTest::with_args(&["--color-only"])
+            .with_input(FORMAT_PATCH_SERIES)
+            .expect_raw_contains("\nSubject: [PATCH 2/2] Two\n\n---\n f | 2 +-\n");
+    }
+
+    #[test]
+    fn test_format_patch_series_after_mode_change() {
+        // A patch with no hunk, here a mode change, used to hide the patches after it.
+        let input = "\
+From 1111111111111111111111111111111111111111 Mon Sep 17 00:00:00 2001
+Subject: [PATCH 1/2] Make f executable
+
+---
+ f | 0
+ 1 file changed, 0 insertions(+), 0 deletions(-)
+ mode change 100644 => 100755 f
+
+diff --git a/f b/f
+old mode 100644
+new mode 100755
+-- 
+2.55.0
+
+From 2222222222222222222222222222222222222222 Mon Sep 17 00:00:00 2001
+Subject: [PATCH 2/2] Two
+
+---
+ f | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/f b/f
+--- a/f
++++ b/f
+@@ -1 +1 @@
+-b
++c
+-- 
+2.55.0
+";
+        DeltaTest::with_args(&[])
+            .with_input(input)
+            .expect_contains("\nf (mode +x)\n")
+            .expect_contains("\nSubject: [PATCH 2/2] Two\n\n---\n f | 2 +-\n");
+    }
+
+    // `git log -p --cc --format=%s`: the subject of the next commit follows the merge commit's
+    // combined diff hunk directly, without the indentation of the default format.
+    const COMBINED_DIFF_FOLLOWED_BY_MULTIBYTE_LINE: &str = "\
+merge
+
+diff --cc f
+index 797be14,0c02ccc..db3c03a
+--- a/f
++++ b/f
+@@@ -1,3 -1,3 +1,3 @@@
+  a
+- Y
+ -X
+++Z
+  c
+✨ add Y
+";
+
+    #[test]
+    fn test_line_starting_with_multibyte_char_after_combined_diff_hunk() {
+        for args in [&[][..], &["--side-by-side"]] {
+            let output = run_delta(
+                COMBINED_DIFF_FOLLOWED_BY_MULTIBYTE_LINE,
+                &make_config_from_args(args),
+            );
+            assert!(
+                strip_ansi_codes(&output)
+                    .lines()
+                    .any(|line| line == "✨ add Y"),
+                "args: {:?}\n{}",
+                args,
+                output
+            );
+        }
+        let output = run_delta(
+            COMBINED_DIFF_FOLLOWED_BY_MULTIBYTE_LINE,
+            &make_config_from_args(&["--color-only"]),
+        );
+        assert_eq!(
+            strip_ansi_codes(&output),
+            COMBINED_DIFF_FOLLOWED_BY_MULTIBYTE_LINE
+        );
+    }
+
     mod word_diff {
         use super::*;
+        use crate::handlers::hunk::compute_is_word_diff;
+        use crate::utils::process::tests::FakeParentArgs;
+
+        #[test]
+        fn test_is_word_diff() {
+            for (command, expected) in [
+                ("git diff", false),
+                ("git diff --word-diff", true),
+                ("git diff --word-diff=color", true),
+                ("git show --word-diff=plain", true),
+                ("git log -p --word-diff=porcelain", true),
+                ("git diff --color-words", true),
+                ("git diff --color-words=.", true),
+                ("git diff --word-diff-regex=.", true),
+                ("git diff --word-diff=none", false),
+                ("git show --word-diff=none", false),
+                ("git log -p --word-diff=none", false),
+                ("git reflog -p --word-diff=none", false),
+                ("git diff --word-diff --word-diff=none", false),
+                ("git diff --color-words --word-diff=none", false),
+                ("git diff --word-diff=none --word-diff", true),
+                ("git diff --word-diff=none --color-words", true),
+                // --word-diff-regex turns on word diff if it is not already on.
+                ("git diff --word-diff=none --word-diff-regex=.", true),
+                ("git diff --word-diff-regex=. --word-diff=none", false),
+            ] {
+                let _args = FakeParentArgs::for_scope(command);
+                assert_eq!(compute_is_word_diff(), expected, "{command}");
+            }
+        }
+
+        #[test]
+        fn test_word_diff_none_is_rendered_as_normal_diff() {
+            let config = make_config_from_args(&[]);
+            let expected = run_delta(GIT_DIFF_WITH_COLOR, &config);
+            let _args = FakeParentArgs::for_scope("git diff --word-diff=none");
+            assert_eq!(run_delta(GIT_DIFF_WITH_COLOR, &config), expected);
+        }
 
         #[test]
         fn test_word_diff() {
