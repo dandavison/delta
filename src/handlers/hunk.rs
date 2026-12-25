@@ -119,6 +119,7 @@ impl StateMachine<'_> {
                 let line = self.prepare_with_line_ending(n_parents);
                 let state = HunkPlus(diff_type, raw_line);
                 self.painter.plus_lines.push((line, state.clone()));
+                self.plus_line_counter.count_line();
                 state
             }
             Some(HunkZero(diff_type, raw_line)) => {
@@ -139,6 +140,7 @@ impl StateMachine<'_> {
                 let state = State::HunkZero(diff_type, raw_line);
                 self.painter.paint_zero_line(&line, state.clone());
                 self.minus_line_counter.count_line();
+                self.plus_line_counter.count_line();
                 state
             }
             _ if self.line.starts_with('\\')

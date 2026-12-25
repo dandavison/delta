@@ -9,7 +9,7 @@ use crate::config::Config;
 use crate::config::GrepType;
 use crate::features;
 use crate::handlers::grep;
-use crate::handlers::hunk_header::{AmbiguousDiffMinusCounter, ParsedHunkHeader};
+use crate::handlers::hunk_header::{AmbiguousDiffCounter, ParsedHunkHeader};
 use crate::handlers::{self, merge_conflict};
 use crate::paint::Painter;
 use crate::style::DecorationStyle;
@@ -115,7 +115,8 @@ pub struct StateMachine<'a> {
     pub current_file_pair: Option<(String, String)>,
     pub handled_diff_header_header_line_file_pair: Option<(String, String)>,
     pub blame_key_colors: HashMap<String, String>,
-    pub minus_line_counter: AmbiguousDiffMinusCounter,
+    pub minus_line_counter: AmbiguousDiffCounter,
+    pub plus_line_counter: AmbiguousDiffCounter,
     /// With `--color-only`, file header rows written before the file's path is
     /// known (`write_color_only_header_row`).
     pub held_header_rows: Vec<u8>,
@@ -157,7 +158,8 @@ impl<'a> StateMachine<'a> {
             painter: Painter::new(writer, config),
             config,
             blame_key_colors: HashMap::new(),
-            minus_line_counter: AmbiguousDiffMinusCounter::not_needed(),
+            minus_line_counter: AmbiguousDiffCounter::not_needed(),
+            plus_line_counter: AmbiguousDiffCounter::not_needed(),
             held_header_rows: Vec::new(),
             hunk_side_by_side: None,
         }
@@ -217,7 +219,8 @@ impl<'a> StateMachine<'a> {
                 // Handle (rare) plain `diff -u file1 file2` header. Done here to avoid having
                 // to introduce and handle a Source::DiffUnifiedAmbiguous variant everywhere.
                 if self.source == Source::DiffUnified && self.line.starts_with("--- ") {
-                    self.minus_line_counter = AmbiguousDiffMinusCounter::prepare_to_count();
+                    self.minus_line_counter = AmbiguousDiffCounter::prepare_to_count();
+                    self.plus_line_counter = AmbiguousDiffCounter::prepare_to_count();
                 }
             }
         }
