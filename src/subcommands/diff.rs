@@ -34,8 +34,10 @@ pub fn build_diff_cmd(
         diff_args[0] = format!("-{}", diff_args[0])
     }
 
-    let resolved_minus = resolve_symlink(minus_file, config)?;
-    let resolved_plus = resolve_symlink(plus_file, config)?;
+    // Resolve both before returning, so that if both are missing then both are reported.
+    let resolved_minus = resolve_path(minus_file, config);
+    let resolved_plus = resolve_path(plus_file, config);
+    let (resolved_minus, resolved_plus) = (resolved_minus?, resolved_plus?);
 
     // https://stackoverflow.com/questions/22706714/why-does-git-diff-not-work-with-process-substitution
     // git <2.42 does not support process substitution
@@ -77,10 +79,19 @@ fn via_process_substitution(f: &Path) -> bool {
     f.starts_with("/proc/self/fd/") || f.starts_with("/dev/fd/")
 }
 
+/// Paths that `git diff --no-index` handles itself, without looking them up on disk.
+fn is_special_to_git(path: &Path) -> bool {
+    path == Path::new("-")
+        || path == Path::new("/dev/null")
+        || (cfg!(windows) && path.as_os_str().eq_ignore_ascii_case("nul"))
+}
+
 /// If `path` is a symlink (and not a process-substitution fd), resolve it to its target so
 /// `git diff --no-index` diffs the target's contents instead of the symlink path string.
-fn resolve_symlink(path: &Path, config: &config::Config) -> Result<PathBuf, i32> {
-    if via_process_substitution(path) {
+/// If `path` cannot be accessed, report that and return the error exit code: git would exit with
+/// 1, which also means "files differ".
+fn resolve_path(path: &Path, config: &config::Config) -> Result<PathBuf, i32> {
+    if via_process_substitution(path) || is_special_to_git(path) {
         return Ok(path.to_path_buf());
     }
     match std::fs::symlink_metadata(path) {
@@ -100,7 +111,11 @@ fn resolve_symlink(path: &Path, config: &config::Config) -> Result<PathBuf, i32>
             }
             Ok(resolved)
         }
-        _ => Ok(path.to_path_buf()),
+        Ok(_) => Ok(path.to_path_buf()),
+        Err(err) => {
+            eprintln!("delta: {}: {err}", path.display());
+            Err(config.error_exit_code)
+        }
     }
 }
 
@@ -207,6 +222,28 @@ mod main_tests {
                 ExpectDiff::No => false,
             }
         );
+    }
+
+    #[rstest]
+    #[case("Cargo.toml", "does-not-exist", 2)]
+    #[case("does-not-exist", "Cargo.toml", 2)]
+    #[case("does-not-exist", "does-not-exist-either", 2)]
+    #[case("src", "does-not-exist", 2)]
+    #[case("/dev/null", "does-not-exist", 2)]
+    #[case("Cargo.toml", "Cargo.toml/does-not-exist", 2)]
+    // Not looked up on disk, so not reported as missing (on Windows it does not exist there).
+    #[case("/dev/null", "Cargo.toml", 1)]
+    fn test_diff_missing_file_exit_code(
+        #[case] file_a: &str,
+        #[case] file_b: &str,
+        #[case] expected: i32,
+    ) {
+        let mut writer = Cursor::new(vec![]);
+        let runargs = ["--no-gitconfig", file_a, file_b].map(OsString::from);
+        let exit_code = crate::run_app(runargs.to_vec(), Some(&mut writer)).unwrap();
+
+        assert_eq!(exit_code, expected);
+        assert_eq!(writer.get_ref().is_empty(), expected == 2);
     }
 
     #[cfg(unix)]
