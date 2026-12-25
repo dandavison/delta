@@ -171,6 +171,16 @@ mod tests {
     }
 
     #[test]
+    fn test_rg_output_color_only_is_passed_through() {
+        let data = r#"{"type":"begin","data":{"path":{"text":"a.py"}}}
+{"type":"match","data":{"path":{"text":"a.py"},"lines":{"text":"x = foo\n"},"line_number":1,"absolute_offset":0,"submatches":[{"match":{"text":"foo"},"start":4,"end":7}]}}
+{"type":"end","data":{"path":{"text":"a.py"},"binary_offset":null,"stats":{"elapsed":{"secs":0,"nanos":1,"human":"0s"},"searches":1,"searches_with_match":1,"bytes_searched":8,"bytes_printed":1,"matched_lines":1,"matches":1}}}
+"#;
+        let result = DeltaTest::with_args(&["--color-only"]).with_input(data);
+        assert_eq!(result.raw_output, data);
+    }
+
+    #[test]
     fn test_deserialize() {
         let line = r#"{"type":"match","data":{"path":{"text":"src/cli.rs"},"lines":{"text":"    fn from_clap_and_git_config(\n"},"line_number":null,"absolute_offset":35837,"submatches":[{"match":{"text":"fn"},"start":4,"end":6}]}}"#;
         let ripgrep_line: RipGrepLine = serde_json::from_str(line).unwrap();
