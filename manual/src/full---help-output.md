@@ -32,8 +32,9 @@ Options:
       --blame-format <FMT>
           Format string for git blame commit metadata.
 
-          Available placeholders are "{timestamp}", "{author}", and
-          "{commit}".
+          Available placeholders are "{timestamp}", "{author}", "{initials}",
+          and "{commit}". "{initials}" is the first character of each word in
+          the author name, e.g. "JD" for "John Doe".
 
           [default: "{timestamp:<15} {author:<15.14} {commit:<8}"]
 
@@ -119,6 +120,10 @@ Options:
       --dark
           Use default colors appropriate for a dark terminal background.
 
+          Without --dark or --light, delta asks the terminal for its
+          background color (see --detect-dark-light). Settings in a [delta
+          "dark"] git config section apply when delta uses dark colors.
+
           For more control, see the style options and --syntax-theme.
 
       --default-language <LANG>
@@ -135,6 +140,11 @@ Options:
           its colors.
 
           Ignored if either `--dark` or `--light` is specified.
+
+          If delta does not query the terminal, or gets no answer, it uses
+          dark colors, or light ones if --syntax-theme is a light theme.
+          Programs that run delta in their own terminal, such as lazygit, may
+          not answer; use --dark or --light there.
 
           Querying the terminal for its colors requires "exclusive" access
           since delta reads/writes from the terminal and enables/disables raw
@@ -473,6 +483,10 @@ Options:
 
       --light
           Use default colors appropriate for a light terminal background.
+
+          Without --dark or --light, delta asks the terminal for its
+          background color (see --detect-dark-light). Settings in a [delta
+          "light"] git config section apply when delta uses light colors.
 
           For more control, see the style options and --syntax-theme.
 

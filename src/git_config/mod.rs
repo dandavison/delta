@@ -38,15 +38,86 @@ impl Clone for GitConfig {
     }
 }
 
+/// Stop libgit2 reading `~/.config/git/config` when `GIT_CONFIG_GLOBAL` is set, as git does. This
+/// also stops libgit2 finding the ignore and attributes files in `~/.config/git`, which git still
+/// reads, so the TUI, which uses libgit2 for ignore files, does not call this; there, delta still
+/// reads `~/.config/git/config` in a repository when `GIT_CONFIG_GLOBAL` is set. Call this before
+/// starting any threads.
+pub fn init() {
+    if std::env::var_os("GIT_CONFIG_GLOBAL").is_some() {
+        // SAFETY: no other thread exists yet.
+        unsafe { git2::opts::set_search_path(git2::ConfigLevel::XDG, "") }.unwrap_or_else(|err| {
+            crate::fatal(format!("Failed to read git config: {}", err.message()));
+        });
+    }
+}
+
 /// The repository at or above `dir`, and the git config delta reads there: the repository's, or
-/// outside a repository the user's and the system's.
+/// outside a repository the user's and the system's. Like git, this honors `GIT_CONFIG_GLOBAL`,
+/// `GIT_CONFIG_SYSTEM` and `GIT_CONFIG_NOSYSTEM`.
 pub fn open(dir: Option<&std::path::Path>) -> (Option<git2::Repository>, Option<git2::Config>) {
-    let repo = dir.and_then(|dir| git2::Repository::discover(dir).ok());
+    let no_system = git_config_nosystem();
+    let repo = dir.and_then(|dir| {
+        // FROM_ENV makes libgit2 read the GIT_CONFIG_* environment variables.
+        git2::Repository::open_ext(
+            dir,
+            git2::RepositoryOpenFlags::FROM_ENV,
+            std::iter::empty::<&std::ffi::OsStr>(),
+        )
+        .ok()
+    });
     let config = match &repo {
         Some(repo) => repo.config().ok(),
-        None => git2::Config::open_default().ok(),
+        None => open_global_and_system(no_system).ok(),
     };
     (repo, config)
+}
+
+/// The user's and the system's git config. `git2::Config::open_default` ignores the GIT_CONFIG_*
+/// environment variables, so when one is set this adds the files that git would read.
+fn open_global_and_system(no_system: bool) -> Result<git2::Config, git2::Error> {
+    use git2::ConfigLevel;
+    use std::env::var_os;
+    use std::path::PathBuf;
+
+    let global = var_os("GIT_CONFIG_GLOBAL").map(PathBuf::from);
+    let system = var_os("GIT_CONFIG_SYSTEM").map(PathBuf::from);
+    if global.is_none() && system.is_none() && !no_system {
+        return git2::Config::open_default();
+    }
+
+    let mut config = git2::Config::new()?;
+    if !no_system {
+        if let Some(path) = system.or_else(|| git2::Config::find_system().ok()) {
+            config.add_file(&path, ConfigLevel::System, false)?;
+        }
+    }
+    match global {
+        Some(path) => config.add_file(&path, ConfigLevel::Global, false)?,
+        None => {
+            if let Ok(path) = git2::Config::find_xdg() {
+                config.add_file(&path, ConfigLevel::XDG, false)?;
+            }
+            if let Ok(path) = git2::Config::find_global() {
+                config.add_file(&path, ConfigLevel::Global, false)?;
+            }
+        }
+    }
+    Ok(config)
+}
+
+/// Whether `GIT_CONFIG_NOSYSTEM` says not to read the system git config. Like git, this exits with
+/// an error when the value is not a boolean.
+fn git_config_nosystem() -> bool {
+    match std::env::var_os("GIT_CONFIG_NOSYSTEM") {
+        Some(value) => git2::Config::parse_bool(value.clone()).unwrap_or_else(|_| {
+            crate::fatal(format!(
+                "GIT_CONFIG_NOSYSTEM='{}' is not valid. Set it to true or false, or unset it.",
+                value.to_string_lossy()
+            ))
+        }),
+        None => false,
+    }
 }
 
 impl GitConfig {

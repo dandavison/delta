@@ -1,13 +1,35 @@
 # TUI mode
 
-`delta tui` is an interactive git client and pager whose diffs are rendered by delta. You can
-stage, fold and navigate delta's output whatever its layout: side-by-side, line numbers etc. do not
-prevent staging individual lines. It is based on [gitu](https://github.com/altsem/gitu) by altsem, a
-git client inspired by Magit, and is embedded via a [fork](https://github.com/dandavison/delta-tui).
+`delta tui` is an interactive git client and pager based on a fork of [gitu](https://github.com/altsem/gitu).
 
 **The TUI is experimental: config and behavior may change backwards-incompatibly.**
 
 See the [README TUI section](https://github.com/dandavison/delta/#tui-mode) for videos.
+
+The first key to know is `?`: it lists the actions available on the row under the cursor, and their keys.
+
+For full help, give your agent the output of `delta --agent-instructions` (it's formatted as a skill), and see `delta tui --help` and `delta tui --show-config`, or give these to your agent too.
+
+## What you can do
+
+1. Read diffs, commits, logs and blame as delta renders them, in place of `less`, including diffs piped from other programs such as `gh pr diff`: fold files and hunks, and move by line, hunk, file or commit.
+2. Stage, unstage and discard files, hunks or single lines, in any layout, including side-by-side; apply or reverse a commit's changes, or part of them, in your working tree.
+3. Open the line under the cursor in your editor. Go from a log into a commit and from a commit into a file, and back out again.
+4. Write comment threads on lines and files of uncommitted changes, commits, branches and whole files, to review your own or a coding agent's work. Threads stay on their lines as the code changes.
+5. Review a branch: its diff against its base, with its comment threads.
+6. Discuss code with a coding agent: send it a message from a thread, and see its progress and reply in the thread. An agent's comments that you haven't answered stand out.
+7. Review a GitHub PR: see its state, CI checks, description and other people's comments, mark files as viewed, and post your comments to your pending review on GitHub. Create a draft PR, and check out a PR by number or URL.
+8. Read a branch's diff as a walkthrough written by an agent: in chapters, in an order that explains the change.
+9. Change the git command in view: edit it, hide files, show only some files, or widen or narrow the diff context.
+10. Turn side-by-side, line numbers, difftastic, markdown rendering and your own delta features on and off, and try delta's themes on the screen in view.
+11. Commit (including amend and fixup), and manage branches, remotes and stashes; fetch, pull and push; merge, revert and cherry-pick; reset; rebase, editing an interactive rebase's list of commits to reorder, reword, edit, squash, fix up and drop them.
+12. See the repository's status: staged, unstaged and untracked files, stashes and recent commits. It refreshes when the repository changes outside.
+13. Open any file whole, with its comment threads, also outside a git repository. Markdown files are rendered, with foldable sections, images, and diagrams drawn from code blocks.
+14. Search the screen, and search the repository with `delta rgi`.
+15. Run your own shell commands and git views from a key, on the commit, file, branch or line under the cursor.
+16. Copy a commit's hash, diff a commit against `HEAD`, and list branches and tags.
+17. Read and write comments and reviews from the command line, for scripts and agents.
+18. See the actions available on the row under the cursor, and their keys, with `?`; rebind any key, and use the mouse.
 
 ## Setup
 

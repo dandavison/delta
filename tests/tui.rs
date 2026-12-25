@@ -1,7 +1,7 @@
 // These run the delta binary, which prints nothing when CI runs the Linux ARM tests under emulation
 // with cross.
 #![cfg(all(
-    feature = "gitu",
+    feature = "tui",
     not(all(target_os = "linux", any(target_arch = "arm", target_arch = "aarch64")))
 ))]
 

@@ -38,7 +38,7 @@ const TERM_FALLBACK_WIDTH: usize = 79;
     max_term_width = usize::MAX,
 )]
 pub struct Opt {
-    #[cfg(feature = "gitu")]
+    #[cfg(feature = "tui")]
     #[arg(long = "agent-instructions", hide = true)]
     /// Print instructions for AI agents on using delta.
     ///
@@ -63,7 +63,8 @@ pub struct Opt {
     )]
     /// Format string for git blame commit metadata.
     ///
-    /// Available placeholders are "{timestamp}", "{author}", and "{commit}".
+    /// Available placeholders are "{timestamp}", "{author}", "{initials}", and "{commit}".
+    /// "{initials}" is the first character of each word in the author name, e.g. "JD" for "John Doe".
     pub blame_format: String,
 
     #[arg(long = "blame-palette", value_name = "COLORS")]
@@ -153,6 +154,10 @@ pub struct Opt {
     #[arg(long = "dark")]
     /// Use default colors appropriate for a dark terminal background.
     ///
+    /// Without --dark or --light, delta asks the terminal for its background color (see
+    /// --detect-dark-light). Settings in a [delta "dark"] git config section apply when delta uses
+    /// dark colors.
+    ///
     /// For more control, see the style options and --syntax-theme.
     pub dark: bool,
 
@@ -166,6 +171,10 @@ pub struct Opt {
     /// Detect whether or not the terminal is dark or light by querying for its colors.
     ///
     /// Ignored if either `--dark` or `--light` is specified.
+    ///
+    /// If delta does not query the terminal, or gets no answer, it uses dark colors, or light ones
+    /// if --syntax-theme is a light theme. Programs that run delta in their own terminal, such as
+    /// lazygit, may not answer; use --dark or --light there.
     ///
     /// Querying the terminal for its colors requires "exclusive" access
     /// since delta reads/writes from the terminal and enables/disables raw mode.
@@ -556,6 +565,10 @@ pub struct Opt {
 
     #[arg(long = "light")]
     /// Use default colors appropriate for a light terminal background.
+    ///
+    /// Without --dark or --light, delta asks the terminal for its background color (see
+    /// --detect-dark-light). Settings in a [delta "light"] git config section apply when delta uses
+    /// light colors.
     ///
     /// For more control, see the style options and --syntax-theme.
     pub light: bool,
@@ -1016,7 +1029,7 @@ pub struct Opt {
     /// need to do anything.
     pub true_color: String,
 
-    #[cfg(feature = "gitu")]
+    #[cfg(feature = "tui")]
     #[arg(long = "tui", alias = "gitu", hide = true)]
     /// --tui and --gitu are aliases for `delta tui`. They are not listed in help output.
     pub tui: bool,
@@ -1642,7 +1655,7 @@ mod tests {
 
     /// The help says to run the TUI with `delta tui`. `--tui` and `--gitu` still run it, as delta
     /// 0.22.0 did, but are not listed.
-    #[cfg(feature = "gitu")]
+    #[cfg(feature = "tui")]
     #[test]
     fn help_says_to_run_the_tui_with_delta_tui() {
         let help = Opt::command().render_help().to_string();
@@ -1653,7 +1666,7 @@ mod tests {
 
     /// `--agent-instructions` is for an experimental feature of the TUI, which refuses it unless
     /// git config's `[delta]` section has `experimental = true`, so the help doesn't list it.
-    #[cfg(feature = "gitu")]
+    #[cfg(feature = "tui")]
     #[test]
     fn help_does_not_list_agent_instructions() {
         let help = Opt::command().render_help().to_string();

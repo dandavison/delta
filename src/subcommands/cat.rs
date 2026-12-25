@@ -390,7 +390,7 @@ fn render_source(
     render_markdown_enabled: bool,
     writer: &mut dyn Write,
 ) -> io::Result<()> {
-    #[cfg(feature = "gitu")]
+    #[cfg(feature = "tui")]
     if render_markdown_enabled
         && args.lines.is_empty()
         && args.highlight_lines.is_empty()
@@ -407,7 +407,7 @@ fn render_source(
             writer,
         );
     }
-    #[cfg(not(feature = "gitu"))]
+    #[cfg(not(feature = "tui"))]
     let _ = (color_mode, render_markdown_enabled);
 
     render_code_reader(
@@ -618,7 +618,7 @@ pub(crate) fn line_number_gutter(number: &str, separator_style: Style) -> String
     format!("{number} {separator} ")
 }
 
-#[cfg(feature = "gitu")]
+#[cfg(feature = "tui")]
 #[allow(clippy::too_many_arguments)]
 fn render_markdown_output(
     content: &str,
@@ -715,7 +715,7 @@ fn render_markdown_output(
 
 /// Remove OSC 8 hyperlink open/close sequences (`\x1b]8;...;...\x1b\\` or `\x07`) while keeping
 /// the visible link text intact.
-#[cfg(feature = "gitu")]
+#[cfg(feature = "tui")]
 fn strip_osc8_hyperlinks(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut rest = s;

@@ -13,10 +13,14 @@ impl StateMachine<'_> {
         // asking for records, the first line of each commit in a `git log` with
         // or without `--oneline` and `--graph`, or of each stash in `git stash
         // list`, also starts a commit, passed through undrawn with its record.
+        // So does the "From <commit> ..." line that starts each patch of a
+        // `git format-patch` series, so that the lines after it are not taken
+        // for lines of the previous patch's last hunk.
         // A line of `git blame` output starts with a hash too, but is never a
         // commit header.
         let styled = self.config.commit_regex.is_match(&self.line);
-        if !styled && !self.is_unstyled_log_commit_line() {
+        if !styled && !self.is_unstyled_log_commit_line() && !is_format_patch_from_line(&self.line)
+        {
             return Ok(false);
         }
         if parse_git_blame_line(&self.line, &self.config.blame_timestamp_format).is_some() {
@@ -104,6 +108,16 @@ impl StateMachine<'_> {
         commit_id(&self.config.commit_regex, &self.line)
             .map_or(String::new(), |commit| metadata.osc_for_commit(commit))
     }
+}
+
+/// The first line of each patch in `git format-patch` output, or in an mbox of
+/// patches: "From <commit> Mon Sep 17 00:00:00 2001". Git always uses this date.
+fn is_format_patch_from_line(line: &str) -> bool {
+    line.strip_prefix("From ")
+        .and_then(|line| line.strip_suffix(" Mon Sep 17 00:00:00 2001"))
+        .is_some_and(|hash| {
+            matches!(hash.len(), 40 | 64) && hash.bytes().all(|b| b.is_ascii_hexdigit())
+        })
 }
 
 #[cfg(test)]

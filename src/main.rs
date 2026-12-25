@@ -56,7 +56,7 @@ pub mod errors {
 
 #[cfg(not(tarpaulin_include))]
 fn main() -> std::io::Result<()> {
-    #[cfg(feature = "gitu")]
+    #[cfg(feature = "tui")]
     if std::env::args_os()
         .nth(1)
         .is_some_and(|arg| subcommands::gitu::is_tui(&arg))
@@ -65,14 +65,14 @@ fn main() -> std::io::Result<()> {
     }
     // `delta` typed alone in a git repository opens the TUI's status screen. With input piped to it,
     // or outside a git repository, it is the plain renderer, as always.
-    #[cfg(feature = "gitu")]
+    #[cfg(feature = "tui")]
     if std::env::args_os().len() == 1
         && io::stdin().is_terminal()
         && git2::Repository::open_from_env().is_ok()
     {
         process::exit(subcommands::gitu::main(std::iter::empty()));
     }
-    #[cfg(feature = "gitu")]
+    #[cfg(feature = "tui")]
     if let Some(message) = subcommands::gitu::misplaced_tui(std::env::args_os()) {
         eprintln!("{message}");
         process::exit(2);
@@ -84,6 +84,8 @@ fn main() -> std::io::Result<()> {
     {
         process::exit(subcommands::rgi::main(std::env::args_os().skip(2)));
     }
+
+    git_config::init();
 
     // Do this first because both parsing all the input in `run_app()` and
     // listing all processes takes about 50ms on Linux.
@@ -130,7 +132,7 @@ pub fn run_app(
     }
     let opt = opt.unwrap_or_else(|| delta_unreachable("Opt is set"));
 
-    #[cfg(feature = "gitu")]
+    #[cfg(feature = "tui")]
     if opt.agent_instructions {
         // FIXME: revert this. delta-gitu 0.1.27 does not have --agent-instructions, so until delta
         // depends on one that does, delta --agent-instructions prints nothing and exits 0 instead

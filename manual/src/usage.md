@@ -2,7 +2,7 @@
 
 The main way to use delta is to configure it as the pager for git: see [Configuration](./configuration.md).
 
-`delta` typed alone in a git repository opens `delta tui`, an interactive git client, at its status screen.
+`delta` typed alone in a git repository opens [`delta tui`](./tui.md), an interactive git client, at its status screen.
 
 Delta can also be used as a shorthand for diffing two files, even if they are not in a git repo: the following two commands do the same thing:
 
