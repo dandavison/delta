@@ -80,10 +80,10 @@ fn error_message(err: &clap::Error) -> String {
 /// and go on to read a diff that is not coming.
 pub fn misplaced_tui(args: impl IntoIterator<Item = OsString>) -> Option<String> {
     let mut args = args.into_iter().skip(1);
-    if args.next().is_some_and(|arg| is_tui(&arg)) {
+    if args.next().is_some_and(|arg| arg == "--" || is_tui(&arg)) {
         return None;
     }
-    args.any(|arg| is_tui_option(&arg)).then(|| {
+    args.take_while(|arg| arg != "--").any(|arg| is_tui_option(&arg)).then(|| {
         format!("To run the TUI, tui must be delta's first argument, as in `delta tui`. {DELTA_OPTIONS_GO_IN_GIT_CONFIG}")
     })
 }
@@ -534,6 +534,18 @@ mod tests {
         assert!(message.contains("[delta]"), "{}", message);
         assert_eq!(misplaced_tui(os_args(&["delta", "--tui"])), None);
         assert_eq!(misplaced_tui(os_args(&["delta", "a", "b"])), None);
+    }
+
+    #[test]
+    fn test_tui_aliases_after_double_dash_are_file_names() {
+        assert_eq!(
+            misplaced_tui(os_args(&["delta", "--", "--tui", "file"])),
+            None
+        );
+        assert_eq!(
+            misplaced_tui(os_args(&["delta", "file", "--", "--gitu"])),
+            None
+        );
     }
 
     #[test]
