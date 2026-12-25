@@ -1,7 +1,7 @@
 // internal subcommands:
 pub mod cat;
 pub mod generate_completion;
-#[cfg(feature = "gitu")]
+#[cfg(feature = "tui")]
 pub mod gitu;
 pub mod list_syntax_themes;
 pub mod parse_ansi;

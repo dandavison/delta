@@ -66,9 +66,9 @@ unicode-width = ">=0.1.14, <0.2.0"
 xdg = "2.4.1"
 
 [features]
-default = ["gitu", "rgi"]
+default = ["tui", "rgi"]
 # `delta tui`: an interactive git client and pager, with delta as its renderer.
-gitu = ["dep:delta-tui", "dep:delta-mdcat", "dep:log", "dep:pulldown-cmark", "dep:simple-logging"]
+tui = ["dep:delta-tui", "dep:delta-mdcat", "dep:log", "dep:pulldown-cmark", "dep:simple-logging"]
 # `delta rgi`: interactive ripgrep + fzf TUI.
 rgi = ["dep:rgi"]
 
