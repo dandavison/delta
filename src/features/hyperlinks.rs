@@ -26,7 +26,18 @@ lazy_static! {
     // Commit hashes can be abbreviated to 7 characters, these necessarily become longer
     // when more objects are in a repository.
     // Note: pure numbers are filtered out later again.
-    static ref COMMIT_HASH_REGEX: Regex = Regex::new(r"\b[0-9a-f]{7,40}\b").unwrap();
+    static ref SHA1_COMMIT_HASH_REGEX: Regex = Regex::new(r"\b[0-9a-f]{7,40}\b").unwrap();
+    static ref SHA256_COMMIT_HASH_REGEX: Regex = Regex::new(r"\b[0-9a-f]{7,64}\b").unwrap();
+}
+
+/// The regex for the commit hashes of the current repository. Longer hashes are matched in a
+/// SHA-256 repository only, since elsewhere 64 hex digits are some other checksum, not a commit.
+fn commit_hash_regex(config: &Config) -> &'static Regex {
+    if config.git_config().is_some_and(|gc| gc.is_sha256()) {
+        &SHA256_COMMIT_HASH_REGEX
+    } else {
+        &SHA1_COMMIT_HASH_REGEX
+    }
 }
 
 /// Examine at most this many hash-like matches per line, since an exhaustive `find_iter` is
@@ -40,14 +51,16 @@ pub fn format_commit_line_with_osc8_commit_hyperlink<'a>(
     config: &Config,
 ) -> Cow<'a, str> {
     if let Some(commit_link_format) = &config.hyperlinks_commit_link_format {
-        format_commit_hyperlinks(line, |commit| {
+        format_commit_hyperlinks(line, commit_hash_regex(config), |commit| {
             commit_link_format.replace("{commit}", commit)
         })
     } else if let Some(repo) = config
         .git_config()
         .and_then(|gc| gc.get_remote_url().as_ref())
     {
-        format_commit_hyperlinks(line, |commit| repo.format_commit_url(commit))
+        format_commit_hyperlinks(line, commit_hash_regex(config), |commit| {
+            repo.format_commit_url(commit)
+        })
     } else {
         Cow::Borrowed(line)
     }
@@ -55,6 +68,7 @@ pub fn format_commit_line_with_osc8_commit_hyperlink<'a>(
 
 fn format_commit_hyperlinks<'a>(
     line: &'a str,
+    commit_hash_regex: &Regex,
     commit_url: impl Fn(&str) -> String,
 ) -> Cow<'a, str> {
     let mut in_osc8_link = false;
@@ -70,7 +84,7 @@ fn format_commit_hyperlinks<'a>(
                 }
             }
             Element::Text(seg_start, seg_end) if !in_osc8_link => {
-                for m in COMMIT_HASH_REGEX.find_iter(&line[seg_start..seg_end]) {
+                for m in commit_hash_regex.find_iter(&line[seg_start..seg_end]) {
                     if matches_examined == MAX_COMMIT_HASH_MATCHES_PER_LINE {
                         break;
                     }
@@ -363,6 +377,23 @@ pub mod tests {
             result,
             "\u{1b}]8;;file:///absolute/path/to/file.rs:1\u{1b}\\file.rs\u{1b}]8;;\u{1b}\\",
         );
+    }
+
+    #[test]
+    fn test_sha256_commit_hyperlinks() {
+        let hash = "f9ad8b4278dec2a3aad30f04756fd5417760b79885351564a87ba62768c29477";
+        let line = format!("commit {hash}");
+        let link =
+            |regex| format_commit_hyperlinks(&line, regex, |commit| format!("HERE:{commit}"));
+        assert_eq!(
+            link(&SHA256_COMMIT_HASH_REGEX),
+            format!("commit \x1b]8;;HERE:{hash}\x1b\\{hash}\x1b]8;;\x1b\\"),
+        );
+        assert_eq!(link(&SHA1_COMMIT_HASH_REGEX), line);
+
+        let line = format!("{hash}0"); // length: 65 > 64
+        let result = format_commit_hyperlinks(&line, &SHA256_COMMIT_HASH_REGEX, str::to_string);
+        assert_eq!(result, line);
     }
 
     #[test]
