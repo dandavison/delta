@@ -521,6 +521,16 @@ pub struct Opt {
     /// <https://dandavison.github.io/delta/hyperlinks.html> for details.
     pub hyperlinks_file_link_format: String,
 
+    #[arg(long = "hyperlinks-host-types", value_name = "HOST_TYPES_MAP")]
+    /// Map custom Git remote hostnames to hosting platform types for hyperlinks (requires --hyperlinks).
+    ///
+    /// Comma-separated list of "HOST => TYPE" entries, where TYPE is one of: github, gitlab,
+    /// codeberg, gitea, forgejo, sourcehut. HOST may optionally include an http:// or https://
+    /// scheme and port. Used for automatic commit and issue/PR hyperlinks (commit hyperlinks only
+    /// for sourcehut) on self-hosted or enterprise instances (e.g.
+    /// --hyperlinks-host-types='github.company.com => github, gitlab.company.com => gitlab').
+    pub hyperlinks_host_types: Option<String>,
+
     #[arg(
         long = "inline-hint-style",
         default_value = "blue",

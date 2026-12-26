@@ -447,6 +447,18 @@ Options:
 
           [default: file://{path}]
 
+      --hyperlinks-host-types <HOST_TYPES_MAP>
+          Map custom Git remote hostnames to hosting platform types for
+          hyperlinks (requires --hyperlinks).
+
+          Comma-separated list of "HOST => TYPE" entries, where TYPE is one
+          of: github, gitlab, codeberg, gitea, forgejo, sourcehut. HOST may
+          optionally include an http:// or https:// scheme and port. Used for
+          automatic commit and issue/PR hyperlinks (commit hyperlinks only
+          for sourcehut) on self-hosted or enterprise instances (e.g.
+          --hyperlinks-host-types='github.company.com => github,
+          gitlab.company.com => gitlab').
+
       --inline-hint-style <STYLE>
           Style string for short inline hint text.
 

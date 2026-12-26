@@ -62,6 +62,7 @@ fn option_values(opt: &cli::Opt) -> Vec<(String, String)> {
     );
     optional_strings!(
         features,
+        hyperlinks_host_types,
         map_styles,
         rgi_alt_editor,
         rgi_editor,
@@ -513,6 +514,17 @@ mod tests {
         show_config(opt, &mut writer).unwrap();
         let s = ansi::strip_ansi_codes(&String::from_utf8(writer).unwrap());
         assert!(s.contains("    side-by-side                  = hunk\n"));
+    }
+
+    #[test]
+    fn test_show_config_hyperlinks_host_types() {
+        let opt = integration_test_utils::make_options_from_args(&[
+            "--hyperlinks-host-types=github.company.com => github",
+        ]);
+        let mut writer = Vec::new();
+        show_config(opt, &mut writer).unwrap();
+        let s = ansi::strip_ansi_codes(&String::from_utf8(writer).unwrap());
+        assert!(s.contains("    hyperlinks-host-types         = github.company.com => github\n"));
     }
 
     #[test]
