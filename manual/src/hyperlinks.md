@@ -19,7 +19,9 @@ For self-hosted or enterprise instances (such as GitHub Enterprise, self-hosted 
     hyperlinks-host-types = "github.company.com => github, http://gitlab.internal:8080 => gitlab, code.example.org => forgejo"
 ```
 
-Supported types are `github`, `gitlab`, `codeberg`, `gitea`, `forgejo`, and `sourcehut`. Each host may optionally include an `http://` or `https://` scheme and port (defaults to `https://`). Matched remotes automatically generate both commit and issue/PR hyperlinks; `hyperlinks-commit-link-format` still overrides commit links if set.
+Supported types are `github`, `gitlab`, `codeberg`, `gitea`, `forgejo`, and `sourcehut`. Each host may optionally include an `http://` or `https://` scheme and port (defaults to `https://`). Matched remotes automatically generate both commit and issue/PR hyperlinks (commit hyperlinks only for `sourcehut`); `hyperlinks-commit-link-format` still overrides commit links if set.
+
+Entries with an explicit scheme or port match that exact HTTP(S) origin (omitted ports match default ports `80`/`443`). A bare hostname acts as a fallback for HTTP(S) remotes and as the default for SSH remotes; without a bare-host entry, SSH remotes use a single unambiguous origin on that host and skip automatic links if multiple origins match.
 
 The links on line numbers (in grep output, as well as diffs) are particularly interesting: with a little bit of effort, they can be made to open your editor or IDE at the correct line.
 Use `hyperlinks-file-link-format` to construct the correct URL for your system.

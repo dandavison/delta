@@ -1177,4 +1177,74 @@ mod custom_host_tests {
             "#42"
         )));
     }
+
+    #[test]
+    fn test_http_and_https_origins_route_independently() {
+        let mut https_config = make_config_from_args(&[
+            "--hyperlinks",
+            "--hyperlinks-host-types",
+            "https://git.example.org:443 => gitlab, http://git.example.org:80 => gitea",
+        ]);
+        https_config.git_config =
+            GitConfig::for_testing_with_remote_url("https://git.example.org:443/org/repo.git");
+
+        let https_output = run_delta("2d54add3 Fix (#1)\n", &https_config);
+        assert!(https_output.contains(&format_osc8_hyperlink(
+            "https://git.example.org/org/repo/-/commit/2d54add3",
+            "2d54add3"
+        )));
+        assert!(https_output.contains(&format_osc8_hyperlink(
+            "https://git.example.org/org/repo/-/issues/1",
+            "#1"
+        )));
+
+        let mut http_config = make_config_from_args(&[
+            "--hyperlinks",
+            "--hyperlinks-host-types",
+            "https://git.example.org:443 => gitlab, http://git.example.org:80 => gitea",
+        ]);
+        http_config.git_config =
+            GitConfig::for_testing_with_remote_url("http://git.example.org:80/org/repo.git");
+
+        let http_output = run_delta("2d54add3 Fix (#1)\n", &http_config);
+        assert!(http_output.contains(&format_osc8_hyperlink(
+            "http://git.example.org/org/repo/commit/2d54add3",
+            "2d54add3"
+        )));
+        assert!(http_output.contains(&format_osc8_hyperlink(
+            "http://git.example.org/org/repo/issues/1",
+            "#1"
+        )));
+    }
+
+    #[test]
+    fn test_ambiguous_ssh_skips_auto_links_but_allows_commit_override() {
+        let mut config = make_config_from_args(&[
+            "--hyperlinks",
+            "--hyperlinks-host-types",
+            "http://git.example.org:8080 => gitea, https://git.example.org:8443 => gitlab",
+        ]);
+        config.git_config =
+            GitConfig::for_testing_with_remote_url("git@git.example.org:org/repo.git");
+
+        let output = run_delta("2d54add3 Fix (#1)\n", &config);
+        assert!(!output.contains("\x1b]8;"));
+
+        let mut override_config = make_config_from_args(&[
+            "--hyperlinks",
+            "--hyperlinks-host-types",
+            "http://git.example.org:8080 => gitea, https://git.example.org:8443 => gitlab",
+            "--hyperlinks-commit-link-format",
+            "https://override.example/c/{commit}",
+        ]);
+        override_config.git_config =
+            GitConfig::for_testing_with_remote_url("git@git.example.org:org/repo.git");
+
+        let override_output = run_delta("2d54add3 Fix (#1)\n", &override_config);
+        assert!(override_output.contains(&format_osc8_hyperlink(
+            "https://override.example/c/2d54add3",
+            "2d54add3"
+        )));
+        assert!(!override_output.contains("/issues/1"));
+    }
 }

@@ -526,9 +526,9 @@ pub struct Opt {
     ///
     /// Comma-separated list of "HOST => TYPE" entries, where TYPE is one of: github, gitlab,
     /// codeberg, gitea, forgejo, sourcehut. HOST may optionally include an http:// or https://
-    /// scheme and port. Used for automatic commit and issue/PR hyperlinks on self-hosted or
-    /// enterprise instances (e.g. --hyperlinks-host-types='github.company.com => github,
-    /// gitlab.company.com => gitlab').
+    /// scheme and port. Used for automatic commit and issue/PR hyperlinks (commit hyperlinks only
+    /// for sourcehut) on self-hosted or enterprise instances (e.g.
+    /// --hyperlinks-host-types='github.company.com => github, gitlab.company.com => gitlab').
     pub hyperlinks_host_types: Option<String>,
 
     #[arg(

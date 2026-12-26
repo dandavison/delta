@@ -26,10 +26,46 @@ impl FromStr for RemoteHostType {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HttpScheme {
+    Http,
+    Https,
+}
+
+impl HttpScheme {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Http => "http",
+            Self::Https => "https",
+        }
+    }
+
+    fn default_port(self) -> u16 {
+        match self {
+            Self::Http => 80,
+            Self::Https => 443,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum HostMatchKey {
+    BareHost(String),
+    Origin {
+        scheme: HttpScheme,
+        host: String,
+        port: u16,
+    },
+}
+
+enum RemoteTransport {
+    Http { scheme: HttpScheme, port: u16 },
+    NonHttp,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct HostTypeEntry {
-    match_host: String,
-    match_port: Option<u16>,
+    key: HostMatchKey,
     host_type: RemoteHostType,
     base_url: String,
 }
@@ -64,9 +100,10 @@ impl RemoteHostTypes {
             }
             let host_type = RemoteHostType::from_str(type_str)?;
             let parsed = parse_host_spec(host_spec, host_type)?;
-            if let Some(existing) = entries.iter_mut().find(|e: &&mut HostTypeEntry| {
-                e.match_host == parsed.match_host && e.match_port == parsed.match_port
-            }) {
+            if let Some(existing) = entries
+                .iter_mut()
+                .find(|e: &&mut HostTypeEntry| e.key == parsed.key)
+            {
                 *existing = parsed;
             } else {
                 entries.push(parsed);
@@ -75,40 +112,64 @@ impl RemoteHostTypes {
         Ok(Self { entries })
     }
 
-    fn resolve(
-        &self,
-        host: &str,
-        http_port: Option<u16>,
-        is_http: bool,
-    ) -> Option<(RemoteHostType, &str)> {
+    fn resolve(&self, host: &str, transport: RemoteTransport) -> Option<(RemoteHostType, &str)> {
         let host_lower = host.to_ascii_lowercase();
-        let mut matched_none_port: Option<&HostTypeEntry> = None;
-        let mut matched_any: Option<&HostTypeEntry> = None;
+        let mut bare_host_match: Option<&HostTypeEntry> = None;
 
-        for entry in &self.entries {
-            if entry.match_host != host_lower {
-                continue;
+        match transport {
+            RemoteTransport::Http { scheme, port } => {
+                for entry in &self.entries {
+                    match &entry.key {
+                        HostMatchKey::Origin {
+                            scheme: s,
+                            host: h,
+                            port: p,
+                        } if *s == scheme && h == &host_lower && *p == port => {
+                            return Some((entry.host_type, &entry.base_url));
+                        }
+                        HostMatchKey::BareHost(h) if h == &host_lower => {
+                            bare_host_match = Some(entry);
+                        }
+                        _ => {}
+                    }
+                }
+                if let Some(entry) = bare_host_match {
+                    return Some((entry.host_type, &entry.base_url));
+                }
+                if port != scheme.default_port() {
+                    return None;
+                }
             }
-            if is_http && entry.match_port == http_port {
-                return Some((entry.host_type, &entry.base_url));
+            RemoteTransport::NonHttp => {
+                let mut single_origin: Option<&HostTypeEntry> = None;
+                let mut origin_count = 0usize;
+                for entry in &self.entries {
+                    match &entry.key {
+                        HostMatchKey::BareHost(h) if h == &host_lower => {
+                            bare_host_match = Some(entry);
+                        }
+                        HostMatchKey::Origin { host: h, .. } if h == &host_lower => {
+                            if origin_count == 0 {
+                                single_origin = Some(entry);
+                            }
+                            origin_count += 1;
+                        }
+                        _ => {}
+                    }
+                }
+
+                if let Some(entry) = bare_host_match {
+                    return Some((entry.host_type, &entry.base_url));
+                }
+                if origin_count == 1 {
+                    return single_origin.map(|entry| (entry.host_type, entry.base_url.as_str()));
+                }
+                if origin_count > 1 {
+                    return None;
+                }
             }
-            if entry.match_port.is_none() {
-                matched_none_port = Some(entry);
-            }
-            matched_any = Some(entry);
         }
 
-        if is_http {
-            if let Some(entry) = matched_none_port {
-                return Some((entry.host_type, &entry.base_url));
-            }
-        } else if let Some(entry) = matched_none_port.or(matched_any) {
-            return Some((entry.host_type, &entry.base_url));
-        }
-
-        if http_port.is_some() {
-            return None;
-        }
         match host_lower.as_str() {
             "github.com" => Some((RemoteHostType::GitHub, "https://github.com")),
             "gitlab.com" => Some((RemoteHostType::GitLab, "https://gitlab.com")),
@@ -164,17 +225,20 @@ fn has_disallowed_host_char(s: &str) -> bool {
 
 fn parse_host_spec(raw: &str, host_type: RemoteHostType) -> Result<HostTypeEntry> {
     let trimmed = raw.strip_suffix('/').unwrap_or(raw);
-    let (scheme, host_port) = match trimmed.split_once("://") {
+    let (explicit_scheme, host_port) = match trimmed.split_once("://") {
         Some((scheme_raw, rest)) => {
-            let scheme = scheme_raw.to_ascii_lowercase();
-            if !matches!(scheme.as_str(), "http" | "https") {
-                return Err(anyhow!(
-                    "Invalid scheme '{scheme_raw}' in hyperlinks-host-types host '{raw}'. Expected 'http' or 'https'."
-                ));
-            }
-            (scheme, rest)
+            let scheme = match scheme_raw.to_ascii_lowercase().as_str() {
+                "http" => HttpScheme::Http,
+                "https" => HttpScheme::Https,
+                _ => {
+                    return Err(anyhow!(
+                        "Invalid scheme '{scheme_raw}' in hyperlinks-host-types host '{raw}'. Expected 'http' or 'https'."
+                    ));
+                }
+            };
+            (Some(scheme), rest)
         }
-        None => ("https".to_string(), trimmed),
+        None => (None, trimmed),
     };
 
     if has_disallowed_host_char(host_port) {
@@ -189,16 +253,31 @@ fn parse_host_spec(raw: &str, host_type: RemoteHostType) -> Result<HostTypeEntry
         ));
     }
 
-    let default_port = if scheme == "http" { 80 } else { 443 };
-    let match_port = raw_port.filter(|&p| p != default_port);
-    let base_url = match match_port {
-        Some(p) => format!("{scheme}://{match_host}:{p}"),
-        None => format!("{scheme}://{match_host}"),
+    let (key, base_url) = if explicit_scheme.is_none() && raw_port.is_none() {
+        (
+            HostMatchKey::BareHost(match_host.clone()),
+            format!("https://{match_host}"),
+        )
+    } else {
+        let scheme = explicit_scheme.unwrap_or(HttpScheme::Https);
+        let port = raw_port.unwrap_or_else(|| scheme.default_port());
+        let base_url = if port == scheme.default_port() {
+            format!("{}://{match_host}", scheme.as_str())
+        } else {
+            format!("{}://{match_host}:{port}", scheme.as_str())
+        };
+        (
+            HostMatchKey::Origin {
+                scheme,
+                host: match_host,
+                port,
+            },
+            base_url,
+        )
     };
 
     Ok(HostTypeEntry {
-        match_host,
-        match_port,
+        key,
         host_type,
         base_url,
     })
@@ -220,45 +299,46 @@ impl GitRemoteRepo {
             return Err(anyhow!("Invalid characters in remote URL."));
         }
 
-        let (host, http_port, is_http, raw_path) =
-            if let Some((scheme_raw, rest)) = s.split_once("://") {
-                let scheme = scheme_raw.to_ascii_lowercase();
-                if !matches!(scheme.as_str(), "https" | "http" | "ssh" | "git") {
-                    return Err(anyhow!("Unsupported remote URL scheme '{scheme_raw}'."));
-                }
-                let (authority, path) = rest
-                    .split_once('/')
-                    .ok_or_else(|| anyhow!("Remote URL is missing a repository path."))?;
-                let host_port = authority.rsplit_once('@').map_or(authority, |(_, hp)| hp);
-                let (host, raw_port) = split_host_and_port(host_port)?;
-                let is_http = matches!(scheme.as_str(), "http" | "https");
-                let http_port = match (scheme.as_str(), raw_port) {
-                    ("https", Some(443)) | ("http", Some(80)) => None,
-                    ("https" | "http", p) => p,
-                    _ => None,
-                };
-                (host, http_port, is_http, path)
-            } else {
-                let (user_host, path) = s
-                    .split_once(':')
-                    .ok_or_else(|| anyhow!("Not a recognized Git remote URL."))?;
-                if user_host.contains('/') {
-                    return Err(anyhow!("Not a recognized Git remote URL."));
-                }
-                let host = user_host.rsplit_once('@').map_or(user_host, |(_, h)| h);
-                (host, None, false, path)
+        let (host, transport, raw_path) = if let Some((scheme_raw, rest)) = s.split_once("://") {
+            let scheme = scheme_raw.to_ascii_lowercase();
+            if !matches!(scheme.as_str(), "https" | "http" | "ssh" | "git") {
+                return Err(anyhow!("Unsupported remote URL scheme '{scheme_raw}'."));
+            }
+            let (authority, path) = rest
+                .split_once('/')
+                .ok_or_else(|| anyhow!("Remote URL is missing a repository path."))?;
+            let host_port = authority.rsplit_once('@').map_or(authority, |(_, hp)| hp);
+            let (host, raw_port) = split_host_and_port(host_port)?;
+            let transport = match scheme.as_str() {
+                "http" => RemoteTransport::Http {
+                    scheme: HttpScheme::Http,
+                    port: raw_port.unwrap_or_else(|| HttpScheme::Http.default_port()),
+                },
+                "https" => RemoteTransport::Http {
+                    scheme: HttpScheme::Https,
+                    port: raw_port.unwrap_or_else(|| HttpScheme::Https.default_port()),
+                },
+                _ => RemoteTransport::NonHttp,
             };
+            (host, transport, path)
+        } else {
+            let (user_host, path) = s
+                .split_once(':')
+                .ok_or_else(|| anyhow!("Not a recognized Git remote URL."))?;
+            if user_host.contains('/') {
+                return Err(anyhow!("Not a recognized Git remote URL."));
+            }
+            let host = user_host.rsplit_once('@').map_or(user_host, |(_, h)| h);
+            (host, RemoteTransport::NonHttp, path)
+        };
 
         if !is_valid_hostname(&host.to_ascii_lowercase()) {
             return Err(anyhow!("Invalid hostname in remote URL."));
         }
 
-        let (host_type, base_url) =
-            custom_hosts
-                .resolve(host, http_port, is_http)
-                .ok_or_else(|| {
-                    anyhow!("Not a GitHub, GitLab, SourceHut, Codeberg, or configured host repo.")
-                })?;
+        let (host_type, base_url) = custom_hosts.resolve(host, transport).ok_or_else(|| {
+            anyhow!("Not a GitHub, GitLab, SourceHut, Codeberg, or configured host repo.")
+        })?;
 
         let path = raw_path.trim_start_matches('/').trim_end_matches('/');
         let path = path.strip_suffix(".git").unwrap_or(path);
@@ -685,6 +765,197 @@ mod tests {
             repo.format_commit_url("abcdef0"),
             "https://git.corp/org/repo/-/commit/abcdef0"
         );
+
+        let normalized_dups = RemoteHostTypes::parse(
+            "https://git.example.org => github, https://git.example.org:443 => gitlab",
+        )
+        .unwrap();
+        let repo = GitRemoteRepo::parse_with_hosts(
+            "https://git.example.org/org/repo.git",
+            &normalized_dups,
+        )
+        .unwrap();
+        assert_eq!(
+            repo.format_commit_url("abcdef0"),
+            "https://git.example.org/org/repo/-/commit/abcdef0"
+        );
+        assert_eq!(
+            repo.format_issue_url(None, "12").as_deref(),
+            Some("https://git.example.org/org/repo/-/issues/12")
+        );
+    }
+
+    #[test]
+    fn test_http_and_https_origins_do_not_overwrite_each_other() {
+        for spec in [
+            "https://git.example.org:443 => gitlab, http://git.example.org:80 => gitea",
+            "http://git.example.org:80 => gitea, https://git.example.org:443 => gitlab",
+            "https://git.example.org => gitlab, http://git.example.org => gitea",
+            "http://git.example.org => gitea, https://git.example.org => gitlab",
+        ] {
+            let hosts = RemoteHostTypes::parse(spec).unwrap();
+            for https_url in [
+                "https://git.example.org:443/org/repo.git",
+                "https://git.example.org/org/repo.git",
+            ] {
+                let repo = GitRemoteRepo::parse_with_hosts(https_url, &hosts).unwrap();
+                assert_eq!(
+                    repo.format_commit_url("2d54add3"),
+                    "https://git.example.org/org/repo/-/commit/2d54add3",
+                    "spec={} url={}",
+                    spec,
+                    https_url
+                );
+                assert_eq!(
+                    repo.format_issue_url(None, "1").as_deref(),
+                    Some("https://git.example.org/org/repo/-/issues/1"),
+                    "spec={} url={}",
+                    spec,
+                    https_url
+                );
+            }
+            for http_url in [
+                "http://git.example.org:80/org/repo.git",
+                "http://git.example.org/org/repo.git",
+            ] {
+                let repo = GitRemoteRepo::parse_with_hosts(http_url, &hosts).unwrap();
+                assert_eq!(
+                    repo.format_commit_url("2d54add3"),
+                    "http://git.example.org/org/repo/commit/2d54add3",
+                    "spec={} url={}",
+                    spec,
+                    http_url
+                );
+                assert_eq!(
+                    repo.format_issue_url(None, "1").as_deref(),
+                    Some("http://git.example.org/org/repo/issues/1"),
+                    "spec={} url={}",
+                    spec,
+                    http_url
+                );
+            }
+        }
+
+        // Same non-default port with different schemes stays distinct in both orders.
+        for spec in [
+            "http://git.example.org:8080 => gitea, https://git.example.org:8080 => gitlab",
+            "https://git.example.org:8080 => gitlab, http://git.example.org:8080 => gitea",
+        ] {
+            let hosts = RemoteHostTypes::parse(spec).unwrap();
+            let http_repo =
+                GitRemoteRepo::parse_with_hosts("http://git.example.org:8080/org/repo.git", &hosts)
+                    .unwrap();
+            let https_repo = GitRemoteRepo::parse_with_hosts(
+                "https://git.example.org:8080/org/repo.git",
+                &hosts,
+            )
+            .unwrap();
+            assert_eq!(
+                http_repo.format_commit_url("abcdef1"),
+                "http://git.example.org:8080/org/repo/commit/abcdef1",
+                "spec={}",
+                spec
+            );
+            assert_eq!(
+                https_repo.format_commit_url("abcdef1"),
+                "https://git.example.org:8080/org/repo/-/commit/abcdef1",
+                "spec={}",
+                spec
+            );
+        }
+    }
+
+    #[test]
+    fn test_bare_host_fallback_stays_distinct_from_explicit_origins() {
+        for spec in [
+            "git.example.org => github, http://git.example.org:80 => gitea",
+            "http://git.example.org:80 => gitea, git.example.org => github",
+        ] {
+            let hosts = RemoteHostTypes::parse(spec).unwrap();
+            let http_repo =
+                GitRemoteRepo::parse_with_hosts("http://git.example.org/org/repo.git", &hosts)
+                    .unwrap();
+            assert_eq!(
+                http_repo.format_commit_url("abcdef1"),
+                "http://git.example.org/org/repo/commit/abcdef1",
+                "spec={}",
+                spec
+            );
+            let https_repo =
+                GitRemoteRepo::parse_with_hosts("https://git.example.org/org/repo.git", &hosts)
+                    .unwrap();
+            assert_eq!(
+                https_repo.format_commit_url("abcdef1"),
+                "https://git.example.org/org/repo/commit/abcdef1",
+                "spec={}",
+                spec
+            );
+            let ssh_repo =
+                GitRemoteRepo::parse_with_hosts("git@git.example.org:org/repo.git", &hosts)
+                    .unwrap();
+            assert_eq!(
+                ssh_repo.format_commit_url("abcdef1"),
+                "https://git.example.org/org/repo/commit/abcdef1",
+                "spec={}",
+                spec
+            );
+        }
+    }
+
+    #[test]
+    fn test_ssh_routing_requires_bare_host_or_single_unambiguous_target() {
+        // Multiple web origins without a bare-host default are ambiguous for SSH in either order.
+        for spec in [
+            "http://git.example.org:8080 => gitea, https://git.example.org:8443 => gitlab",
+            "https://git.example.org:8443 => gitlab, http://git.example.org:8080 => gitea",
+        ] {
+            let hosts = RemoteHostTypes::parse(spec).unwrap();
+            for ssh_url in [
+                "git@git.example.org:org/repo.git",
+                "ssh://git@git.example.org:2222/org/repo.git",
+            ] {
+                assert!(
+                    GitRemoteRepo::parse_with_hosts(ssh_url, &hosts).is_err(),
+                    "expected ambiguous SSH rejection for spec={} url={}",
+                    spec,
+                    ssh_url
+                );
+            }
+        }
+
+        // Single configured web target resolves unambiguously regardless of SSH port.
+        let single = RemoteHostTypes::parse("https://git.example.org:8443 => gitlab").unwrap();
+        for ssh_url in [
+            "git@git.example.org:org/repo.git",
+            "ssh://git@git.example.org:2222/org/repo.git",
+        ] {
+            let repo = GitRemoteRepo::parse_with_hosts(ssh_url, &single).unwrap();
+            assert_eq!(
+                repo.format_commit_url("2d54add3"),
+                "https://git.example.org:8443/org/repo/-/commit/2d54add3"
+            );
+        }
+
+        // Explicit bare-host default resolves SSH regardless of entry ordering.
+        for spec in [
+            "git.example.org => github, http://git.example.org:8080 => gitea, https://git.example.org:8443 => gitlab",
+            "http://git.example.org:8080 => gitea, https://git.example.org:8443 => gitlab, git.example.org => github",
+        ] {
+            let hosts = RemoteHostTypes::parse(spec).unwrap();
+            for ssh_url in [
+                "git@git.example.org:org/repo.git",
+                "ssh://git@git.example.org:2222/org/repo.git",
+            ] {
+                let repo = GitRemoteRepo::parse_with_hosts(ssh_url, &hosts).unwrap();
+                assert_eq!(
+                    repo.format_commit_url("2d54add3"),
+                    "https://git.example.org/org/repo/commit/2d54add3",
+                    "spec={} url={}",
+                    spec,
+                    ssh_url
+                );
+            }
+        }
     }
 
     #[test]
