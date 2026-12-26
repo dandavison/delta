@@ -9,6 +9,18 @@ Delta uses [terminal hyperlinks](https://gist.github.com/egmontkob/eb114294efbcd
 
 Commit hashes link to GitHub/GitLab/Bitbucket (use `hyperlinks-commit-link-format` for full control).
 
+## Self-hosted and enterprise Git hosts
+
+For self-hosted or enterprise instances (such as GitHub Enterprise, self-hosted GitLab, Gitea, Forgejo, or SourceHut), map hostnames to platform types with `hyperlinks-host-types`:
+
+```gitconfig
+[delta]
+    hyperlinks = true
+    hyperlinks-host-types = "github.company.com => github, http://gitlab.internal:8080 => gitlab, code.example.org => forgejo"
+```
+
+Supported types are `github`, `gitlab`, `codeberg`, `gitea`, `forgejo`, and `sourcehut`. Each host may optionally include an `http://` or `https://` scheme and port (defaults to `https://`). Matched remotes automatically generate both commit and issue/PR hyperlinks; `hyperlinks-commit-link-format` still overrides commit links if set.
+
 The links on line numbers (in grep output, as well as diffs) are particularly interesting: with a little bit of effort, they can be made to open your editor or IDE at the correct line.
 Use `hyperlinks-file-link-format` to construct the correct URL for your system.
 For VSCode and JetBrains IDEs this is easy, since they support their own special URL protocols. Here are examples:

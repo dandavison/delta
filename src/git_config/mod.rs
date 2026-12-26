@@ -1,6 +1,6 @@
 mod remote;
 
-pub use remote::GitRemoteRepo;
+pub use remote::{GitRemoteRepo, RemoteHostTypes};
 
 use crate::cli;
 use crate::env::DeltaEnv;
@@ -20,6 +20,8 @@ pub struct GitConfig {
     // To make GitConfig cloneable when testing (in turn to make Config cloneable):
     #[cfg(test)]
     path: std::path::PathBuf,
+    #[cfg(test)]
+    test_remote_url: Option<String>,
 }
 
 #[cfg(test)]
@@ -34,6 +36,7 @@ impl Clone for GitConfig {
             repo: None,
             remote_url: OnceCell::new(),
             path: self.path.clone(),
+            test_remote_url: self.test_remote_url.clone(),
         }
     }
 }
@@ -158,6 +161,20 @@ impl GitConfig {
             repo: None,
             remote_url: OnceCell::new(),
             path: std::path::PathBuf::from("/invalid_null.git"),
+            test_remote_url: None,
+        })
+    }
+
+    #[cfg(test)]
+    pub fn for_testing_with_remote_url(remote_url: &str) -> Option<Self> {
+        Some(GitConfig {
+            config: git2::Config::new().unwrap(),
+            config_from_env_var: HashMap::new(),
+            enabled: true,
+            repo: None,
+            remote_url: OnceCell::new(),
+            path: std::path::PathBuf::from("/invalid_null.git"),
+            test_remote_url: Some(remote_url.to_string()),
         })
     }
 
@@ -182,6 +199,8 @@ impl GitConfig {
                     remote_url: OnceCell::new(),
                     #[cfg(test)]
                     path: path.into(),
+                    #[cfg(test)]
+                    test_remote_url: None,
                 }
             }
             Err(e) => {
@@ -202,23 +221,26 @@ impl GitConfig {
     }
 
     #[cfg(test)]
-    fn get_remote_url_impl(&self) -> Option<GitRemoteRepo> {
-        GitRemoteRepo::for_testing()
+    fn get_remote_url_impl(&self, custom_hosts: &RemoteHostTypes) -> Option<GitRemoteRepo> {
+        if let Some(url) = &self.test_remote_url {
+            GitRemoteRepo::parse_with_hosts(url, custom_hosts).ok()
+        } else if let Some(repo) = &self.repo {
+            remote_url_from_repo(repo, custom_hosts)
+        } else {
+            GitRemoteRepo::for_testing()
+        }
     }
 
     #[cfg(not(test))]
-    fn get_remote_url_impl(&self) -> Option<GitRemoteRepo> {
-        use std::str::FromStr;
+    fn get_remote_url_impl(&self, custom_hosts: &RemoteHostTypes) -> Option<GitRemoteRepo> {
         self.repo
-            .as_ref()?
-            .find_remote("origin")
-            .ok()?
-            .url()
-            .and_then(|url| GitRemoteRepo::from_str(url).ok())
+            .as_ref()
+            .and_then(|repo| remote_url_from_repo(repo, custom_hosts))
     }
 
-    pub fn get_remote_url(&self) -> &Option<GitRemoteRepo> {
-        self.remote_url.get_or_init(|| self.get_remote_url_impl())
+    pub fn get_remote_url(&self, custom_hosts: &RemoteHostTypes) -> &Option<GitRemoteRepo> {
+        self.remote_url
+            .get_or_init(|| self.get_remote_url_impl(custom_hosts))
     }
 
     pub fn has_feature(&self, feature: &str) -> bool {
@@ -250,6 +272,16 @@ impl GitConfig {
             f(name, entry.value());
         }
     }
+}
+
+pub(crate) fn remote_url_from_repo(
+    repo: &git2::Repository,
+    custom_hosts: &RemoteHostTypes,
+) -> Option<GitRemoteRepo> {
+    repo.find_remote("origin")
+        .ok()?
+        .url()
+        .and_then(|url| GitRemoteRepo::parse_with_hosts(url, custom_hosts).ok())
 }
 
 fn parse_config_from_env_var(env: &DeltaEnv) -> HashMap<String, String> {
@@ -432,5 +464,33 @@ mod tests {
                 r##"red "#067a00""##
             );
         }
+    }
+
+    #[test]
+    fn test_remote_url_from_repo_with_custom_host() {
+        let dir = std::env::temp_dir().join(format!(
+            "delta_test_remote_url_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let repo = git2::Repository::init(&dir).unwrap();
+        repo.remote("origin", "git@github.company.com:org/repo.git")
+            .unwrap();
+
+        let hosts = super::RemoteHostTypes::parse("github.company.com => github").unwrap();
+        let parsed = super::remote_url_from_repo(&repo, &hosts);
+        assert_eq!(
+            parsed,
+            Some(super::GitRemoteRepo::GitHub {
+                base_url: "https://github.company.com".to_string(),
+                slug: "org/repo".to_string(),
+            })
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

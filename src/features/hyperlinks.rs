@@ -45,7 +45,7 @@ pub fn format_commit_line_with_osc8_commit_hyperlink<'a>(
         })
     } else if let Some(repo) = config
         .git_config()
-        .and_then(|gc| gc.get_remote_url().as_ref())
+        .and_then(|gc| gc.get_remote_url(&config.hyperlinks_host_types).as_ref())
     {
         format_commit_hyperlinks(line, |commit| repo.format_commit_url(commit))
     } else {
@@ -121,7 +121,7 @@ const MAX_ISSUE_HYPERLINKS_PER_LINE: usize = 32;
 fn format_issue_hyperlinks<'a>(line: &'a str, config: &Config) -> Cow<'a, str> {
     let Some(repo) = config
         .git_config()
-        .and_then(|gc| gc.get_remote_url().as_ref())
+        .and_then(|gc| gc.get_remote_url(&config.hyperlinks_host_types).as_ref())
     else {
         return Cow::Borrowed(line);
     };
@@ -1060,5 +1060,121 @@ Already \x1b]8;;https://example.com\x1b\\#77\x1b]8;;\x1b\\ linked
         let output = integration_test_utils::run_delta(input, &config);
 
         assert!(!output.contains("\x1b]8;"));
+    }
+}
+
+#[cfg(test)]
+mod custom_host_tests {
+    use super::*;
+    use crate::tests::integration_test_utils::{
+        make_config_from_args, make_config_from_args_and_git_config, run_delta,
+    };
+
+    #[test]
+    fn test_custom_github_enterprise_commit_and_issue_hyperlinks() {
+        let mut config = make_config_from_args(&[
+            "--hyperlinks",
+            "--hyperlinks-host-types",
+            "github.company.com => github",
+        ]);
+        config.git_config =
+            GitConfig::for_testing_with_remote_url("git@github.company.com:acme/service.git");
+
+        let input = "2d54add3 Fix bug (#42) and see acme/other#7\n";
+        let output = run_delta(input, &config);
+
+        assert!(output.contains(&format_osc8_hyperlink(
+            "https://github.company.com/acme/service/commit/2d54add3",
+            "2d54add3"
+        )));
+        assert!(output.contains(&format_osc8_hyperlink(
+            "https://github.company.com/acme/service/issues/42",
+            "#42"
+        )));
+        assert!(output.contains(&format_osc8_hyperlink(
+            "https://github.company.com/acme/other/issues/7",
+            "acme/other#7"
+        )));
+    }
+
+    #[test]
+    fn test_custom_gitlab_subgroup_commit_and_issue_hyperlinks() {
+        let mut config = make_config_from_args(&[
+            "--hyperlinks",
+            "--hyperlinks-host-types",
+            "http://gitlab.internal:8080 => gitlab",
+        ]);
+        config.git_config =
+            GitConfig::for_testing_with_remote_url("http://gitlab.internal:8080/team/sub/repo.git");
+
+        let input = "a589ff9d Refactor (#123)\n";
+        let output = run_delta(input, &config);
+
+        assert!(output.contains(&format_osc8_hyperlink(
+            "http://gitlab.internal:8080/team/sub/repo/-/commit/a589ff9d",
+            "a589ff9d"
+        )));
+        assert!(output.contains(&format_osc8_hyperlink(
+            "http://gitlab.internal:8080/team/sub/repo/-/issues/123",
+            "#123"
+        )));
+    }
+
+    #[test]
+    fn test_hyperlinks_host_types_loaded_from_gitconfig() {
+        let path = std::env::temp_dir().join(format!(
+            "delta_test_host_types_{}_{}.gitconfig",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let path_str = path.to_str().unwrap();
+        let contents = b"\
+[delta]
+    hyperlinks = true
+    hyperlinks-host-types = github.company.com => github
+";
+        let mut config = make_config_from_args_and_git_config(&[], Some(contents), Some(path_str));
+        assert!(config.hyperlinks);
+        config.git_config =
+            GitConfig::for_testing_with_remote_url("git@github.company.com:acme/app.git");
+
+        let output = run_delta("deadbeef Fix (#9)\n", &config);
+        assert!(output.contains(&format_osc8_hyperlink(
+            "https://github.company.com/acme/app/commit/deadbeef",
+            "deadbeef"
+        )));
+        assert!(output.contains(&format_osc8_hyperlink(
+            "https://github.company.com/acme/app/issues/9",
+            "#9"
+        )));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn test_commit_link_format_overrides_host_types_for_commits() {
+        let mut config = make_config_from_args(&[
+            "--hyperlinks",
+            "--hyperlinks-host-types",
+            "github.company.com => github",
+            "--hyperlinks-commit-link-format",
+            "https://override.example/c/{commit}",
+        ]);
+        config.git_config =
+            GitConfig::for_testing_with_remote_url("git@github.company.com:acme/service.git");
+
+        let input = "2d54add3 Fix bug (#42)\n";
+        let output = run_delta(input, &config);
+
+        assert!(output.contains(&format_osc8_hyperlink(
+            "https://override.example/c/2d54add3",
+            "2d54add3"
+        )));
+        assert!(output.contains(&format_osc8_hyperlink(
+            "https://github.company.com/acme/service/issues/42",
+            "#42"
+        )));
     }
 }
