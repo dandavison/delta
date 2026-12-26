@@ -329,6 +329,13 @@ index 0123456..1234567 100644
     }
 
     #[test]
+    fn test_submodule_diff_shows_path_when_only_hunk_headers_show_paths() {
+        DeltaTest::with_args(&["--file-style", "omit", "--hunk-header-style", "file"])
+            .with_input(SUBMODULE_CLEAN)
+            .expect_contains("some_submodule: ca030fd1a022..803be42ca46a");
+    }
+
+    #[test]
     fn test_dirty_submodule_at_same_commit_diff() {
         DeltaTest::with_args(&["--width", "30"])
             .with_input(SUBMODULE_DIRTY_AT_SAME_COMMIT)
