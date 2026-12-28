@@ -200,7 +200,7 @@ These run the git command again and render the view again.
 | key | action | binding |
 |---|---|---|
 | `H` | list features, shell commands and views, and set their keys | `root.renderer_features` |
-| `S` `L` `*` `#` | side-by-side, line numbers, difftastic, markdown rendering | `general.diff_renderer.feature_keys` |
+| `S` `L` `#` | side-by-side, line numbers, markdown rendering | `general.diff_renderer.feature_keys` |
 | your keys | your features, shell commands and views | `general.diff_renderer.feature_keys` |
 | `T` | theme mode | `root.renderer_themes` |
 
@@ -456,7 +456,7 @@ By default, each thread is drawn in a box, in a light or a dark theme for delta'
 
 ## delta features
 
-`S` toggles side-by-side, `L` line numbers, `*` difftastic and `#` markdown rendering. Each enables or disables the feature whether or not your delta config enables it. This holds for the session; nothing is written to your `[delta]` config.
+`S` toggles side-by-side, `L` line numbers and `#` markdown rendering. Each enables or disables the feature whether or not your delta config enables it. This holds for the session; nothing is written to your `[delta]` config. difftastic, which needs [difftastic](https://github.com/Wilfred/difftastic)'s `difft` installed, has no key until you give it one, such as `feature-key = difftastic *`.
 
 `H` lists these, `plus-minus-markers` (which keeps the `+`/`-` at the start of each line, for copying a diff as a patch; delta calls it `keep-plus-minus-markers`), and every feature defined in your git config as `[delta "name"]` (see TUI config), in a column beside your shell commands and views. The keys for using the list are under Keys; a key you give a feature there is saved in git config. Or set them yourself:
 
