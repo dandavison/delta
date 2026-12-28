@@ -460,17 +460,51 @@ pub fn get_repeated_file_path_from_diff_line(line: &str) -> Option<String> {
     None
 }
 
-fn remove_surrounding_quotes(path: &str) -> &str {
-    path.strip_prefix('"')
+/// Remove the surrounding quotes, and decode the escapes inside them (`\303\274` is `ü`).
+/// A name that would contain control characters, or that is not UTF-8, stays escaped: it
+/// must not send escape sequences to the terminal.
+fn remove_surrounding_quotes(path: &str) -> Cow<'_, str> {
+    match path
+        .strip_prefix('"')
         .and_then(|path| path.strip_suffix('"'))
-        .unwrap_or(path)
+    {
+        Some(quoted) => unescape_path(quoted).map_or(Cow::from(quoted), Cow::from),
+        None => Cow::from(path),
+    }
+}
+
+fn unescape_path(path: &str) -> Option<String> {
+    let mut bytes = Vec::with_capacity(path.len());
+    let mut rest = path.as_bytes();
+    while let Some((&byte, tail)) = rest.split_first() {
+        rest = tail;
+        if byte != b'\\' {
+            bytes.push(byte);
+            continue;
+        }
+        match *rest {
+            [c @ (b'"' | b'\\'), ..] => {
+                bytes.push(c);
+                rest = &rest[1..];
+            }
+            [a @ b'0'..=b'3', b @ b'0'..=b'7', c @ b'0'..=b'7', ..] => {
+                bytes.push((a - b'0') << 6 | (b - b'0') << 3 | (c - b'0'));
+                rest = &rest[3..];
+            }
+            // The other escapes, e.g. \n and \t, are control characters.
+            _ => return None,
+        }
+    }
+    String::from_utf8(bytes)
+        .ok()
+        .filter(|path| !path.contains(char::is_control))
 }
 
 fn _parse_file_path(path: &str, git_diff_name: bool) -> String {
     // Git and GNU diff quote a name containing special characters, e.g. a space,
     // a non-ASCII character (git with 'core.quotepath = true', the default), a
-    // backslash, or a quote; remove these quotes. Characters may also be escaped,
-    // but these are left as-is. Neither leaves a tab unescaped in a name.
+    // backslash, or a quote; remove these quotes, and decode the characters escaped
+    // inside them. Neither leaves a tab unescaped in a name.
     // A tab may follow the name: git appends one if the name contains a space,
     // and diff -u appends one followed by a timestamp. Both put it after the
     // closing quote, so remove it first. E.g.
@@ -480,7 +514,7 @@ fn _parse_file_path(path: &str, git_diff_name: bool) -> String {
     // ---·"a·b"├──┤2026-12-22·12:40:33.255622566·+0000␊
     let path = path.split('\t').next().unwrap_or(path);
     let path = remove_surrounding_quotes(path);
-    match path {
+    match path.as_ref() {
         path if git_diff_name && DIFF_PREFIXES.iter().any(|s| path.starts_with(s)) => &path[2..],
         path => path,
     }
@@ -727,11 +761,11 @@ mod tests {
         // Git appends a tab after the closing quote when the name contains a space.
         assert_eq!(
             parse_diff_header_line("+++ \"b/\\303\\274 x.txt\"\t", true),
-            ("\\303\\274 x.txt".to_string(), FileEvent::Change)
+            ("ü x.txt".to_string(), FileEvent::Change)
         );
         assert_eq!(
             parse_diff_header_line("--- \"a/\\303\\274 x.txt\"\t", true),
-            ("\\303\\274 x.txt".to_string(), FileEvent::Change)
+            ("ü x.txt".to_string(), FileEvent::Change)
         );
     }
 
@@ -751,6 +785,33 @@ mod tests {
                 false
             ),
             ("b/my file.rs".to_string(), FileEvent::Change)
+        );
+    }
+
+    #[test]
+    fn test_parse_diff_header_line_decodes_escapes() {
+        let parse = |line| parse_diff_header_line(line, true).0;
+        assert_eq!(parse(r#"+++ "b/\303\274n\303\257.txt""#), "ünï.txt");
+        assert_eq!(parse(r#"+++ "b/a \"b\" \\303.txt""#), r#"a "b" \303.txt"#);
+        // Not quoted: a backslash is only a backslash.
+        assert_eq!(parse(r"+++ b/\303\274.txt"), r"\303\274.txt");
+        // Control characters (ESC, newline, C1) and bytes that are not UTF-8 stay escaped.
+        for name in [
+            r"\033[31m\303\274",
+            r"\303\274\nb",
+            r"\302\233",
+            r"\303",
+            r"\3",
+            r"\",
+        ] {
+            let line = format!(r#"+++ "b/{name}""#);
+            assert_eq!(parse_diff_header_line(&line, true).0, name);
+        }
+        assert_eq!(
+            get_repeated_file_path_from_diff_line(
+                r#"diff --git "a/\303\274.txt" "b/\303\274.txt""#
+            ),
+            Some("ü.txt".to_string())
         );
     }
 
