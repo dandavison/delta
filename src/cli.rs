@@ -30,7 +30,9 @@ const TERM_FALLBACK_WIDTH: usize = 79;
 #[command(
     name = "delta",
     about = "A viewer for git and diff output. \
-             `delta tui` (experimental), or `delta` alone in a git repository, runs it in interactive mode.",
+             `delta tui` (experimental), or `delta` alone in a git repository, runs it in interactive mode. \
+             For a coding agent to tell you what delta can do, and set it up and configure it, give it \
+             the output of `delta --agent-instructions`.",
     version,
     color = ColorChoice::Always,
     // output is wrapped by delta later:
@@ -39,13 +41,12 @@ const TERM_FALLBACK_WIDTH: usize = 79;
 )]
 pub struct Opt {
     #[cfg(feature = "tui")]
-    #[arg(long = "agent-instructions", hide = true)]
-    /// Print instructions for AI agents on using delta.
+    #[arg(long = "agent-instructions")]
+    /// Print instructions for a coding agent on helping you use delta and delta tui.
     ///
-    /// They are a skill: markdown with YAML front matter, which can be saved as a SKILL.md. For
-    /// now they cover reviewing code with a person in delta tui. Same as
-    /// `delta tui --agent-instructions`, which is experimental: it is refused unless git config's
-    /// `[delta]` section has `experimental = true`, and is not listed.
+    /// They say what delta and delta tui can do, how to set them up and configure them, and how
+    /// to review code with you in delta tui. They are a skill: markdown with YAML front matter,
+    /// which can be saved as a SKILL.md. Same as `delta tui --agent-instructions`.
     pub agent_instructions: bool,
 
     #[arg(long = "blame-code-style", value_name = "STYLE")]
@@ -531,6 +532,13 @@ pub struct Opt {
     /// This styles certain content added by delta to the original diff such as special characters
     /// to highlight tabs, and the symbols used to indicate wrapped lines. See STYLES section.
     pub inline_hint_style: String,
+
+    #[arg(long = "input-from", value_name = "COMMAND", hide = true)]
+    /// The command line that wrote delta's input, for a program that runs delta on output it
+    /// already has, as delta tui does: delta reads its input as that command's output, as when it
+    /// finds the command running, and does not look for the command. A command delta does not
+    /// know, other than a git subcommand, is taken for a grep.
+    pub input_from: Option<String>,
 
     #[arg(
         long = "inspect-raw-lines",
@@ -1405,6 +1413,8 @@ pub enum Call<T> {
     DeltaFile(T, PathBuf),
     DeltaDiff(T, PathBuf, PathBuf),
     Cat(T, subcommands::cat::CatArgs),
+    #[cfg(feature = "tui")]
+    Filter(T, ::delta_tui::filter::Args),
     SubCommand(T, subcommands::SubCommand),
     Help(String),
     Version(String),
@@ -1414,6 +1424,10 @@ impl Opt {
     fn handle_help_and_version(args: &[OsString]) -> Call<ArgMatches> {
         if let Some(cat_call) = subcommands::cat::extract(args) {
             return cat_call;
+        }
+        #[cfg(feature = "tui")]
+        if let Some(filter_call) = subcommands::filter::extract(args) {
+            return filter_call;
         }
         match Self::command().try_get_matches_from(args) {
             Err(e) if e.kind() == clap::error::ErrorKind::DisplayVersion => {
@@ -1516,6 +1530,8 @@ impl Opt {
             Call::DeltaFile(t, path) => (t, Call::DeltaFile((), path)),
             Call::DeltaDiff(t, a, b) => (t, Call::DeltaDiff((), a, b)),
             Call::Cat(t, cat_args) => (t, Call::Cat((), cat_args)),
+            #[cfg(feature = "tui")]
+            Call::Filter(t, filter_args) => (t, Call::Filter((), filter_args)),
             Call::SubCommand(t, cmd) => (t, Call::SubCommand((), cmd)),
             Call::Help(help) => return (Call::Help(help), None),
             Call::Version(ver) => return (Call::Version(ver), None),
@@ -1661,13 +1677,19 @@ mod tests {
         assert!(!help.contains("--gitu"), "{}", help);
     }
 
-    /// `--agent-instructions` is for an experimental feature of the TUI, which refuses it unless
-    /// git config's `[delta]` section has `experimental = true`, so the help doesn't list it.
+    /// The help says, before its options, that `--agent-instructions` prints a skill for a coding
+    /// agent, and lists it with the options.
     #[cfg(feature = "tui")]
     #[test]
-    fn help_does_not_list_agent_instructions() {
+    fn help_points_to_agent_instructions() {
         let help = Opt::command().render_help().to_string();
-        assert!(!help.contains("--agent-instructions"), "{}", help);
+        let (before_options, options) = help.split_once("Options:").unwrap();
+        assert!(
+            before_options.contains("delta --agent-instructions"),
+            "{}",
+            help
+        );
+        assert!(options.contains("--agent-instructions"), "{}", help);
     }
 
     #[test]

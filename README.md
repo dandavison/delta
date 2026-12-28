@@ -53,7 +53,9 @@ keybindings for exploring `git diff`, `git show`, and `git log` views, the abili
 from delta-rendered diffs (including side-by-side), reorder and fixup commits in your native log
 view, and all of gitu's other git operations (commit, push, pull, rebase, etc). You can also write
 comment threads to review your own or a coding agent's changes, discuss them with the agent, and
-review GitHub PRs. This is a much more powerful way to use delta:
+review GitHub PRs, and search the repository and find files with live pipelines: shell pipelines
+such as `rg foo | sort` that run again as you edit them, with a preview of each result. This is a
+much more powerful way to use delta:
 
 ```gitconfig
 [pager]
@@ -62,7 +64,9 @@ review GitHub PRs. This is a much more powerful way to use delta:
     log = delta tui
 ```
 
-See the [TUI manual](https://dandavison.github.io/delta/tui.html) and [below](#tui-mode) for videos.
+
+See the [TUI manual](https://dandavison.github.io/delta/tui.html), and see [below](#tui-mode) for
+videos. `delta --agent-instructions` outputs a skill for AI agents.
 
 The TUI is experimental: unlike delta itself, the TUI will for the time being make breaking changes
 to its UI, CLI, and config as it evolves.
@@ -130,7 +134,7 @@ Delta has many features and is very customizable; please see `delta -h` (short h
 
 ## Features
 
-- Interactive TUI (`delta tui`): stage lines from delta's output, run git operations, review code with comment threads, discuss it with a coding agent, and review GitHub PRs ([manual](https://dandavison.github.io/delta/tui.html))
+- Interactive TUI (`delta tui`): stage lines from delta's output, run git operations, review code with comment threads, discuss it with a coding agent, review GitHub PRs, and search and find files with live pipelines ([manual](https://dandavison.github.io/delta/tui.html))
 - Language syntax highlighting
 - Word-level diff highlighting
 - Side-by-side view with line-wrapping
@@ -288,8 +292,9 @@ Side-by-side view wraps long lines automatically:
 [[User manual](https://dandavison.github.io/delta/tui.html)]
 
 `delta tui` is an interactive git client and pager that renders with delta: navigate, fold, stage
-and discard in delta's output, review code with comment threads, discuss it with a coding agent, and
-review GitHub PRs. Its codebase started as a fork of
+and discard in delta's output, review code with comment threads, discuss it with a coding agent,
+review GitHub PRs, and search the repository and find files with [live
+pipelines](https://dandavison.github.io/delta/tui.html#live-pipelines). Its codebase started as a fork of
 [gitu](https://github.com/altsem/gitu) by altsem, the UI of which was inspired by
 [Magit](https://magit.vc/).
 

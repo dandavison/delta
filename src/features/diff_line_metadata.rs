@@ -107,11 +107,11 @@ impl DiffLineMetadata {
         negotiated_version().map(Self::new)
     }
 
-    /// A version-1 emitter regardless of environment. Tests cannot go through
-    /// `from_env`: the negotiated version is cached in a process-wide OnceLock,
-    /// so an env var set by one test would leak into all others.
-    #[cfg(test)]
-    pub fn v1_for_tests() -> Self {
+    /// A version-1 emitter regardless of environment, for delta tui's
+    /// in-process renderers, which always write version 1. Tests cannot go
+    /// through `from_env`: the negotiated version is cached in a process-wide
+    /// OnceLock, so an env var set by one test would leak into all others.
+    pub fn v1() -> Self {
         Self::new(1)
     }
 
@@ -404,7 +404,7 @@ mod tests {
     use crate::delta::{DiffType, State};
 
     fn emitter() -> DiffLineMetadata {
-        let mut md = DiffLineMetadata::v1_for_tests();
+        let mut md = DiffLineMetadata::v1();
         // @@ -1,3 +1,4 @@ : old start 1, new start 1.
         md.initialize_hunk(&[(1, 3), (1, 4)], "f.txt".to_owned());
         md

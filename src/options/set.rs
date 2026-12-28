@@ -46,6 +46,7 @@ macro_rules! set_options {
                 "diff-so-fancy", // Does not exist as a flag on config
                 "detect-dark-light", // Does not exist as a flag on config
                 "features",  // Processed differently
+                "input-from", // For a program running delta, not for config
                 // Set prior to the rest
                 "no-gitconfig",
                 "dark",

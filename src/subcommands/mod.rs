@@ -1,5 +1,7 @@
 // internal subcommands:
 pub mod cat;
+#[cfg(feature = "tui")]
+pub mod filter;
 pub mod generate_completion;
 #[cfg(feature = "tui")]
 pub mod gitu;

@@ -25,7 +25,7 @@ For full help, give your agent the output of `delta --agent-instructions` (it's 
 11. Commit (including amend and fixup), and manage branches, remotes and stashes; fetch, pull and push; merge, revert and cherry-pick; reset; rebase, editing an interactive rebase's list of commits to reorder, reword, edit, squash, fix up and drop them.
 12. See the repository's status: staged, unstaged and untracked files, stashes and recent commits. It refreshes when the repository changes outside.
 13. Open any file whole, with its comment threads, also outside a git repository. Markdown files are rendered, with foldable sections, images, and diagrams drawn from code blocks.
-14. Search the screen, and search the repository with `delta rgi`.
+14. Search the screen. Search the repository and find files with a live pipeline: a shell pipeline such as `rg foo | sort | delta filter src`, which runs again as you edit it, with a preview of the result under the cursor. Define your own apps of the same kind over any command, such as a search of your notes or of Notion.
 15. Run your own shell commands and git views from a key, on the commit, file, branch or line under the cursor.
 16. Copy a commit's hash, diff a commit against `HEAD`, and list branches and tags.
 17. Read and write comments and reviews from the command line, for scripts and agents.
@@ -145,7 +145,7 @@ A binding is rebound in the TUI config by the name in the last column, e.g. `bin
 | `/` | search | `root.search` |
 | `n` / `N` | next / previous match | `root.search_next` / `root.search_previous` |
 | (none) | search backward | `root.search_backward` |
-| `,` | search the repository with `delta rgi` | `root.search_repo` |
+| `,` | search the repository (see [Live Pipelines](#live-pipelines)) | `root.search_repo` |
 
 A search is a regex over the text on screen, and moves to the first match as you type; `enter` keeps it and `esc` goes back to where you were. Case is ignored unless the search has a capital. A match inside a fold is unfolded.
 
@@ -156,7 +156,7 @@ A search is a regex over the text on screen, and moves to the first match as you
 | `right` | open the commit, branch, tag, stash or blame line as `git show`; unfold a folded file or hunk | `root.show_or_unfold` |
 | `enter` | open the commit, branch, tag, stash or blame line as `git show`; open a file, hunk or line in your editor | `root.show` |
 | `alt+enter` | open a file, hunk or line in the editor set by `alt-editor` | `root.show_in_alt_editor` |
-| `.` | open the file under the cursor whole, at the cursor's line; with no file under the cursor, choose one | `root.open_file` |
+| `.` | open the file under the cursor whole, at the cursor's line; with no file under the cursor, find a file (see [Live Pipelines](#live-pipelines)) | `root.open_file` |
 | `left` | fold what you unfolded on this screen, if the cursor is in it; otherwise go back | `root.fold_or_back` |
 | `q` `esc` | go back; on the first screen, quit | `root.quit` |
 | `tab` | fold / unfold | `root.toggle_section` |
@@ -268,9 +268,110 @@ Movement and folding in the list are bound separately from the main view, as `re
 
 ### Lists and prompts
 
-- A list to choose from, such as the branches to check out: typing filters it; `down` / `up` (or `ctrl+n` / `ctrl+p`, `tab` / `shift+tab`) move; `enter` chooses, or takes what was typed where the list allows that; `esc` / `ctrl+c` cancels. Bindings: `picker.next`, `picker.previous`, `picker.done`, `picker.cancel`.
+- A list to choose from, such as the branches to check out, is a finder (see [Live Pipelines](#live-pipelines)) with no command: typing filters it, as `delta filter` does; `down` / `up` (or `ctrl+n` / `ctrl+p`) move; `enter` chooses, or takes what was typed where the list allows that; `esc` / `ctrl+c` cancels. The lists of themes (`T`), features (`H`) and files (`&`) work the same way, and there `tab` / `shift+tab` also move. Bindings: `picker.next`, `picker.previous`, `picker.done`, `picker.cancel`.
 - A prompt takes readline keys (`ctrl+a`, `ctrl+e`, `alt+b`, `alt+f`, `ctrl+w`, `ctrl+k`, `ctrl+u`, `ctrl+y`, `ctrl+t`); `enter` answers and `esc` cancels. `up` / `down` step through the history of `:`, `&` and `/`, kept per worktree. A prompt with a default shows it in parentheses, and an empty answer takes it.
 - A question ending in `[y/n]` is answered by `y`; any other key answers no.
+
+## Live Pipelines
+
+`,` searches the repository and `.` finds a file. Each opens a finder: a command line, the list of what its command prints below it, and above it a preview of the item under the cursor. `enter` opens the item in the file view (a search result at its line), and `left` there comes back to the finder as you left it.
+
+### The command line
+
+The command line is a shell pipeline, which runs again as you edit it:
+
+```sh
+rg foo | sort | head -n 20 | delta filter src
+```
+
+- The first command lists the items: rg, grep, git grep, fd, find, ls, or a git command such as `git ls-files` or `git log`.
+- Commands after it change what it prints: sort, uniq, head, tail, cut, tr and wc, and rg or grep given no files.
+- `delta filter <terms>`, always last, filters the list as you type, as fzf does: terms match fuzzily, `'term` exactly (in quotes, as the shell would read the `'`: `delta filter "'term"`), `^term` at the start, `term$` at the end, and `!term` keeps the lines without the term. With `-e` (`--exact`) terms match exactly, and `'term` fuzzily. Changing only the terms never runs the command again. `delta filter` is a command of its own, which prints the lines of its input that the terms keep.
+
+What the last command prints decides what the list holds, and so what is previewed and what `enter` opens: paths open their file (`fd`, `rg -l`); search results open at their line, drawn by delta (`rg`, `grep -n`); other text is listed as it is. So editing `rg foo` to `rg -l foo` or to `fd foo` changes the list, the preview and what `enter` opens.
+
+The line runs as you edit it only when the TUI is sure it only reads: each command is one it knows, every option is one it knows, none runs other commands or changes files (such as rg's `--pre`, git's `-c` or find's `-delete`), and the line uses no other shell syntax: no `$`, backticks, redirection, `;`, `&&`, `||`, globs or `~`. The TUI runs each command itself, without a shell. While the line runs live it is boxed in bold lines (`finder-live-style`). Otherwise its box is dimmed, and once you stop typing the list says why it won't run, for example:
+
+```
+Won't run: rg's --pre runs other commands. Run it in your shell
+Won't run: piping to an arbitrary command is not supported. Run it in your shell
+Won't run: it uses the shell's >. Run it in your shell
+```
+
+A line still being typed, such as one ending with `|` or with a quote not closed, says nothing until `enter`. `enter` on a line that won't run runs nothing: the TUI never runs a command it can't be sure only reads.
+
+### Keys in a finder
+
+| key | action |
+|-|-|
+| `enter` | open the item, once the list is the output of the line as it is; otherwise run the line |
+| `up` / `down`, `ctrl+p` / `ctrl+n` | move the cursor |
+| `pageup` / `pagedown` (`fn+up` / `fn+down` on a Mac) | move the cursor a page |
+| `left` / `right`, `ctrl+a`, `ctrl+e`, `ctrl+k`, `ctrl+w`, … | edit the line, as in any prompt; `left` and `right` never close the finder |
+| `tab` / `shift+tab` | move the text cursor between the end of the command and the end of the filter's terms |
+| `alt+up` / `alt+down` | earlier lines, kept per repository |
+| `ctrl+l` | switch between the list and a tree of the files it lists |
+| `ctrl+r` | replace every match of an rg search in its files with what you type |
+| `alt+/` | the command palette: every key of the finder, or of the screen it is opened on, with what it does |
+| `esc`, `ctrl+c` | close the finder |
+
+### The tree
+
+`ctrl+l` shows the files the list holds as a tree, as file explorers do, unfolded down to the file under the cursor, and back. `right` unfolds a directory and `left` folds it or goes to the directory above; a directory with no files listed under it shows what is on disk. Typing in the tree gives a path from the repository's root, which `tab` completes from disk: `enter` goes to it, or, after asking, creates it as an empty file, or a directory if it ends with `/`, with any directories it is in. `esc` clears what you typed.
+
+### From the command line
+
+`delta tui rg …`, `delta tui fd …`, `delta tui grep …` and `delta tui git grep …` open search over what the command prints, and `delta tui -- '<command line>'` over any command line given as one argument, such as `delta tui -- 'rg foo | sort'`. When the output is redirected or piped, or the input is piped, or the TUI won't run the line, they run it as it is, with its own output and exit code. So you can alias them:
+
+```sh
+alias rg='delta tui rg'
+alias fd='delta tui fd'
+```
+
+For `git grep`, set delta tui as its pager rather than aliasing git; git starts its pager only when its output is a terminal:
+
+```gitconfig
+[pager]
+    grep = delta tui
+```
+
+Output piped to delta tui is listed too: a list of paths opens as files, grep output as search results.
+
+### Apps
+
+A finder is an app: a live pipeline with its own preview and keys. `files` (`.`) and `search` (`,`) are apps, and so are `prs`, `issues` and `config`, which have no key until you give them one:
+
+```gitconfig
+[delta]
+    feature-key = prs ctrl+g
+    feature-key = issues ctrl+b
+```
+
+`delta tui --app <name>` opens an app alone: closing it quits.
+
+You can define your own, over any command, with `app = <name> <part> <value>` lines in git config. For example, a search of Notion, with a `notion` command of your own that searches pages, prints a page as markdown, and writes a page to a markdown file and prints its path:
+
+```gitconfig
+[delta]
+    app = notion source notion search {query}
+    app = notion items json
+    app = notion debounce 300ms
+    app = notion preview markdown notion show --no-comments {url}
+    app = notion enter open $(notion pull {url})
+    app = notion ctrl+o run open {url}
+    feature-key = notion ctrl+n
+```
+
+The parts:
+
+- `source`: a shell command whose output lines are the items, run in the repository's root. `{query}`, a word of its own, is the word you type in its place: the line is the command with your word there, and runs again as you edit it. delta tui passes the word as one argument, never read by a shell, and refuses it where it would make a command it knows run other commands, as `--pre=sh` would in `rg {query}`.
+- `items`: `rows` (the default), read by what the command prints, as above; or `json`: each line an object with `display` (what the list shows), optionally `match` (what the filter matches) and `id` (what keeps the cursor on an item when the list is made again), and any other fields.
+- `preview`: `file <path> [<line>]`, `markdown <command>` (rendered by delta), or `rows <command>` (shown as the command prints it, colors included).
+- a key, such as `enter` or `ctrl+o`: `open <path> [<line>]` opens the file view, `edit <path> [<line>]` your editor, `alt-edit <path> [<line>]` your alt editor, `review <number or URL>` a GitHub PR's review, and `run <command>` runs a shell command. An app's keys take a modifier, as letters are typed into the line.
+- `query`: the word the line starts with, selected, so that what you type first replaces it.
+- `debounce`: how long typing must stop before the command runs again, such as `300ms`, for a command that calls a remote service.
+
+In a command, `{name}` is the item's field of that name, quoted for the shell (so it must not be inside quotes of the command's own), and `$(<command>)` is what the command prints. The rows of `items rows` have the fields `text`, and for paths and search results `file` and `line`. `delta tui --show-config` lists every app with its parts, and what is wrong with an app's config is shown when the TUI starts.
 
 ## Code review
 

@@ -326,7 +326,7 @@ pub fn run_delta_with_diff_line_metadata(input: &str, config: &config::Config) -
 
     let mut writer: Vec<u8> = Vec::new();
     let mut machine = crate::delta::StateMachine::new(&mut writer, config);
-    machine.painter.diff_line_metadata = Some(DiffLineMetadata::v1_for_tests());
+    machine.painter.diff_line_metadata = Some(DiffLineMetadata::v1());
     machine.consume(BufReader::new(input.as_bytes())).unwrap();
     drop(machine);
     String::from_utf8(writer).unwrap()

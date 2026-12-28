@@ -535,7 +535,7 @@ mod tests {
             .filter(|name| {
                 !matches!(
                     *name,
-                    "24-bit-color" | "parse-ansi" | "show-colors" | "show-themes"
+                    "24-bit-color" | "input-from" | "parse-ansi" | "show-colors" | "show-themes"
                 )
             })
             .collect();
