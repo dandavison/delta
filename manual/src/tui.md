@@ -25,7 +25,7 @@ For full help, give your agent the output of `delta --agent-instructions` (it's 
 11. Commit (including amend and fixup), and manage branches, remotes and stashes; fetch, pull and push; merge, revert and cherry-pick; reset; rebase, editing an interactive rebase's list of commits to reorder, reword, edit, squash, fix up and drop them.
 12. See the repository's status: staged, unstaged and untracked files, stashes and recent commits. It refreshes when the repository changes outside.
 13. Open any file whole, with its comment threads, also outside a git repository. Markdown files are rendered, with foldable sections, images, and diagrams drawn from code blocks.
-14. Search the screen. Search the repository and find files with a live pipeline: a shell pipeline such as `rg foo | sort | delta filter src`, which runs again as you edit it, with a preview of the result under the cursor. Define your own apps of the same kind over any command, such as a search of your notes or of Notion.
+14. Search the screen. Search the repository and find files with a live pipeline: a shell pipeline such as `rg foo | sort | delta filter src`, which runs again as you edit it, with a preview of the result under the cursor.
 15. Run your own shell commands and git views from a key, on the commit, file, branch or line under the cursor.
 16. Copy a commit's hash, diff a commit against `HEAD`, and list branches and tags.
 17. Read and write comments and reviews from the command line, for scripts and agents.
@@ -339,7 +339,7 @@ Output piped to delta tui is listed too: a list of paths opens as files, grep ou
 
 ### Apps
 
-A finder is an app: a live pipeline with its own preview and keys. `files` (`.`) and `search` (`,`) are apps, and so are `prs`, `issues` and `config`, which have no key until you give them one:
+Each finder is an app: `files` (`.`), `search` (`,`), and `prs` (GitHub PRs, to check one out and review it), `issues` (GitHub issues) and `config` (the TUI's settings), which have no key until you give them one:
 
 ```gitconfig
 [delta]
@@ -348,30 +348,6 @@ A finder is an app: a live pipeline with its own preview and keys. `files` (`.`)
 ```
 
 `delta tui --app <name>` opens an app alone: closing it quits.
-
-You can define your own, over any command, with `app = <name> <part> <value>` lines in git config. For example, a search of Notion, with a `notion` command of your own that searches pages, prints a page as markdown, and writes a page to a markdown file and prints its path:
-
-```gitconfig
-[delta]
-    app = notion source notion search {query}
-    app = notion items json
-    app = notion debounce 300ms
-    app = notion preview markdown notion show --no-comments {url}
-    app = notion enter open $(notion pull {url})
-    app = notion ctrl+o run open {url}
-    feature-key = notion ctrl+n
-```
-
-The parts:
-
-- `source`: a shell command whose output lines are the items, run in the repository's root. `{query}`, a word of its own, is the word you type in its place: the line is the command with your word there, and runs again as you edit it. delta tui passes the word as one argument, never read by a shell, and refuses it where it would make a command it knows run other commands, as `--pre=sh` would in `rg {query}`.
-- `items`: `rows` (the default), read by what the command prints, as above; or `json`: each line an object with `display` (what the list shows), optionally `match` (what the filter matches) and `id` (what keeps the cursor on an item when the list is made again), and any other fields.
-- `preview`: `file <path> [<line>]`, `markdown <command>` (rendered by delta), or `rows <command>` (shown as the command prints it, colors included).
-- a key, such as `enter` or `ctrl+o`: `open <path> [<line>]` opens the file view, `edit <path> [<line>]` your editor, `alt-edit <path> [<line>]` your alt editor, `review <number or URL>` a GitHub PR's review, and `run <command>` runs a shell command. An app's keys take a modifier, as letters are typed into the line.
-- `query`: the word the line starts with, selected, so that what you type first replaces it.
-- `debounce`: how long typing must stop before the command runs again, such as `300ms`, for a command that calls a remote service.
-
-In a command, `{name}` is the item's field of that name, quoted for the shell (so it must not be inside quotes of the command's own), and `$(<command>)` is what the command prints. The rows of `items rows` have the fields `text`, and for paths and search results `file` and `line`. `delta tui --show-config` lists every app with its parts, and what is wrong with an app's config is shown when the TUI starts.
 
 ## Code review
 
