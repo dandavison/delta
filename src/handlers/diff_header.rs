@@ -421,18 +421,25 @@ fn parse_diff_header_line(line: &str, git_diff_name: bool) -> (String, FileEvent
             let file = _parse_file_path(&line[offset..], git_diff_name);
             (file, FileEvent::Change)
         }
-        line if line.starts_with("rename from ") => {
-            (line[12..].to_string(), FileEvent::Rename) // "rename from ".len()
-        }
-        line if line.starts_with("rename to ") => {
-            (line[10..].to_string(), FileEvent::Rename) // "rename to ".len()
-        }
-        line if line.starts_with("copy from ") => {
-            (line[10..].to_string(), FileEvent::Copy) // "copy from ".len()
-        }
-        line if line.starts_with("copy to ") => {
-            (line[8..].to_string(), FileEvent::Copy) // "copy to ".len()
-        }
+        // Git quotes these paths like the ones in `---`/`+++` lines, so remove the
+        // quotes here too: otherwise the paths don't match and the file header is
+        // printed twice.
+        line if line.starts_with("rename from ") => (
+            remove_surrounding_quotes(&line[12..]).to_string(), // "rename from ".len()
+            FileEvent::Rename,
+        ),
+        line if line.starts_with("rename to ") => (
+            remove_surrounding_quotes(&line[10..]).to_string(), // "rename to ".len()
+            FileEvent::Rename,
+        ),
+        line if line.starts_with("copy from ") => (
+            remove_surrounding_quotes(&line[10..]).to_string(), // "copy from ".len()
+            FileEvent::Copy,
+        ),
+        line if line.starts_with("copy to ") => (
+            remove_surrounding_quotes(&line[8..]).to_string(), // "copy to ".len()
+            FileEvent::Copy,
+        ),
         line if line.starts_with("new file mode ") => {
             (line[14..].to_string(), FileEvent::Added) // "new file mode ".len()
         }
@@ -813,6 +820,32 @@ mod tests {
             ),
             Some("ü.txt".to_string())
         );
+    }
+
+    #[test]
+    fn test_quoted_rename_and_copy_print_one_header() {
+        for (event, label) in [("rename", "renamed"), ("copy", "copied")] {
+            let input = format!(
+                r#"diff --git "a/\303\274.txt" "b/a \"b\".txt"
+similarity index 80%
+{event} from "\303\274.txt"
+{event} to "a \"b\".txt"
+index 0ddd0f3..b8cb000 100644
+--- "a/\303\274.txt"
++++ "b/a \"b\".txt"
+@@ -2,2 +2,3 @@ l1
+ l2
+ l3
++l4
+"#
+            );
+            let output = DeltaTest::with_args(&[]).with_input(&input).output;
+            assert!(
+                output.contains(&format!("{label}: ü.txt ⟶   a \"b\".txt\n")),
+                "{output}"
+            );
+            assert_eq!(output.matches('⟶').count(), 1, "{output}");
+        }
     }
 
     #[test]
