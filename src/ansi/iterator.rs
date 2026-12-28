@@ -32,6 +32,9 @@ struct Performer {
 
     // Number of text bytes seen since the last element was emitted.
     text_length: usize,
+
+    // Whether the parser is currently inside an ANSI escape sequence.
+    in_escape: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -71,7 +74,10 @@ impl<'a> AnsiElementIterator<'a> {
     }
 
     fn advance_vte(&mut self, byte: u8) {
-        let mut performer = Performer::default();
+        let mut performer = Performer {
+            in_escape: self.start + self.text_length < self.pos,
+            ..Performer::default()
+        };
         self.machine.advance(&mut performer, byte);
         self.element = performer.element;
         self.text_length += performer.text_length;
@@ -123,6 +129,7 @@ impl Iterator for AnsiElementIterator<'_> {
 impl anstyle_parse::Perform for Performer {
     fn csi_dispatch(&mut self, params: &Params, intermediates: &[u8], ignore: bool, byte: u8) {
         if ignore || intermediates.len() > 1 {
+            self.element = Some(Element::Csi(0, 0));
             return;
         }
 
@@ -131,7 +138,7 @@ impl anstyle_parse::Perform for Performer {
             if params.is_empty() {
                 // Attr::Reset
                 // Probably doesn't need to be handled: https://github.com/dandavison/delta/pull/431#discussion_r536883568
-                None
+                Some(Element::Csi(0, 0))
             } else {
                 let style = ansi_term_style_from_sgr_parameters(&mut params.iter());
                 Some(Element::Sgr(style, 0, 0))
@@ -148,8 +155,16 @@ impl anstyle_parse::Perform for Performer {
     }
 
     fn execute(&mut self, byte: u8) {
-        // E.g. '\n'
-        if byte < 128 {
+        if self.in_escape {
+            // CAN (0x18) and SUB (0x1a) cancel an in-progress escape sequence and return to
+            // Ground. Emit the cancelled sequence so subsequent text starts at `pos`.
+            // Other C0 control bytes stay inside the escape sequence and must not be counted
+            // as preceding text.
+            if matches!(byte, 0x18 | 0x1a) {
+                self.element = Some(Element::Esc(0, 0));
+            }
+        } else if byte < 128 {
+            // E.g. '\n'
             self.text_length += 1;
         }
     }
@@ -158,7 +173,9 @@ impl anstyle_parse::Perform for Performer {
 
     fn put(&mut self, _byte: u8) {}
 
-    fn unhook(&mut self) {}
+    fn unhook(&mut self) {
+        self.element = Some(Element::Esc(0, 0));
+    }
 
     fn osc_dispatch(&mut self, _params: &[&[u8]], _bell_terminated: bool) {
         self.element = Some(Element::Osc(0, 0));
@@ -484,6 +501,21 @@ mod tests {
                 Element::Sgr(ansi_term::Style::default(), 87, 91),
                 Element::Text(91, 92),
             ]
+        );
+    }
+
+    #[test]
+    fn test_iterator_control_bytes_inside_escape_sequence() {
+        use crate::ansi::strip_ansi_codes;
+
+        assert_eq!(strip_ansi_codes("\x1b\u{fffd}\x00\x00N"), "");
+        assert_eq!(strip_ansi_codes("a\x1b\u{fffd}\x00\x00Nb"), "ab");
+        assert_eq!(strip_ansi_codes("a\x1b[\x18b"), "ab");
+        assert_eq!(strip_ansi_codes("a\x1b\u{fffd}\x1ab\x1b[0mc"), "abc");
+        assert_eq!(strip_ansi_codes("a\x1b[\u{fffd}!!mb\x1b[0mc"), "abc");
+        assert_eq!(
+            strip_ansi_codes("a\x1b\u{fffd}\x00\x00"),
+            "a\x1b\u{fffd}\x00\x00"
         );
     }
 }

@@ -3,6 +3,7 @@
 - [Introduction](./introduction.md)
 - [Get started](./get-started.md)
 - [Features](./features.md)
+- [TUI mode](./tui.md)
 - [Installation](./installation.md)
 - [Configuration](./configuration.md)
 - [Environment variables](./environment-variables.md)

@@ -74,6 +74,9 @@ impl SubCommand {
 /// - A SubCommand representing the external subcommand and its subsequent args
 pub fn extract(args: &[OsString], orig_error: Error) -> (ArgMatches, SubCommand) {
     for (subcmd_pos, arg) in args.iter().filter_map(|a| a.to_str()).enumerate() {
+        if arg == "--" {
+            break;
+        }
         if SUBCOMMANDS.contains(&arg) {
             match Opt::command().try_get_matches_from(&args[..subcmd_pos]) {
                 Err(ref e) if e.kind() == clap::error::ErrorKind::DisplayVersion => {
