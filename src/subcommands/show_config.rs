@@ -528,9 +528,9 @@ mod tests {
 
     #[test]
     fn test_show_config_env_vars() {
-        let config = integration_test_utils::make_config_from_args(&[]);
+        let opt = integration_test_utils::make_options_from_args(&[]);
         let mut writer = Cursor::new(vec![0; 1024]);
-        show_config(&config, &mut writer).unwrap();
+        show_config(opt, &mut writer).unwrap();
         let mut s = String::new();
         writer.rewind().unwrap();
         writer.read_to_string(&mut s).unwrap();
