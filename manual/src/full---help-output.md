@@ -338,22 +338,6 @@ Options:
 
           See STYLES section.
 
-      --rgi-preview-window <SPEC>
-          `fzf --preview-window` specification for `delta rgi`
-
-      --rgi-editor <EDITOR>
-          Editor opened on Enter in `delta rgi`
-
-      --rgi-alt-editor <EDITOR>
-          Editor opened on Alt+Enter in `delta rgi`
-
-      --rgi-fzf-opts <OPTS>
-          Extra `fzf` options appended after `rgi`'s defaults in `delta rgi`
-
-      --rgi-preview-raw
-          Show raw syntax-highlighted markdown in `delta rgi` previews
-          instead of rendering it
-
       --grep-match-line-style <STYLE>
           Style string for matching lines of grep output.
 

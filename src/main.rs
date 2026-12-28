@@ -77,14 +77,6 @@ fn main() -> std::io::Result<()> {
         eprintln!("{message}");
         process::exit(2);
     }
-    #[cfg(feature = "rgi")]
-    if std::env::args_os()
-        .nth(1)
-        .is_some_and(|arg| subcommands::rgi::is_rgi(&arg))
-    {
-        process::exit(subcommands::rgi::main(std::env::args_os().skip(2)));
-    }
-
     git_config::init();
 
     // Do this first because both parsing all the input in `run_app()` and
@@ -262,7 +254,7 @@ pub fn run_app(
                     "\
                         To use delta you should normally be in a git repo, or pipe some input to it. \
                         See https://github.com/dandavison/delta#get-started. \
-                        You can also use `delta cat`, or `delta rgi`, or diff two files: `delta file_A file_B`."
+                        You can also use `delta cat`, or diff two files: `delta file_A file_B`."
                 );
                 return Ok(config.error_exit_code);
             }
