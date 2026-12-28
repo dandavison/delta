@@ -250,6 +250,20 @@ pub fn run(
                 )?;
                 continue;
             }
+            // Line selection disables Markdown rendering, so read stdin incrementally.
+            if !args.lines.is_empty() {
+                render_code_reader(
+                    io::stdin().lock(),
+                    display_name,
+                    None,
+                    args,
+                    config,
+                    output,
+                    md.as_ref(),
+                    writer,
+                )?;
+                continue;
+            }
             let mut content = String::new();
             io::stdin().read_to_string(&mut content)?;
             render_source(
@@ -354,15 +368,12 @@ fn render_plain<R: BufRead>(
     let stop_after = max_end(&args.lines);
     let mut line = Vec::new();
     let mut lineno = 0usize;
-    loop {
+    while stop_after.is_none_or(|end| lineno < end) {
         line.clear();
         if reader.read_until(b'\n', &mut line)? == 0 {
             break;
         }
         lineno += 1;
-        if stop_after.is_some_and(|end| lineno > end) {
-            break;
-        }
         if !(args.lines.is_empty() || args.lines.iter().any(|r| r.contains(lineno))) {
             continue;
         }
@@ -521,7 +532,7 @@ fn render_code_reader<R: BufRead>(
     let mut raw_line = first_line;
     let mut have_line = true;
 
-    loop {
+    while stop_after.is_none_or(|end| lineno < end) {
         if have_line {
             have_line = false;
         } else {
@@ -532,11 +543,6 @@ fn render_code_reader<R: BufRead>(
             }
         }
         lineno += 1;
-        if let Some(end) = stop_after {
-            if lineno > end {
-                break;
-            }
-        }
         // Normalize CRLF -> LF and ensure trailing newline for Painter.
         if raw_line.ends_with("\r\n") {
             raw_line.truncate(raw_line.len() - 2);
