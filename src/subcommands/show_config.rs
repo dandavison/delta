@@ -559,6 +559,9 @@ mod tests {
         let keys: Vec<_> = output
             .lines()
             .map(|line| line.split_once('=').unwrap().0.trim())
+            // Environment variables are surfaced alongside the CLI options but
+            // are not CLI options, so they do not appear in the expected set.
+            .filter(|key| !key.starts_with('$'))
             .collect();
         let actual: BTreeSet<_> = keys.iter().copied().collect();
         assert_eq!(keys.len(), actual.len(), "duplicate config keys");
