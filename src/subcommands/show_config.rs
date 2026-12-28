@@ -483,7 +483,7 @@ fn painted_decoration_style(decoration: style::DecorationStyle) -> String {
         ..style::Style::default()
     };
     style.paint(format!("{style} {attributes}")).to_string()
->}
+}
 
 // Heuristics determining whether to quote string option values when printing values intended for
 // git config.
