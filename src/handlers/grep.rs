@@ -166,6 +166,7 @@ impl StateMachine<'_> {
             if !first_path {
                 writeln!(self.painter.writer)?;
             }
+            let file_osc = self.file_osc(&grep_line);
             handlers::hunk_header::write_line_of_code_with_optional_path_and_line_number(
                 "",
                 &[(0, 0)],
@@ -182,13 +183,14 @@ impl StateMachine<'_> {
                 &HunkHeaderIncludeCodeFragment::YesNoSpace,
                 "",
                 self.config,
-                "",
+                &file_osc,
                 &HunkHeaderIncludeBlankRowAbove::No,
             )?
         }
         if new_section {
             writeln!(self.painter.writer, "--")?;
         }
+        let line_osc = self.line_osc(&grep_line);
         // Emit the actual grep hit line
         let code_style_sections = match (&grep_line.line_type, &grep_line.submatches) {
             (LineType::Match, Some(_)) => {
@@ -247,9 +249,27 @@ impl StateMachine<'_> {
             &HunkHeaderIncludeCodeFragment::YesNoSpace,
             grep_line.line_type.file_path_separator(),
             self.config,
-            "",
+            &line_osc,
             &HunkHeaderIncludeBlankRowAbove::No,
         )
+    }
+
+    /// The OSC 1717 record of the header row of `grep_line`'s file: an `f` record, so that a host
+    /// such as delta tui knows the row's file. Empty when no host asked for records.
+    fn file_osc(&self, grep_line: &GrepLine) -> String {
+        self.painter
+            .diff_line_metadata
+            .as_ref()
+            .map_or(String::new(), |md| md.osc_for_file_header(&grep_line.path))
+    }
+
+    /// The OSC 1717 record of `grep_line`'s row: a `c` record with its line, or, for a line with
+    /// no line number, its file's `f` record. Empty when no host asked for records.
+    fn line_osc(&self, grep_line: &GrepLine) -> String {
+        match (&self.painter.diff_line_metadata, grep_line.line_number) {
+            (Some(md), Some(line)) => md.osc_for_cat_line(line, &grep_line.path),
+            _ => self.file_osc(grep_line),
+        }
     }
 
     fn emit_classic_format_grep_line(&mut self, grep_line: GrepLine) -> std::io::Result<()> {
@@ -259,6 +279,7 @@ impl StateMachine<'_> {
         ) {
             // Emit context header line (`git grep -W`)
             (LineType::ContextHeader, true) => {
+                let line_osc = self.line_osc(&grep_line);
                 handlers::hunk_header::write_line_of_code_with_optional_path_and_line_number(
                     &grep_line.code,
                     &[(grep_line.line_number.unwrap_or(0), 0)],
@@ -275,11 +296,13 @@ impl StateMachine<'_> {
                     &HunkHeaderIncludeCodeFragment::Yes,
                     grep_line.line_type.file_path_separator(),
                     self.config,
-                    "",
+                    &line_osc,
                     &HunkHeaderIncludeBlankRowAbove::No,
                 )?
             }
             _ => {
+                let line_osc = self.line_osc(&grep_line);
+                write!(self.painter.writer, "{line_osc}")?;
                 if self.config.navigate {
                     write!(
                         self.painter.writer,
@@ -1543,5 +1566,93 @@ mod tests {
                 (miss, " state {")
             ]))
         );
+    }
+
+    /// An OSC 1717 record, as (type, new line, file).
+    type Record = Option<(String, String, String)>;
+
+    /// Each row's OSC 1717 record, and its text without styles.
+    fn records(output: &str) -> Vec<(Record, String)> {
+        let record =
+            regex::Regex::new("^\x1b\\]1717;1;([a-zA-Z]);([0-9]*);[0-9]*;([^\x1b]*)\x1b\\\\")
+                .unwrap();
+        output
+            .lines()
+            .map(|row| {
+                let found = record
+                    .captures(row)
+                    .map(|caps| (caps[1].to_owned(), caps[2].to_owned(), caps[3].to_owned()));
+                let text = record.replace(row, "");
+                let text = crate::ansi::strip_ansi_codes(&text);
+                (found, text)
+            })
+            .collect()
+    }
+
+    fn record(type_: &str, line: &str, file: &str) -> Record {
+        Some((type_.to_owned(), line.to_owned(), file.to_owned()))
+    }
+
+    /// A host such as delta tui finds the file and line of each row of grep output delta draws
+    /// in the row's OSC 1717 record: `f` for a file's header row, `c` with the line for a line.
+    #[test]
+    fn rows_drawn_from_rg_json_carry_their_file_and_line() {
+        let data = r#"{"type":"begin","data":{"path":{"text":"src/test.c"}}}
+{"type":"context","data":{"path":{"text":"src/test.c"},"lines":{"text":"// i ABC\n"},"line_number":1,"absolute_offset":0,"submatches":[]}}
+{"type":"match","data":{"path":{"text":"src/test.c"},"lines":{"text":"int f() { return 4; }\n"},"line_number":2,"absolute_offset":9,"submatches":[{"match":{"text":"int"},"start":0,"end":3}]}}
+{"type":"end","data":{"path":{"text":"src/test.c"},"binary_offset":null,"stats":{"elapsed":{"secs":0,"nanos":1,"human":"0s"},"searches":1,"searches_with_match":1,"bytes_searched":71,"bytes_printed":670,"matched_lines":1,"matches":1}}}
+"#;
+        let config = crate::tests::integration_test_utils::make_config_from_args(&[]);
+        let output =
+            crate::tests::integration_test_utils::run_delta_with_diff_line_metadata(data, &config);
+
+        let rows = records(&output);
+        assert_eq!(rows[0].0, record("f", "", "src/test.c"), "{:?}", rows);
+        assert_eq!(rows[1].0, record("c", "1", "src/test.c"), "{:?}", rows);
+        assert_eq!(rows[2].0, record("c", "2", "src/test.c"), "{:?}", rows);
+        assert!(rows[2].1.contains("int f()"), "{:?}", rows);
+    }
+
+    #[test]
+    fn rows_drawn_from_git_grep_n_carry_their_file_and_line() {
+        let _args = FakeParentArgs::for_scope("git grep -n fn");
+        let data = "src/a.rs:12:fn foo() {}\nsrc/b.rs:3:fn bar() {}\n";
+        let config = crate::tests::integration_test_utils::make_config_from_args(&[]);
+        let output =
+            crate::tests::integration_test_utils::run_delta_with_diff_line_metadata(data, &config);
+
+        let rows: Vec<_> = records(&output)
+            .into_iter()
+            .filter(|(_, text)| text.contains("fn "))
+            .collect();
+        assert_eq!(rows[0].0, record("c", "12", "src/a.rs"), "{:?}", rows);
+        assert_eq!(rows[1].0, record("c", "3", "src/b.rs"), "{:?}", rows);
+    }
+
+    #[test]
+    fn rows_drawn_from_rg_n_as_classic_grep_carry_their_file_and_line() {
+        let _args = FakeParentArgs::for_scope("rg -n hello");
+        let data = "a.txt:3:hello there\n";
+        let config = crate::tests::integration_test_utils::make_config_from_args(&[
+            "--grep-output-type",
+            "classic",
+        ]);
+        let output =
+            crate::tests::integration_test_utils::run_delta_with_diff_line_metadata(data, &config);
+
+        let rows = records(&output);
+        assert_eq!(rows[0].0, record("c", "3", "a.txt"), "{:?}", rows);
+        assert!(rows[0].1.contains("hello there"), "{:?}", rows);
+    }
+
+    /// Without a host asking for records, grep output is drawn as before.
+    #[test]
+    fn grep_rows_carry_no_records_without_a_host() {
+        let _args = FakeParentArgs::for_scope("git grep -n fn");
+        let data = "src/a.rs:12:fn foo() {}\n";
+        let config = crate::tests::integration_test_utils::make_config_from_args(&[]);
+        let output = crate::tests::integration_test_utils::run_delta(data, &config);
+
+        assert!(!output.contains("\x1b]1717"), "{:?}", output);
     }
 }

@@ -173,11 +173,21 @@ fn max_end(ranges: &[LineRange]) -> Option<usize> {
 /// Also verifies that `args[..cat_pos]` is valid delta options with no positional file,
 /// so `delta --syntax-theme cat a b` and `delta a cat` are not mistaken for `delta cat`.
 pub fn extract(args: &[OsString]) -> Option<Call<ArgMatches>> {
+    extract_subcommand(args, "cat", Call::Cat)
+}
+
+/// Check if `args` invokes `delta [DELTA_OPTIONS] <name> [ARGS]...`, as [`extract`] does for
+/// `cat`, giving `make` delta's options and the subcommand's arguments, parsed as `T`.
+pub(crate) fn extract_subcommand<T: Parser>(
+    args: &[OsString],
+    name: &str,
+    make: impl FnOnce(ArgMatches, T) -> Call<ArgMatches>,
+) -> Option<Call<ArgMatches>> {
     for (pos, arg) in args.iter().enumerate().skip(1) {
         if arg == "--" {
             return None;
         }
-        if arg != "cat" {
+        if arg != name {
             continue;
         }
         let matches = match Opt::command().try_get_matches_from(&args[..pos]) {
@@ -187,10 +197,10 @@ pub fn extract(args: &[OsString]) -> Option<Call<ArgMatches>> {
         if matches.get_one::<PathBuf>("minus_file").is_some() {
             return None;
         }
-        let cat_argv =
-            std::iter::once(OsString::from("delta cat")).chain(args[pos + 1..].iter().cloned());
-        match CatArgs::try_parse_from(cat_argv) {
-            Ok(cat_args) => return Some(Call::Cat(matches, cat_args)),
+        let argv = std::iter::once(OsString::from(format!("delta {name}")))
+            .chain(args[pos + 1..].iter().cloned());
+        match T::try_parse_from(argv) {
+            Ok(parsed) => return Some(make(matches, parsed)),
             Err(e) if e.kind() == clap::error::ErrorKind::DisplayHelp => {
                 return Some(Call::Help(e.to_string()));
             }
@@ -201,7 +211,7 @@ pub fn extract(args: &[OsString]) -> Option<Call<ArgMatches>> {
                 #[cfg(not(test))]
                 e.exit();
                 #[cfg(test)]
-                panic!("delta cat argument error: {}", e);
+                panic!("delta {name} argument error: {}", e);
             }
         }
     }
@@ -455,10 +465,32 @@ fn write_file_header(
     } else {
         display_name.to_owned()
     };
+    write_styled_file_header(
+        display_name,
+        &formatted_name,
+        config.file_style,
+        &config.decorations_width,
+        color,
+        md,
+        writer,
+    )
+}
+
+/// The file header of `display_name`, shown as `formatted_name`, in `file_style`, as wide as
+/// `decorations_width` makes its decoration.
+pub(crate) fn write_styled_file_header(
+    display_name: &str,
+    formatted_name: &str,
+    file_style: Style,
+    decorations_width: &Width,
+    color: bool,
+    md: Option<&DiffLineMetadata>,
+    writer: &mut dyn Write,
+) -> io::Result<()> {
     let (mut draw_fn, pad, decoration_ansi_term_style) =
-        draw::get_draw_function(config.file_style.decoration_style);
+        draw::get_draw_function(file_style.decoration_style);
     let (text_style, decoration_ansi_term_style) = if color {
-        (config.file_style, decoration_ansi_term_style)
+        (file_style, decoration_ansi_term_style)
     } else {
         (Style::new(), ansi_term::Style::new())
     };
@@ -469,7 +501,7 @@ fn write_file_header(
             &format!("{}{}", formatted_name, if pad { " " } else { "" }),
             &format!("{}{}", display_name, if pad { " " } else { "" }),
             "",
-            &config.decorations_width,
+            decorations_width,
             text_style,
             decoration_ansi_term_style,
         )
