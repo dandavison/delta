@@ -57,6 +57,18 @@ Note that the package is often called `git-delta`, but the executable installed 
     <td><code>zypper install git-delta</code></td>
   </tr>
   <tr>
+    <td><a href="https://pypi.org/project/git-delta/">PyPI</a></td>
+    <td>
+      <code>uv tool install git-delta</code>
+      <br>
+      <code>pipx install git-delta</code>
+      <br>
+      <code>pip install git-delta</code>
+      <br>
+      Or run without installing: <code>uvx --from git-delta delta</code>
+    </td>
+  </tr>
+  <tr>
     <td><a href="https://github.com/void-linux/void-packages/tree/master/srcpkgs/delta">Void Linux</a></td>
     <td><code>xbps-install -S delta</code></td>
   </tr>
