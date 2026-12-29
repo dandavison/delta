@@ -236,7 +236,7 @@ fn cat_reads_stdin_with_language_and_file_name() {
     );
 }
 
-#[cfg(feature = "gitu")]
+#[cfg(feature = "tui")]
 #[test]
 fn cat_renders_markdown_and_respects_hyperlinks() {
     let dir = TempDir::new();
@@ -324,7 +324,7 @@ fn cat_renders_markdown_and_respects_hyperlinks() {
 
 /// `delta cat` renders a markdown file by default. `--render-markdown=false` shows its source,
 /// and `--render-markdown` renders it even when the features turn rendering off.
-#[cfg(feature = "gitu")]
+#[cfg(feature = "tui")]
 #[test]
 fn cat_renders_markdown_by_default_and_render_markdown_overrides_the_features() {
     let dir = TempDir::new();

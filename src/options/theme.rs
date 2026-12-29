@@ -43,7 +43,7 @@ pub fn set_color_mode(opt: &mut cli::Opt) {
 }
 
 /// The value of `DELTA_TERMINAL_COLOR_MODE` that a delta about to hand the terminal to other
-/// programs (`delta tui`, `delta rgi`) sets for the deltas they run, whose output goes to pipes and
+/// programs (`delta tui`) sets for the deltas they run, whose output goes to pipes and
 /// which therefore cannot ask the terminal its background: what this delta found ("" if it did not
 /// ask or got no answer). `None` when a delta that started this one already set it, as this delta
 /// did not ask the terminal then.
@@ -315,7 +315,7 @@ mod tests {
             terminal_color_mode_for_child_deltas(&opt(None, None)),
             Some("")
         );
-        // `delta rgi` run by `delta tui` keeps what `delta tui` found.
+        // A delta run by `delta tui` keeps what `delta tui` found.
         assert_eq!(
             terminal_color_mode_for_child_deltas(&opt(Some("light"), None)),
             None

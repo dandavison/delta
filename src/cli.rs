@@ -30,7 +30,9 @@ const TERM_FALLBACK_WIDTH: usize = 79;
 #[command(
     name = "delta",
     about = "A viewer for git and diff output. \
-             `delta tui` (experimental), or `delta` alone in a git repository, runs it in interactive mode.",
+             `delta tui` (experimental), or `delta` alone in a git repository, runs it in interactive mode. \
+             For a coding agent to tell you what delta can do, and set it up and configure it, give it \
+             the output of `delta --agent-instructions`.",
     version,
     color = ColorChoice::Always,
     // output is wrapped by delta later:
@@ -38,14 +40,13 @@ const TERM_FALLBACK_WIDTH: usize = 79;
     max_term_width = usize::MAX,
 )]
 pub struct Opt {
-    #[cfg(feature = "gitu")]
-    #[arg(long = "agent-instructions", hide = true)]
-    /// Print instructions for AI agents on using delta.
+    #[cfg(feature = "tui")]
+    #[arg(long = "agent-instructions")]
+    /// Print instructions for a coding agent on helping you use delta and delta tui.
     ///
-    /// They are a skill: markdown with YAML front matter, which can be saved as a SKILL.md. For
-    /// now they cover reviewing code with a person in delta tui. Same as
-    /// `delta tui --agent-instructions`, which is experimental: it is refused unless git config's
-    /// `[delta]` section has `experimental = true`, and is not listed.
+    /// They say what delta and delta tui can do, how to set them up and configure them, and how
+    /// to review code with you in delta tui. They are a skill: markdown with YAML front matter,
+    /// which can be saved as a SKILL.md. Same as `delta tui --agent-instructions`.
     pub agent_instructions: bool,
 
     #[arg(long = "blame-code-style", value_name = "STYLE")]
@@ -382,26 +383,6 @@ pub struct Opt {
     /// See STYLES section.
     pub cat_highlight_line_style: Option<String>,
 
-    #[arg(long = "rgi-preview-window", value_name = "SPEC")]
-    /// `fzf --preview-window` specification for `delta rgi`.
-    pub rgi_preview_window: Option<String>,
-
-    #[arg(long = "rgi-editor", value_name = "EDITOR")]
-    /// Editor opened on Enter in `delta rgi`.
-    pub rgi_editor: Option<String>,
-
-    #[arg(long = "rgi-alt-editor", value_name = "EDITOR")]
-    /// Editor opened on Alt+Enter in `delta rgi`.
-    pub rgi_alt_editor: Option<String>,
-
-    #[arg(long = "rgi-fzf-opts", value_name = "OPTS")]
-    /// Extra `fzf` options appended after `rgi`'s defaults in `delta rgi`.
-    pub rgi_fzf_opts: Option<String>,
-
-    #[arg(long = "rgi-preview-raw")]
-    /// Show raw syntax-highlighted markdown in `delta rgi` previews instead of rendering it.
-    pub rgi_preview_raw: bool,
-
     #[arg(long = "grep-match-line-style", value_name = "STYLE")]
     /// Style string for matching lines of grep output.
     ///
@@ -531,6 +512,13 @@ pub struct Opt {
     /// This styles certain content added by delta to the original diff such as special characters
     /// to highlight tabs, and the symbols used to indicate wrapped lines. See STYLES section.
     pub inline_hint_style: String,
+
+    #[arg(long = "input-from", value_name = "COMMAND", hide = true)]
+    /// The command line that wrote delta's input, for a program that runs delta on output it
+    /// already has, as delta tui does: delta reads its input as that command's output, as when it
+    /// finds the command running, and does not look for the command. A command delta does not
+    /// know, other than a git subcommand, is taken for a grep.
+    pub input_from: Option<String>,
 
     #[arg(
         long = "inspect-raw-lines",
@@ -1026,7 +1014,7 @@ pub struct Opt {
     /// need to do anything.
     pub true_color: String,
 
-    #[cfg(feature = "gitu")]
+    #[cfg(feature = "tui")]
     #[arg(long = "tui", alias = "gitu", hide = true)]
     /// --tui and --gitu are aliases for `delta tui`. They are not listed in help output.
     pub tui: bool,
@@ -1326,7 +1314,6 @@ pub struct ComputedValues {
     /// The terminal's background, if this delta asked the terminal.
     pub terminal_color_mode: Option<ColorMode>,
     pub is_cat: bool,
-    pub is_rgi: bool,
     pub paging_mode: PagingMode,
     pub side_by_side: bool,
     /// Features that are not gathered from anywhere: those the command line turns off, and the
@@ -1405,6 +1392,8 @@ pub enum Call<T> {
     DeltaFile(T, PathBuf),
     DeltaDiff(T, PathBuf, PathBuf),
     Cat(T, subcommands::cat::CatArgs),
+    #[cfg(feature = "tui")]
+    Filter(T, ::delta_tui::filter::Args),
     SubCommand(T, subcommands::SubCommand),
     Help(String),
     Version(String),
@@ -1414,6 +1403,10 @@ impl Opt {
     fn handle_help_and_version(args: &[OsString]) -> Call<ArgMatches> {
         if let Some(cat_call) = subcommands::cat::extract(args) {
             return cat_call;
+        }
+        #[cfg(feature = "tui")]
+        if let Some(filter_call) = subcommands::filter::extract(args) {
+            return filter_call;
         }
         match Self::command().try_get_matches_from(args) {
             Err(e) if e.kind() == clap::error::ErrorKind::DisplayVersion => {
@@ -1516,6 +1509,8 @@ impl Opt {
             Call::DeltaFile(t, path) => (t, Call::DeltaFile((), path)),
             Call::DeltaDiff(t, a, b) => (t, Call::DeltaDiff((), a, b)),
             Call::Cat(t, cat_args) => (t, Call::Cat((), cat_args)),
+            #[cfg(feature = "tui")]
+            Call::Filter(t, filter_args) => (t, Call::Filter((), filter_args)),
             Call::SubCommand(t, cmd) => (t, Call::SubCommand((), cmd)),
             Call::Help(help) => return (Call::Help(help), None),
             Call::Version(ver) => return (Call::Version(ver), None),
@@ -1575,20 +1570,6 @@ impl Opt {
             assets,
             true,
         )
-    }
-
-    #[cfg(feature = "rgi")]
-    pub fn for_rgi(env: &DeltaEnv) -> Self {
-        let arg_matches = Self::command().get_matches_from(["delta"]);
-        let mut opt = Opt::from_arg_matches(&arg_matches)
-            .unwrap_or_else(|_| delta_unreachable("Opt::from_arg_matches failed"));
-        opt.env = env.clone();
-        opt.computed.is_rgi = true;
-        let mut git_config = GitConfig::try_create(env);
-        let assets = utils::bat::assets::load_highlighting_assets();
-        options::set::set_options(&mut opt, &mut git_config, &arg_matches, assets);
-        opt.git_config = git_config;
-        opt
     }
 
     fn from_clap_and_git_config(
@@ -1652,7 +1633,7 @@ mod tests {
 
     /// The help says to run the TUI with `delta tui`. `--tui` and `--gitu` still run it, as delta
     /// 0.22.0 did, but are not listed.
-    #[cfg(feature = "gitu")]
+    #[cfg(feature = "tui")]
     #[test]
     fn help_says_to_run_the_tui_with_delta_tui() {
         let help = Opt::command().render_help().to_string();
@@ -1661,13 +1642,19 @@ mod tests {
         assert!(!help.contains("--gitu"), "{}", help);
     }
 
-    /// `--agent-instructions` is for an experimental feature of the TUI, which refuses it unless
-    /// git config's `[delta]` section has `experimental = true`, so the help doesn't list it.
-    #[cfg(feature = "gitu")]
+    /// The help says, before its options, that `--agent-instructions` prints a skill for a coding
+    /// agent, and lists it with the options.
+    #[cfg(feature = "tui")]
     #[test]
-    fn help_does_not_list_agent_instructions() {
+    fn help_points_to_agent_instructions() {
         let help = Opt::command().render_help().to_string();
-        assert!(!help.contains("--agent-instructions"), "{}", help);
+        let (before_options, options) = help.split_once("Options:").unwrap();
+        assert!(
+            before_options.contains("delta --agent-instructions"),
+            "{}",
+            help
+        );
+        assert!(options.contains("--agent-instructions"), "{}", help);
     }
 
     #[test]

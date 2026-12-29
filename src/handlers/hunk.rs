@@ -88,7 +88,20 @@ impl StateMachine<'_> {
         if let State::HunkHeader(_, parsed_hunk_header, line, raw_line) = &self.state.clone() {
             self.emit_hunk_header_line(parsed_hunk_header, line, raw_line)?;
         }
-        let new_state = new_line_state(&self.line, &self.raw_line, &self.state, self.config);
+        // An empty line is an unchanged line whose leading space was stripped, as with
+        // `diff.suppressBlankEmpty` or `diff -u --suppress-blank-empty`, while the hunk header
+        // says both sides still have lines left.
+        let empty_line_is_unchanged = self.line.is_empty()
+            && self.hunk_lines_remaining.0 > 0
+            && self.hunk_lines_remaining.1 > 0
+            && !is_word_diff();
+        let new_state = new_line_state(
+            &self.line,
+            &self.raw_line,
+            &self.state,
+            empty_line_is_unchanged,
+            self.config,
+        );
         if let (
             Some(
                 HunkMinus(Combined(MergeParents::Prefix(prefix), _), _)
@@ -112,6 +125,7 @@ impl StateMachine<'_> {
                 let state = HunkMinus(diff_type, raw_line);
                 self.painter.minus_lines.push((line, state.clone()));
                 self.minus_line_counter.count_line();
+                self.hunk_lines_remaining.0 = self.hunk_lines_remaining.0.saturating_sub(1);
                 state
             }
             Some(HunkPlus(diff_type, raw_line)) => {
@@ -119,6 +133,7 @@ impl StateMachine<'_> {
                 let line = self.prepare_with_line_ending(n_parents);
                 let state = HunkPlus(diff_type, raw_line);
                 self.painter.plus_lines.push((line, state.clone()));
+                self.hunk_lines_remaining.1 = self.hunk_lines_remaining.1.saturating_sub(1);
                 state
             }
             Some(HunkZero(diff_type, raw_line)) => {
@@ -137,8 +152,11 @@ impl StateMachine<'_> {
                     prepare(&self.line, n_parents, self.config)
                 };
                 let state = State::HunkZero(diff_type, raw_line);
-                self.painter.paint_zero_line(&line, state.clone());
+                self.painter
+                    .paint_zero_line(&line, state.clone(), !empty_line_is_unchanged);
                 self.minus_line_counter.count_line();
+                self.hunk_lines_remaining.0 = self.hunk_lines_remaining.0.saturating_sub(1);
+                self.hunk_lines_remaining.1 = self.hunk_lines_remaining.1.saturating_sub(1);
                 state
             }
             _ if self.line.starts_with('\\')
@@ -153,6 +171,10 @@ impl StateMachine<'_> {
                 self.state.clone()
             }
             _ => {
+                if !self.line.starts_with('\\') {
+                    // Not a hunk line: the hunk is shorter than its header says.
+                    self.hunk_lines_remaining = (0, 0);
+                }
                 // The first character here could be e.g. '\' from '\ No newline at end of file'. This
                 // is not a hunk line, but the parser does not have a more accurate state corresponding
                 // to this.
@@ -222,6 +244,7 @@ fn new_line_state(
     new_line: &str,
     new_raw_line: &str,
     prev_state: &State,
+    empty_line_is_unchanged: bool,
     config: &Config,
 ) -> Option<State> {
     use DiffType::*;
@@ -268,6 +291,7 @@ fn new_line_state(
 
     // 2. Given the new diff state, and the new line, compute the new prefix.
     let (prefix_char, prefix, in_merge_conflict) = match diff_type.clone() {
+        Unified if empty_line_is_unchanged => (Some(' '), None, None),
         Unified => (new_line.chars().next(), None, None),
         Combined(Number(n_parents), in_merge_conflict) => {
             // A hunk line's prefix is ASCII, so a line whose prefix would end inside a
@@ -342,7 +366,9 @@ fn new_line_state(
 #[cfg(test)]
 mod tests {
     use crate::ansi::strip_ansi_codes;
-    use crate::tests::integration_test_utils::{make_config_from_args, run_delta, DeltaTest};
+    use crate::tests::integration_test_utils::{
+        make_config_from_args, run_delta, run_delta_with_diff_line_metadata, DeltaTest,
+    };
 
     const DIFF_WITH_MINUS_NO_NEWLINE_MARKER: &str = r#"diff --git i/test.json w/test.json
 index d89de76..34d7810 100644
@@ -407,6 +433,140 @@ index 94954ab..543b7f1 100644
         let output = run_delta(FORMAT_PATCH_TAIL, &make_config_from_args(&[]));
         assert!(output.lines().any(|line| line == "-- "), "{}", output);
         assert!(output.lines().any(|line| line == "2.55.0"), "{}", output);
+    }
+
+    const DIFF_WITH_SPACE_CONTEXT_LINES: &str = "\
+commit 1111111111111111111111111111111111111111
+Author: Test <test@example.com>
+Date:   Mon Jan 1 00:00:00 2024 +0000
+
+    first
+
+diff --git a/a.rs b/a.rs
+index 1111111..2222222 100644
+--- a/a.rs
++++ b/a.rs
+@@ -1,6 +1,6 @@
+ fn a() {}
+ 
+-fn b() {}
++fn b2() {}
+ 
+ fn c() {}
+ 
+
+commit 2222222222222222222222222222222222222222
+Author: Test <test@example.com>
+Date:   Mon Jan 1 00:00:00 2024 +0000
+
+    second
+
+diff --git a/b.rs b/b.rs
+index 3333333..4444444 100644
+--- a/b.rs
++++ b/b.rs
+@@ -1,3 +1,3 @@
+ 
+-let x = 1;
++let x = 2;
+ let y = 3;
+";
+
+    const DIFF_WITH_EMPTY_CONTEXT_LINES: &str = "\
+commit 1111111111111111111111111111111111111111
+Author: Test <test@example.com>
+Date:   Mon Jan 1 00:00:00 2024 +0000
+
+    first
+
+diff --git a/a.rs b/a.rs
+index 1111111..2222222 100644
+--- a/a.rs
++++ b/a.rs
+@@ -1,6 +1,6 @@
+ fn a() {}
+
+-fn b() {}
++fn b2() {}
+
+ fn c() {}
+
+
+commit 2222222222222222222222222222222222222222
+Author: Test <test@example.com>
+Date:   Mon Jan 1 00:00:00 2024 +0000
+
+    second
+
+diff --git a/b.rs b/b.rs
+index 3333333..4444444 100644
+--- a/b.rs
++++ b/b.rs
+@@ -1,3 +1,3 @@
+
+-let x = 1;
++let x = 2;
+ let y = 3;
+";
+
+    #[test]
+    fn test_empty_context_lines_match_space_context_lines() {
+        for args in [
+            &[][..],
+            &["--line-numbers"],
+            &["--side-by-side"],
+            &["--side-by-side=hunk"],
+            &[
+                "--line-numbers",
+                "--hyperlinks",
+                "--hyperlinks-file-link-format",
+                "file://{path}:{line}",
+            ],
+        ] {
+            let config = make_config_from_args(args);
+            for run in [run_delta, run_delta_with_diff_line_metadata] {
+                assert_eq!(
+                    run(DIFF_WITH_EMPTY_CONTEXT_LINES, &config),
+                    run(DIFF_WITH_SPACE_CONTEXT_LINES, &config),
+                    "args: {args:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn test_empty_context_lines_with_color_only() {
+        let config = make_config_from_args(&["--color-only"]);
+        let output = run_delta(DIFF_WITH_EMPTY_CONTEXT_LINES, &config);
+        assert_eq!(strip_ansi_codes(&output), DIFF_WITH_EMPTY_CONTEXT_LINES);
+
+        let config = make_config_from_args(&["--color-only", "--line-numbers"]);
+        let output = strip_ansi_codes(&run_delta(DIFF_WITH_EMPTY_CONTEXT_LINES, &config));
+        assert!(
+            output.contains(
+                "\
+  1 ⋮  1 │ fn a() {}
+  2 ⋮  2 │
+  3 ⋮    │-fn b() {}
+    ⋮  3 │+fn b2() {}
+  4 ⋮  4 │
+  5 ⋮  5 │ fn c() {}
+  6 ⋮  6 │
+
+commit 2222222222222222222222222222222222222222"
+            ),
+            "unexpected output:\n{}",
+            output
+        );
+    }
+
+    #[test]
+    fn test_empty_context_lines_with_zero_style_raw() {
+        let config = make_config_from_args(&["--zero-style=raw", "--line-numbers"]);
+        assert_eq!(
+            run_delta(DIFF_WITH_EMPTY_CONTEXT_LINES, &config),
+            run_delta(DIFF_WITH_SPACE_CONTEXT_LINES, &config),
+        );
     }
 
     #[test]
