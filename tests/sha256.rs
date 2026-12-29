@@ -152,11 +152,7 @@ fn sha256_links_known_commits_outside_repo_and_with_no_gitconfig() {
         (non_repo.path(), &[][..]),
         (sha256_repo.path(), &["--no-gitconfig"][..]),
     ] {
-        let mut args = vec![
-            "--hyperlinks",
-            "--hyperlinks-commit-link-format",
-            format,
-        ];
+        let mut args = vec!["--hyperlinks", "--hyperlinks-commit-link-format", format];
         args.extend_from_slice(extra_args);
 
         let log_out = run_delta(

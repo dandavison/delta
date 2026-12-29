@@ -35,9 +35,9 @@ fn is_preceded_by_commit_keyword(prefix: &str) -> bool {
         return false;
     }
     ["commit", "From"].iter().any(|kw| {
-        trimmed
-            .strip_suffix(kw)
-            .is_some_and(|before| !before.ends_with(|c: char| c.is_ascii_alphanumeric() || c == '_'))
+        trimmed.strip_suffix(kw).is_some_and(|before| {
+            !before.ends_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
+        })
     })
 }
 
@@ -57,10 +57,7 @@ pub fn format_commit_line_with_osc8_commit_hyperlink<'a>(
 }
 
 /// Like `format_commit_line_with_osc8_commit_hyperlink`, for text known to be a commit hash.
-pub fn format_commit_hash_with_osc8_hyperlink<'a>(
-    hash: &'a str,
-    config: &Config,
-) -> Cow<'a, str> {
+pub fn format_commit_hash_with_osc8_hyperlink<'a>(hash: &'a str, config: &Config) -> Cow<'a, str> {
     link_commit_hashes(hash, config, true)
 }
 

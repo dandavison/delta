@@ -1059,7 +1059,7 @@ mod tests {
         let lines: Vec<&str> = output.lines().collect();
         assert_eq!(lines.len(), expected.len());
         for (line, needle) in lines.iter().zip(expected) {
-            assert!(line.contains(needle), "{}", "expected {needle:?} in {line:?}");
+            assert!(line.contains(needle), "expected {:?} in {:?}", needle, line);
         }
     }
 

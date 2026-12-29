@@ -875,7 +875,8 @@ index 0ddd0f3..b8cb000 100644
             let output = DeltaTest::with_args(&[]).with_input(&input).output;
             assert!(
                 output.contains(&format!("{label}: ü.txt ⟶   a \"b\".txt\n")),
-                "{}", "{output}"
+                "{}",
+                output
             );
             assert_eq!(output.matches('⟶').count(), 1, "{output}");
         }
