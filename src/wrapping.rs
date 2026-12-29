@@ -211,6 +211,9 @@ where
         let mut split_pos_found = split_width == 0;
         let mut new_len = curr_line.len;
 
+        // Measure `text` only until it no longer fits. Everything after that point is pushed back
+        // onto the stack below, so measuring all of it for every wrapped line would take time
+        // quadratic in the length of the input line.
         for grapheme in text.graphemes(true) {
             let item_width = grapheme.width();
             if !split_pos_found {
@@ -649,6 +652,7 @@ pub fn wrap_zero_block<'c: 'a, 'a>(
 mod tests {
     use lazy_static::lazy_static;
     use syntect::highlighting::Style as SyntectStyle;
+    use unicode_width::UnicodeWidthStr;
 
     use super::wrap_line;
     use super::WrapConfig;
@@ -1012,6 +1016,33 @@ mod tests {
         assert_eq!(lines.len(), 1000);
         assert_eq!(lines[0], vec![(*S1, &long_text[..50]), (*SD, W)]);
         assert_eq!(lines[999], vec![(*S1, &long_text[49_950..])]);
+    }
+
+    #[test]
+    fn test_wrap_line_unlimited_keeps_all_text() {
+        const WIDTH: usize = 7;
+        let cfg = mk_wrap_cfg(&WrapConfig {
+            max_lines: 0,
+            ..TEST_WRAP_CFG.clone()
+        });
+
+        // Zero-width, combining and double-width characters end up on both sides of the wraps.
+        let text = "abc\u{200b}de\u{301}バーfg \u{308}".repeat(50);
+        let line = vec![(*S1, text.as_str()), (*S2, text.as_str()), (*S1, "\n")];
+        let lines = wrap_test(&cfg, line, WIDTH);
+
+        let mut unwrapped = String::new();
+        let (last, wrapped) = lines.split_last().unwrap();
+        for sections in wrapped {
+            let (symbol, sections) = sections.split_last().unwrap();
+            assert_eq!(symbol, &(*SD, W));
+            let row: String = sections.iter().map(|(_, s)| *s).collect();
+            // A double-width character that does not fit leaves a gap of one column.
+            assert!((WIDTH - 2..WIDTH).contains(&row.width()), "{:?}", row);
+            unwrapped.push_str(&row);
+        }
+        unwrapped.extend(last.iter().map(|(_, s)| *s));
+        assert_eq!(unwrapped, format!("{text}{text}\n"));
     }
 
     const HUNK_ZERO_DIFF: &str = "\
