@@ -263,6 +263,7 @@ pub fn set_options(
             hyperlinks,
             hyperlinks_commit_link_format,
             hyperlinks_file_link_format,
+            hyperlinks_host_types,
             inline_hint_style,
             inspect_raw_lines,
             keep_plus_minus_markers,

@@ -15,7 +15,7 @@ use crate::fatal;
 use crate::features::line_numbers;
 use crate::features::navigate;
 use crate::features::side_by_side::{self, ansifill, LeftRight};
-use crate::git_config::GitConfig;
+use crate::git_config::{GitConfig, RemoteHostTypes};
 use crate::handlers;
 use crate::handlers::blame::parse_blame_line_numbers;
 use crate::handlers::blame::BlameLineNumbers;
@@ -90,6 +90,7 @@ pub struct Config {
     pub hunk_label: String,
     pub hyperlinks_commit_link_format: Option<String>,
     pub hyperlinks_file_link_format: String,
+    pub hyperlinks_host_types: RemoteHostTypes,
     pub hyperlinks: bool,
     pub inline_hint_style: Style,
     pub inspect_raw_lines: cli::InspectRawLines,
@@ -204,6 +205,11 @@ impl From<cli::Opt> for Config {
             .as_ref()
             .map(|s| s.parse::<f64>().unwrap_or(0.0))
             .unwrap_or(0.0);
+
+        let hyperlinks_host_types = match opt.hyperlinks_host_types.as_deref() {
+            Some(spec) => RemoteHostTypes::parse(spec).unwrap_or_else(|err| fatal(err.to_string())),
+            None => RemoteHostTypes::default(),
+        };
 
         let commit_regex = Regex::new(&opt.commit_regex).unwrap_or_else(|_| {
             fatal(format!(
@@ -370,6 +376,7 @@ impl From<cli::Opt> for Config {
             hyperlinks: opt.hyperlinks,
             hyperlinks_commit_link_format: opt.hyperlinks_commit_link_format,
             hyperlinks_file_link_format: opt.hyperlinks_file_link_format,
+            hyperlinks_host_types,
             inspect_raw_lines: opt.computed.inspect_raw_lines,
             inline_hint_style: styles["inline-hint-style"],
             keep_plus_minus_markers: opt.keep_plus_minus_markers,
