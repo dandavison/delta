@@ -152,6 +152,12 @@ pub struct Opt {
     /// output.
     pub commit_style: String,
 
+    #[arg(long = "compact-headers")]
+    /// Skip the extra blank line before file and hunk headers.
+    ///
+    /// This leaves blank lines from the input unchanged.
+    pub compact_headers: bool,
+
     #[arg(long = "dark")]
     /// Use default colors appropriate for a dark terminal background.
     ///

@@ -364,8 +364,7 @@ pub fn write_generic_diff_header_header_line(
     }
     let (mut draw_fn, pad, decoration_ansi_term_style) =
         draw::get_draw_function(config.file_style.decoration_style);
-    if !config.color_only {
-        // Maintain 1-1 correspondence between input and output lines.
+    if !config.color_only && !config.compact_headers {
         writeln!(writer)?;
     }
     crate::features::diff_line_metadata::write_with_header_osc(writer, metadata_osc, |w| {
@@ -1306,6 +1305,14 @@ Only in dir1: g.txt
         ⟦1;a;2;;b.txt⟧TWO
         ⟦1;c;3;;b.txt⟧three
         ");
+
+        for style in ["syntax", "omit"] {
+            let compact = visible_metadata_records(
+                input,
+                &["--compact-headers", "--hunk-header-style", style],
+            );
+            assert!(compact.contains("⟦1;h;1;;b.txt⟧\n⟦1;c;1;;b.txt⟧one"));
+        }
     }
 
     #[test]

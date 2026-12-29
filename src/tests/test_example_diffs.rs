@@ -1003,6 +1003,40 @@ index 8e37a9e..6ce4863 100644
     }
 
     #[test]
+    fn test_compact_headers_preserves_blank_context_lines() {
+        let input = concat!(
+            "diff --git a/f b/f\n--- a/f\n+++ b/f\n",
+            "@@ -1,3 +1,3 @@\n before\n \n-old\n+new\n",
+            "@@ -7 +7 @@\n-foo\n+bar\n",
+        );
+        let mut args = vec![
+            "--file-decoration-style=none",
+            "--hunk-header-decoration-style=none",
+        ];
+        DeltaTest::with_args(&args)
+            .with_input(input)
+            .expect("\n\nf\n\n1: \nbefore\n\nold\nnew\n\n7: \nfoo\nbar\n");
+        args.push("--compact-headers");
+        DeltaTest::with_args(&args)
+            .with_input(input)
+            .expect("\nf\n1: \nbefore\n\nold\nnew\n7: \nfoo\nbar\n");
+    }
+
+    #[test]
+    fn test_compact_headers_without_visible_hunk_header() {
+        for style in ["omit", "syntax"] {
+            DeltaTest::with_args(&[
+                "--compact-headers",
+                "--file-style=omit",
+                "--hunk-header-style",
+                style,
+            ])
+            .with_input("--- a/f\n+++ b/f\n@@ -1 +1 @@\n-old\n+new\n")
+            .expect("\nold\nnew\n");
+        }
+    }
+
+    #[test]
     fn test_file_decoration_style_omit() {
         _do_test_file_style_no_decoration(&[
             "--file-style",
@@ -1213,6 +1247,7 @@ src/align.rs
             &["--color-only", "--line-numbers"],
             &["--color-only", "--side-by-side"],
             &["--color-only", "--side-by-side=hunk"],
+            &["--color-only", "--compact-headers"],
             &["--color-only", "--diff-highlight"],
             &["--color-only", "--diff-so-fancy"],
             &["--color-only", "--navigate"],

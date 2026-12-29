@@ -229,6 +229,7 @@ pub fn set_options(
             commit_decoration_style,
             commit_regex,
             commit_style,
+            compact_headers,
             default_language,
             diff_args,
             diff_stat_align_width,
