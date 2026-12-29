@@ -26,12 +26,18 @@ lazy_static! {
     // Note: pure numbers are filtered out later again.
     static ref SHA1_COMMIT_HASH_REGEX: Regex = Regex::new(r"\b[0-9a-f]{7,40}\b").unwrap();
     static ref SHA256_COMMIT_HASH_REGEX: Regex = Regex::new(r"\b[0-9a-f]{7,64}\b").unwrap();
+    // As in `git log`, "This reverts commit <hash>" and the first line of a `git format-patch` patch.
+    static ref NAMED_SHA256_COMMIT_REGEX: Regex =
+        Regex::new(r"(?:commit|From) [0-9a-f]{64}\b").unwrap();
 }
 
-/// The regex for the commit hashes of the current repository. Longer hashes are matched in a
-/// SHA-256 repository only, since elsewhere 64 hex digits are some other checksum, not a commit.
-fn commit_hash_regex(config: &Config) -> &'static Regex {
-    if config.git_config().is_some_and(GitConfig::is_sha256_repo) {
+/// The regex for the commit hashes in `line`. Longer hashes are matched only in a SHA-256
+/// repository, or where the line says that they are commits, since elsewhere 64 hex digits are
+/// some other checksum. The repository is not known outside it or with `--no-gitconfig`.
+fn commit_hash_regex(line: &str, config: &Config) -> &'static Regex {
+    if config.git_config().is_some_and(GitConfig::is_sha256_repo)
+        || NAMED_SHA256_COMMIT_REGEX.is_match(line)
+    {
         &SHA256_COMMIT_HASH_REGEX
     } else {
         &SHA1_COMMIT_HASH_REGEX
@@ -48,15 +54,28 @@ pub fn format_commit_line_with_osc8_commit_hyperlink<'a>(
     line: &'a str,
     config: &Config,
 ) -> Cow<'a, str> {
+    link_commit_hashes(line, commit_hash_regex(line, config), config)
+}
+
+/// Like `format_commit_line_with_osc8_commit_hyperlink`, for text known to be a commit hash.
+pub fn format_commit_hash_with_osc8_hyperlink<'a>(hash: &'a str, config: &Config) -> Cow<'a, str> {
+    link_commit_hashes(hash, &SHA256_COMMIT_HASH_REGEX, config)
+}
+
+fn link_commit_hashes<'a>(
+    line: &'a str,
+    commit_hash_regex: &Regex,
+    config: &Config,
+) -> Cow<'a, str> {
     if let Some(commit_link_format) = &config.hyperlinks_commit_link_format {
-        format_commit_hyperlinks(line, commit_hash_regex(config), |commit| {
+        format_commit_hyperlinks(line, commit_hash_regex, |commit| {
             commit_link_format.replace("{commit}", commit)
         })
     } else if let Some(repo) = config
         .git_config()
         .and_then(|gc| gc.get_remote_url().as_ref())
     {
-        format_commit_hyperlinks(line, commit_hash_regex(config), |commit| {
+        format_commit_hyperlinks(line, commit_hash_regex, |commit| {
             repo.format_commit_url(commit)
         })
     } else {

@@ -135,3 +135,34 @@ fn sha1_repo_does_not_link_64_char_checksums() {
         out
     );
 }
+
+#[test]
+fn full_sha256_commits_are_linked_without_a_known_repo() {
+    let outside = TempDir::new();
+    let repo = TempDir::new();
+    init_repo(repo.path(), git2::ObjectFormat::Sha256);
+
+    let hash = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    let link = format!("\x1b]8;;HERE:{hash}\x1b\\{hash}\x1b]8;;\x1b\\");
+    let args = [
+        "--no-gitconfig",
+        "--hyperlinks",
+        "--hyperlinks-commit-link-format=HERE:{commit}",
+        "--blame-format={commit}",
+    ];
+    for (dir, args) in [(&outside, &args[1..]), (&repo, &args[..])] {
+        for input in [
+            format!("commit {hash}\n"),
+            format!("\x1b[33mcommit {hash}\x1b[m\n"),
+            format!("From {hash} Mon Sep 17 00:00:00 2001\n"),
+            format!("commit abcdef0\n\n    This reverts commit {hash}.\n"),
+            format!("{hash} (Alice 2026-01-01 00:00:00 +0000 1) hello\n"),
+        ] {
+            let out = run_delta(dir.path(), args, &input);
+            assert!(out.contains(&link), "{:?} gave {:?}", input, out);
+        }
+        let checksum = format!("commit abcdef0\n\n    sha256 {hash}\n");
+        let out = run_delta(dir.path(), args, &checksum);
+        assert!(!out.contains(&link), "{:?}", out);
+    }
+}
