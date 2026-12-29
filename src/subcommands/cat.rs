@@ -248,7 +248,33 @@ pub fn run(
         }
         if path.as_os_str() == "-" {
             let display_name = args.file_name.as_deref();
-            if !output.color {
+            if can_render_markdown(output, render_markdown_enabled, args, display_name) {
+                let mut content = String::new();
+                io::stdin().read_to_string(&mut content)?;
+                render_source(
+                    &content,
+                    display_name,
+                    None,
+                    args,
+                    config,
+                    output,
+                    color_mode,
+                    md.as_ref(),
+                    true,
+                    writer,
+                )?;
+            } else if output.color {
+                render_code_reader(
+                    io::stdin().lock(),
+                    display_name,
+                    None,
+                    args,
+                    config,
+                    output,
+                    md.as_ref(),
+                    writer,
+                )?;
+            } else {
                 render_plain(
                     io::stdin().lock(),
                     display_name,
@@ -258,22 +284,7 @@ pub fn run(
                     md.as_ref(),
                     writer,
                 )?;
-                continue;
             }
-            let mut content = String::new();
-            io::stdin().read_to_string(&mut content)?;
-            render_source(
-                &content,
-                display_name,
-                None,
-                args,
-                config,
-                output,
-                color_mode,
-                md.as_ref(),
-                render_markdown_enabled,
-                writer,
-            )?;
             continue;
         }
         let display_name = args
@@ -282,11 +293,8 @@ pub fn run(
             .map(str::to_owned)
             .unwrap_or_else(|| path.to_string_lossy().into_owned());
         let abs_path = fs::canonicalize(path).ok();
-        let can_use_markdown = output.color
-            && render_markdown_enabled
-            && args.lines.is_empty()
-            && args.highlight_lines.is_empty()
-            && is_markdown(args.language.as_deref(), Some(&display_name));
+        let can_use_markdown =
+            can_render_markdown(output, render_markdown_enabled, args, Some(&display_name));
 
         if can_use_markdown {
             match fs::read_to_string(path) {
@@ -364,15 +372,12 @@ fn render_plain<R: BufRead>(
     let stop_after = max_end(&args.lines);
     let mut line = Vec::new();
     let mut lineno = 0usize;
-    loop {
+    while stop_after.is_none_or(|end| lineno < end) {
         line.clear();
         if reader.read_until(b'\n', &mut line)? == 0 {
             break;
         }
         lineno += 1;
-        if stop_after.is_some_and(|end| lineno > end) {
-            break;
-        }
         if !(args.lines.is_empty() || args.lines.iter().any(|r| r.contains(lineno))) {
             continue;
         }
@@ -430,6 +435,20 @@ fn render_source(
         md,
         writer,
     )
+}
+
+fn can_render_markdown(
+    output: Output,
+    render_markdown_enabled: bool,
+    args: &CatArgs,
+    display_name: Option<&str>,
+) -> bool {
+    cfg!(feature = "tui")
+        && output.color
+        && render_markdown_enabled
+        && args.lines.is_empty()
+        && args.highlight_lines.is_empty()
+        && is_markdown(args.language.as_deref(), display_name)
 }
 
 fn is_markdown(language: Option<&str>, display_name: Option<&str>) -> bool {
@@ -553,7 +572,7 @@ fn render_code_reader<R: BufRead>(
     let mut raw_line = first_line;
     let mut have_line = true;
 
-    loop {
+    while stop_after.is_none_or(|end| lineno < end) {
         if have_line {
             have_line = false;
         } else {
@@ -564,11 +583,6 @@ fn render_code_reader<R: BufRead>(
             }
         }
         lineno += 1;
-        if let Some(end) = stop_after {
-            if lineno > end {
-                break;
-            }
-        }
         // Normalize CRLF -> LF and ensure trailing newline for Painter.
         if raw_line.ends_with("\r\n") {
             raw_line.truncate(raw_line.len() - 2);
