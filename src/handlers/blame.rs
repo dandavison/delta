@@ -217,7 +217,8 @@ lazy_static! {
 )
 (?:[\ ].+?)??      # optional file name (lazy so the first ' (' opens the author)
 [\ ]
-\(                 # open (
+\(                 # open ( is the first one after a space, so a path that starts with ( or contains ` (`
+                   # is not supported: author names may contain ` (` too (which is more likely)
 (
     [^\ ](?:.*?[^\ ])??  # author name (lazy, since some timestamp formats contain spaces)
 )
