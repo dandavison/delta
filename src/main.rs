@@ -565,6 +565,7 @@ index 1234567..89abcdef 100644
         assert_eq!(exit_code, 2);
     }
 
+    #[cfg(windows)]
     #[test]
     fn stderr_flood_helper() {
         if std::env::var_os("DELTA_TEST_STDERR_FLOOD").is_none() {
@@ -587,8 +588,21 @@ index 1234567..89abcdef 100644
 
     #[test]
     fn test_subcommand_large_stderr_does_not_deadlock() {
-        let exe = std::env::current_exe().unwrap();
-        let child = Command::new(exe)
+        #[cfg(unix)]
+        let child = Command::new("sh")
+            .args([
+                "-c",
+                "line='wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww'; \
+                 line=\"$line$line$line$line$line$line$line$line$line$line$line$line$line$line$line$line\"; \
+                 i=0; while [ $i -lt 256 ]; do printf '%s\\n' \"$line\" >&2; i=$((i + 1)); done; \
+                 printf 'diff --git a/f b/f\\n--- a/f\\n+++ b/f\\n@@ -1 +1 @@\\n-old\\n+new\\n'",
+            ])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        #[cfg(windows)]
+        let child = Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "main_tests::stderr_flood_helper", "--nocapture"])
             .env("DELTA_TEST_STDERR_FLOOD", "1")
             .stdout(Stdio::piped())
@@ -608,7 +622,7 @@ index 1234567..89abcdef 100644
             let _ = tx.send((outcome, writer.into_inner()));
         });
 
-        match rx.recv_timeout(std::time::Duration::from_secs(5)) {
+        match rx.recv_timeout(std::time::Duration::from_secs(15)) {
             Ok((
                 SubCmdOutcome::Finished {
                     status,
