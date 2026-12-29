@@ -77,21 +77,25 @@ fn sha256_repo_links_64_char_hashes_in_commits_and_blame() {
     let expected_link =
         format!("\x1b]8;;https://github.com/o/r/commit/{sha256}\x1b\\{sha256}\x1b]8;;\x1b\\");
 
-    let log_out = run_delta(
-        dir.path(),
-        &[],
-        &format!("commit {sha256}\n\n    checksum {too_long}\n"),
-    );
-    assert!(
-        log_out.contains(&expected_link),
-        "expected 64-char hash to be linked, got:\n{:?}",
-        log_out
-    );
-    assert!(
-        !log_out.contains(&format!("/commit/{too_long}")),
-        "expected 65-char hex string not to be linked, got:\n{:?}",
-        log_out
-    );
+    let subdir = dir.path().join("a/b");
+    std::fs::create_dir_all(&subdir).unwrap();
+    for workdir in [dir.path(), subdir.as_path()] {
+        let log_out = run_delta(
+            workdir,
+            &[],
+            &format!("commit {sha256}\n\n    checksum {too_long}\n"),
+        );
+        assert!(
+            log_out.contains(&expected_link),
+            "expected 64-char hash to be linked, got:\n{:?}",
+            log_out
+        );
+        assert!(
+            !log_out.contains(&format!("/commit/{too_long}")),
+            "expected 65-char hex string not to be linked, got:\n{:?}",
+            log_out
+        );
+    }
 
     let blame_out = run_delta(
         dir.path(),
