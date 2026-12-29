@@ -94,6 +94,11 @@ impl StateMachine<'_> {
         if !try_parse {
             return Ok(false);
         }
+        // --color-only keeps the input's text, which rg's JSON drawn as search results would
+        // not be: it is left as it is.
+        if self.config.color_only && self.line.starts_with('{') {
+            return Ok(false);
+        }
 
         // Try parse_raw_grep_line on raw_line, and fall back to parse_grep_line
         let raw_line = self.raw_line.clone(); // TODO: avoid clone

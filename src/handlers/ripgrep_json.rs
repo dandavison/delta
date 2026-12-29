@@ -170,6 +170,18 @@ mod tests {
         "#);
     }
 
+    /// --color-only keeps its input's text, which rg's JSON drawn as search results would not
+    /// be, so with it the JSON is left as it is.
+    #[test]
+    fn rg_json_is_left_as_it_is_with_color_only() {
+        let data = r#"{"type":"begin","data":{"path":{"text":"test.c"}}}
+{"type":"match","data":{"path":{"text":"test.c"},"lines":{"text":"int f() { return 4; }\n"},"line_number":2,"absolute_offset":9,"submatches":[{"match":{"text":"int"},"start":0,"end":3}]}}
+{"type":"end","data":{"path":{"text":"test.c"},"binary_offset":null,"stats":{"elapsed":{"secs":0,"nanos":26941,"human":"0.000027s"},"searches":1,"searches_with_match":1,"bytes_searched":71,"bytes_printed":670,"matched_lines":1,"matches":1}}}
+"#;
+        let result = DeltaTest::with_args(&["--color-only"]).with_input(data);
+        assert_eq!(result.output, data);
+    }
+
     #[test]
     fn test_deserialize() {
         let line = r#"{"type":"match","data":{"path":{"text":"src/cli.rs"},"lines":{"text":"    fn from_clap_and_git_config(\n"},"line_number":null,"absolute_offset":35837,"submatches":[{"match":{"text":"fn"},"start":4,"end":6}]}}"#;
