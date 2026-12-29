@@ -219,7 +219,7 @@ pub fn run_app(
     // without opening an empty pager.
     let action = match call {
         Call::Cat(_, cat_args) => RunAction::Cat(cat_args),
-        // Not paged: its output is a pipeline's input, as at the end of a delta tui finder's line.
+        // Not paged: its output is a pipeline's input, as at the end of a delta tui pipeline app's line.
         #[cfg(feature = "tui")]
         Call::Filter(_, filter_args) => {
             return Ok(subcommands::filter::run(

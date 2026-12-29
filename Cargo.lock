@@ -608,9 +608,9 @@ dependencies = [
 
 [[package]]
 name = "delta-tui"
-version = "0.1.43"
+version = "0.1.44"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8692ada1b75a32b3fe9a01a65d0ed30ed6a84f3e3c2fd91a3f5d6cbe140a5e3f"
+checksum = "0ace566a7f4f71f6b654c12fb87e22bd351e07a28e888aabb12190570722a725"
 dependencies = [
  "anstyle-parse 0.2.7",
  "arboard",
@@ -1054,7 +1054,7 @@ dependencies = [
 
 [[package]]
 name = "git-delta"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "ansi_colours",
  "ansi_term",

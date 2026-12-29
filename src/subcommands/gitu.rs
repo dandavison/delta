@@ -105,7 +105,7 @@ fn run(args: &Args) -> Res<i32> {
         println!("delta {}", env!("CARGO_PKG_VERSION"));
         return Ok(0);
     }
-    // A search command that is not to open a finder, as `rg` aliased to `delta tui rg` with its
+    // A search command that is not to open a pipeline app, as `rg` aliased to `delta tui rg` with its
     // output redirected, runs as it is before anything else.
     if let Some(result) = ::delta_tui::pass_through(args) {
         return result;

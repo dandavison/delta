@@ -1,6 +1,6 @@
-//! `delta filter`, the filter at the end of a delta tui finder's command line: it prints the lines
-//! of stdin that the finder's filter keeps. What it keeps is tested in delta-tui; these tests check
-//! that delta runs it.
+//! `delta filter`, the filter at the end of a delta tui pipeline app's line: it prints the lines
+//! of stdin that the pipeline app's filter keeps. What it keeps is tested in delta-tui; these
+//! tests check that delta runs it.
 #![cfg(feature = "tui")]
 
 use std::io::Write;

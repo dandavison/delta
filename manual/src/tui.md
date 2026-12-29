@@ -268,13 +268,13 @@ Movement and folding in the list are bound separately from the main view, as `re
 
 ### Lists and prompts
 
-- A list to choose from, such as the branches to check out, is a finder (see [Live Pipelines](#live-pipelines)) with no command: typing filters it, as `delta filter` does; `down` / `up` (or `ctrl+n` / `ctrl+p`) move; `enter` chooses, or takes what was typed where the list allows that; `esc` / `ctrl+c` cancels. The lists of themes (`T`), features (`H`) and files (`&`) work the same way, and there `tab` / `shift+tab` also move. Bindings: `picker.next`, `picker.previous`, `picker.done`, `picker.cancel`.
+- A list to choose from, such as the branches to check out, is a pipeline app (see [Live Pipelines](#live-pipelines)) whose first stage is the list: typing filters it, as `delta filter` does; `down` / `up` (or `ctrl+n` / `ctrl+p`) move; `enter` chooses, or takes what was typed where the list allows that; `esc` / `ctrl+c` cancels. The lists of themes (`T`), features (`H`) and files (`&`) work the same way, and there `tab` / `shift+tab` also move. Bindings: `picker.next`, `picker.previous`, `picker.done`, `picker.cancel`.
 - A prompt takes readline keys (`ctrl+a`, `ctrl+e`, `alt+b`, `alt+f`, `ctrl+w`, `ctrl+k`, `ctrl+u`, `ctrl+y`, `ctrl+t`); `enter` answers and `esc` cancels. `up` / `down` step through the history of `:`, `&` and `/`, kept per worktree. A prompt with a default shows it in parentheses, and an empty answer takes it.
-- A question ending in `[y/n]` is answered by `y`; any other key answers no.
+- A question ending in `[y/n]` is answered yes by `y`, and `enter` does nothing; one ending in `[Y/n]` is answered yes by `y` or `enter`. Any other key answers no.
 
 ## Live Pipelines
 
-`,` searches the repository and `.` finds a file. Each opens a finder: a command line, the list of what its command prints below it, and above it a preview of the item under the cursor. `enter` opens the item in the file view (a search result at its line), and `left` there comes back to the finder as you left it.
+`,` searches the repository and `.` finds a file. Each opens a pipeline app: a command line, the list of what its command prints below it, and above it a preview of the item under the cursor. `enter` opens the item in the file view (a search result at its line), and `left` there comes back to the pipeline app as you left it.
 
 ### The command line
 
@@ -290,7 +290,7 @@ rg foo | sort | head -n 20 | delta filter src
 
 What the last command prints decides what the list holds, and so what is previewed and what `enter` opens: paths open their file (`fd`, `rg -l`); search results open at their line, drawn by delta (`rg`, `grep -n`); other text is listed as it is. So editing `rg foo` to `rg -l foo` or to `fd foo` changes the list, the preview and what `enter` opens.
 
-The line runs as you edit it only when the TUI is sure it only reads: each command is one it knows, every option is one it knows, none runs other commands or changes files (such as rg's `--pre`, git's `-c` or find's `-delete`), and the line uses no other shell syntax: no `$`, backticks, redirection, `;`, `&&`, `||`, globs or `~`. The TUI runs each command itself, without a shell. While the line runs live it is boxed in bold lines (`finder-live-style`). Otherwise its box is dimmed, and once you stop typing the list says why it won't run, for example:
+The line runs as you edit it only when the TUI is sure it only reads: each command is one it knows, every option is one it knows, none runs other commands or changes files (such as rg's `--pre`, git's `-c` or find's `-delete`), and the line uses no other shell syntax: no `$`, backticks, redirection, `;`, `&&`, `||`, globs or `~`. The TUI runs each command itself, without a shell. While the line runs live it is boxed in bold lines (`pipeline-live-style`). Otherwise its box is dimmed, and once you stop typing the list says why it won't run, for example:
 
 ```
 Won't run: rg's --pre runs other commands. Run it in your shell
@@ -300,20 +300,20 @@ Won't run: it uses the shell's >. Run it in your shell
 
 A line still being typed, such as one ending with `|` or with a quote not closed, says nothing until `enter`. `enter` on a line that won't run runs nothing: the TUI never runs a command it can't be sure only reads.
 
-### Keys in a finder
+### Keys in a pipeline app
 
 | key | action |
 |-|-|
 | `enter` | open the item, once the list is the output of the line as it is; otherwise run the line |
 | `up` / `down`, `ctrl+p` / `ctrl+n` | move the cursor |
 | `pageup` / `pagedown` (`fn+up` / `fn+down` on a Mac) | move the cursor a page |
-| `left` / `right`, `ctrl+a`, `ctrl+e`, `ctrl+k`, `ctrl+w`, … | edit the line, as in any prompt; `left` and `right` never close the finder |
+| `left` / `right`, `ctrl+a`, `ctrl+e`, `ctrl+k`, `ctrl+w`, … | edit the line, as in any prompt; `left` and `right` never close the pipeline app |
 | `tab` / `shift+tab` | move the text cursor between the end of the command and the end of the filter's terms |
 | `alt+up` / `alt+down` | earlier lines, kept per repository |
 | `ctrl+l` | switch between the list and a tree of the files it lists |
 | `ctrl+r` | replace every match of an rg search in its files with what you type |
-| `alt+/` | the command palette: every key of the finder, or of the screen it is opened on, with what it does |
-| `esc`, `ctrl+c` | close the finder |
+| `alt+/` | the command palette: every key of the pipeline app, or of the screen it is opened on, with what it does |
+| `esc`, `ctrl+c` | close the pipeline app |
 
 ### The tree
 
@@ -337,9 +337,9 @@ For `git grep`, set delta tui as its pager rather than aliasing git; git starts 
 
 Output piped to delta tui is listed too: a list of paths opens as files, grep output as search results.
 
-### Apps
+### Built-in pipeline apps
 
-Each finder is an app: `files` (`.`), `search` (`,`), and `prs` (GitHub PRs, to check one out and review it), `issues` (GitHub issues) and `config` (the TUI's settings), which have no key until you give them one:
+The built-in pipeline apps are `files` (`.`), `search` (`,`), and `prs` (GitHub PRs, to check one out and review it), `issues` (GitHub issues) and `config` (the TUI's settings), which have no key until you give them one:
 
 ```gitconfig
 [delta]
