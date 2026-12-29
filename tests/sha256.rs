@@ -162,11 +162,18 @@ fn sha256_links_known_commits_outside_repo_and_with_no_gitconfig() {
         let log_out = run_delta(
             dir,
             &args,
-            &format!("commit {sha256}\n\n    sha256 {checksum}\n"),
+            &format!(
+                "\x1b[33mcommit {sha256}\x1b[m\n\n    This reverts commit {sha256}.\n    sha256 {checksum}\n"
+            ),
         );
         assert!(
             log_out.contains(&expected_link),
             "expected commit line 64-char hash to be linked, got:\n{:?}",
+            log_out
+        );
+        assert!(
+            log_out.contains(&format!("This reverts commit {expected_link}.")),
+            "expected revert commit 64-char hash to be linked, got:\n{:?}",
             log_out
         );
         assert!(

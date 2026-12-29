@@ -53,23 +53,18 @@ pub fn format_commit_line_with_osc8_commit_hyperlink<'a>(
     config: &Config,
 ) -> Cow<'a, str> {
     let allow_sha256 = config.git_config().is_some_and(GitConfig::is_sha256_repo);
-    format_commit_line_with_osc8_commit_hyperlink_inner(line, config, allow_sha256)
+    link_commit_hashes(line, config, allow_sha256)
 }
 
-/// Link a value already known to be a commit hash (such as the commit field of `git blame`),
-/// allowing 64-digit SHA-256 hashes even when the repository is not known.
+/// Like `format_commit_line_with_osc8_commit_hyperlink`, for text known to be a commit hash.
 pub fn format_commit_hash_with_osc8_hyperlink<'a>(
-    commit: &'a str,
+    hash: &'a str,
     config: &Config,
 ) -> Cow<'a, str> {
-    format_commit_line_with_osc8_commit_hyperlink_inner(commit, config, true)
+    link_commit_hashes(hash, config, true)
 }
 
-fn format_commit_line_with_osc8_commit_hyperlink_inner<'a>(
-    line: &'a str,
-    config: &Config,
-    allow_sha256: bool,
-) -> Cow<'a, str> {
+fn link_commit_hashes<'a>(line: &'a str, config: &Config, allow_sha256: bool) -> Cow<'a, str> {
     if let Some(commit_link_format) = &config.hyperlinks_commit_link_format {
         format_commit_hyperlinks(line, allow_sha256, |commit| {
             commit_link_format.replace("{commit}", commit)
