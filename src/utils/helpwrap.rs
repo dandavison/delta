@@ -40,7 +40,7 @@ pub fn wrap(text: &str, width: usize, indent_with: &str, no_indent: &str, no_wra
         } else {
             // `"foo bar   end".split_inclusive(' ')` => `["foo ", "bar ", " ", " ", "end"]`
             let mut wordit = line.split_inclusive(' ');
-            let mut curr_len = indent_len;
+            let mut curr_len = if indent.is_empty() { 0 } else { indent_len };
 
             if let Some(word) = wordit.next() {
                 result.push_str(word);
@@ -48,7 +48,7 @@ pub fn wrap(text: &str, width: usize, indent_with: &str, no_indent: &str, no_wra
             }
 
             while let Some(mut word) = wordit.next() {
-                let word_len = measure_text_width(word);
+                let mut word_len = measure_text_width(word);
                 if curr_len + word_len == width + 1 && word.ends_with(' ') {
                     // If just ' ' is over the limit, let the next word trigger the overflow.
                 } else if curr_len + word_len > width {
@@ -66,6 +66,7 @@ pub fn wrap(text: &str, width: usize, indent_with: &str, no_indent: &str, no_wra
                                 break;
                             }
                         }
+                        word_len = measure_text_width(word);
                     }
 
                     // Re-calculates indent for each wrapped line. Could be done only once, maybe
@@ -124,6 +125,18 @@ pub fn wrap(text: &str, width: usize, indent_with: &str, no_indent: &str, no_wra
 mod test {
     use super::*;
     use insta::assert_snapshot;
+
+    #[test]
+    fn unindented_line_uses_the_full_width() {
+        let result = wrap("!abc def", 7, "__", "!", "");
+        assert_eq!(result, "abc def\n");
+    }
+
+    #[test]
+    fn word_after_skipped_spaces_counts_towards_width() {
+        let result = wrap("abc       def gh", 5, "", "", "");
+        assert_eq!(result, "abc\ndef\ngh\n");
+    }
 
     #[test]
     fn simple_ascii_can_not_split() {
@@ -339,8 +352,8 @@ mod test {
         __789
         __abc
         __def  ghi
-        __jkl   mno
-        __pqr
+        __jkl
+        __mno  pqr
         __stu
         __vwx yz
         "###);

@@ -268,7 +268,7 @@ impl GitConfig {
     fn get_remote_url_impl(&self) -> Option<GitRemoteRepo> {
         use std::str::FromStr;
         let url = match &self.repo {
-            Some(repo) => repo.find_remote("origin").ok()?.url()?.to_string(),
+            Some(repo) => repo.find_remote("origin").ok()?.url().ok()?.to_string(),
             // libgit2 cannot open a SHA-256 repository; see `open`.
             None if self.is_sha256() => self.config.get_string("remote.origin.url").ok()?,
             None => return None,
@@ -315,7 +315,7 @@ impl GitConfig {
         while let Some(entry) = entries.next() {
             let entry = entry.unwrap();
             let name = entry.name().unwrap();
-            f(name, entry.value());
+            f(name, entry.value().ok());
         }
     }
 }
@@ -408,7 +408,7 @@ impl GitConfigGet for cli::SideBySide {
         }
         let entry = git_config.config.get_entry(key).ok()?;
         if entry.has_value() {
-            entry.value()?.parse().ok()
+            entry.value().ok()?.parse().ok()
         } else {
             Some(Self::On(cli::SideBySideScope::All))
         }
