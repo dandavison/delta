@@ -2,6 +2,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
 struct TempDir(PathBuf);
 
@@ -998,90 +999,55 @@ fn strip_sgr(s: &str) -> String {
     out
 }
 
-fn wait_with_timeout(
-    child: &mut std::process::Child,
-    timeout: std::time::Duration,
-) -> std::process::ExitStatus {
-    let deadline = std::time::Instant::now() + timeout;
-    loop {
-        if let Some(status) = child.try_wait().unwrap() {
-            return status;
-        }
-        if std::time::Instant::now() >= deadline {
+fn assert_cat_finishes_bounded_stdin_ranges(color: &str) {
+    let mut child = delta()
+        .args([
+            "--no-gitconfig",
+            "--paging=never",
+            "--color-only",
+            "cat",
+            color,
+            "--lines=2",
+            "--lines=4",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    stdin.write_all(b"one\ntwo\nthree\nfour\n").unwrap();
+    stdin.flush().unwrap();
+
+    // Keep the pipe open: the last requested line, not EOF, should end the read.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while child.try_wait().unwrap().is_none() {
+        if Instant::now() >= deadline {
             let _ = child.kill();
-            let _ = child.wait();
-            panic!("delta cat did not exit within {:?}", timeout);
+            child.wait().unwrap();
+            panic!("delta cat {} waited past the last line", color);
         }
-        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::thread::sleep(Duration::from_millis(10));
     }
+    let out = child.wait_with_output().unwrap();
+    drop(stdin);
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        strip_sgr(&String::from_utf8_lossy(&out.stdout)),
+        "two\nfour\n"
+    );
 }
 
 #[test]
-fn cat_plain_stops_at_last_requested_stdin_line_before_eof() {
-    use std::io::Read;
-
-    let mut child = delta()
-        .args([
-            "--no-gitconfig",
-            "--paging=never",
-            "cat",
-            "--lines=2",
-            "--lines=4",
-        ])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-
-    let mut stdin = child.stdin.take().unwrap();
-    stdin.write_all(b"one\ntwo\nthree\nfour\n").unwrap();
-    stdin.flush().unwrap();
-
-    // Keep stdin open: delta must exit once line 4 has been written.
-    let status = wait_with_timeout(&mut child, std::time::Duration::from_secs(5));
-    drop(stdin);
-
-    let mut stdout = String::new();
-    let mut stderr = String::new();
-    child.stdout.take().unwrap().read_to_string(&mut stdout).unwrap();
-    child.stderr.take().unwrap().read_to_string(&mut stderr).unwrap();
-    assert!(status.success(), "stderr: {}", stderr);
-    assert_eq!(stdout, "two\nfour\n");
+fn cat_finishes_bounded_stdin_ranges_without_color() {
+    assert_cat_finishes_bounded_stdin_ranges("--color=never");
 }
 
 #[test]
-fn cat_color_stops_at_last_requested_stdin_line_before_eof() {
-    use std::io::Read;
-
-    let mut child = delta()
-        .args([
-            "--no-gitconfig",
-            "--paging=never",
-            "--file-style=omit",
-            "cat",
-            "--color=always",
-            "--lines=2",
-            "--lines=4",
-        ])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-
-    let mut stdin = child.stdin.take().unwrap();
-    stdin.write_all(b"one\ntwo\nthree\nfour\n").unwrap();
-    stdin.flush().unwrap();
-
-    // Keep stdin open: delta must exit once line 4 has been written.
-    let status = wait_with_timeout(&mut child, std::time::Duration::from_secs(5));
-    drop(stdin);
-
-    let mut stdout = String::new();
-    let mut stderr = String::new();
-    child.stdout.take().unwrap().read_to_string(&mut stdout).unwrap();
-    child.stderr.take().unwrap().read_to_string(&mut stderr).unwrap();
-    assert!(status.success(), "stderr: {}", stderr);
-    assert_eq!(strip_sgr(&stdout), "two\nfour\n");
+fn cat_finishes_bounded_stdin_ranges_with_color() {
+    assert_cat_finishes_bounded_stdin_ranges("--color=always");
 }

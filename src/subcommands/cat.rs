@@ -372,10 +372,7 @@ fn render_plain<R: BufRead>(
     let stop_after = max_end(&args.lines);
     let mut line = Vec::new();
     let mut lineno = 0usize;
-    loop {
-        if stop_after.is_some_and(|end| lineno >= end) {
-            break;
-        }
+    while stop_after.is_none_or(|end| lineno < end) {
         line.clear();
         if reader.read_until(b'\n', &mut line)? == 0 {
             break;
@@ -575,13 +572,10 @@ fn render_code_reader<R: BufRead>(
     let mut raw_line = first_line;
     let mut have_line = true;
 
-    loop {
+    while stop_after.is_none_or(|end| lineno < end) {
         if have_line {
             have_line = false;
         } else {
-            if stop_after.is_some_and(|end| lineno >= end) {
-                break;
-            }
             raw_line.clear();
             let n = reader.read_line(&mut raw_line)?;
             if n == 0 {
