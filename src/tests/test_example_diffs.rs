@@ -239,6 +239,29 @@ index 0123456..1234567 100644
     }
 
     #[test]
+    fn test_diff_recursive_normal_format_is_passed_through() {
+        // `diff -r` without `-u` follows each `diff` line with the normal format, which delta
+        // doesn't parse. Its lines used to be skipped as diff header lines.
+        DeltaTest::with_args(&["--width", "30"])
+            .with_input(DIFF_RECURSIVE_NORMAL_FORMAT)
+            .expect_after_skip(
+                1,
+                r#"
+            Only in a: just_a
+            ──────────────────────────────
+            diff -r a/changed b/changed
+            2c2
+            < old
+            ---
+            > new
+            diff -r a/more b/more
+            1a2,3
+            > added 1
+            > added 2"#,
+            );
+    }
+
+    #[test]
     #[ignore] // Ideally, delta would make this test pass. See #121.
     fn test_delta_ignores_non_diff_input() {
         let config = integration_test_utils::make_config_from_args(&[]);
@@ -2891,6 +2914,19 @@ Only in b/: just_b
  with a name that start with 'm' making it come after the 'Only in'
 -This is different from b
 +This is different from a
+";
+
+    const DIFF_RECURSIVE_NORMAL_FORMAT: &str = "\
+Only in a: just_a
+diff -r a/changed b/changed
+2c2
+< old
+---
+> new
+diff -r a/more b/more
+1a2,3
+> added 1
+> added 2
 ";
 
     const DIFF_UNIFIED_CONCATENATED: &str = "\

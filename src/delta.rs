@@ -238,6 +238,7 @@ impl<'a> StateMachine<'a> {
         let _ = self.handle_commit_meta_header_line()?
             || self.handle_diff_stat_line()?
             || self.handle_diff_header_diff_line()?
+            || self.handle_normal_diff_change_command_line()?
             || self.handle_diff_header_file_operation_line()?
             || self.handle_diff_header_minus_line()?
             || self.handle_diff_header_plus_line()?

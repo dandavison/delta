@@ -293,7 +293,9 @@ impl StateMachine<'_> {
 
     #[inline]
     fn test_pending_line_with_diff_name(&self) -> bool {
-        matches!(self.state, State::DiffHeader(_)) || self.source == Source::DiffUnified
+        matches!(self.state, State::DiffHeader(_))
+            // In State::Unknown a section of normal format `diff -r` output is passed through.
+            || (self.source == Source::DiffUnified && !matches!(self.state, State::Unknown))
     }
 
     pub fn handle_pending_line_with_diff_name(&mut self) -> std::io::Result<()> {
