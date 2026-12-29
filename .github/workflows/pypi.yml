@@ -44,6 +44,8 @@ jobs:
         with:
           target: ${{ matrix.target }}
           manylinux: ${{ matrix.manylinux }}
+          # manylinux2014 cross containers for aarch64/armv7 default to C89, while libgit2 2.0's reftable needs C99.
+          docker-options: -e LIBGIT2_NO_PKG_CONFIG=1 -e CFLAGS=-std=gnu99
           args: --release --locked --out dist
       - uses: astral-sh/setup-uv@v10.4.0
         if: matrix.test
