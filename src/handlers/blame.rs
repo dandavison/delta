@@ -213,7 +213,8 @@ lazy_static! {
         r"(?x)
 ^
 (
-    \^?[?*]?[0-9a-f]{4,40} # commit hash, optionally prefixed by markers: ^ boundary commit,
+    \^?[?*]?[0-9a-f]{4,64} # commit hash (in full: 40 digits, or 64 in a SHA-256 repository),
+                           # optionally prefixed by markers: ^ boundary commit,
                            # ? ignored line (blame.markIgnoredLines),
                            # * unblamable line (blame.markUnblamableLines)
     |
@@ -439,6 +440,25 @@ mod tests {
             let caps = BLAME_LINE_REGEX.captures(line);
             assert!(caps.is_some());
             assert!(parse_git_blame_line(line, "%Y-%m-%d %H:%M:%S %z").is_some());
+        }
+    }
+
+    #[test]
+    fn test_blame_line_with_full_length_hash() {
+        // `git blame -l` prints full hashes, less one digit for a boundary commit.
+        for hash in [
+            "ea82f2d0b1c3a4e5f60718293a4b5c6d7e8f9012",
+            "f9ad8b4278dec2a3aad30f04756fd5417760b79885351564a87ba62768c29477",
+            "^f9ad8b4278dec2a3aad30f04756fd5417760b79885351564a87ba62768c2947",
+        ] {
+            for file in ["", " src/old name.rs"] {
+                let line = format!("{hash}{file} (Dan Davison 2021-08-22 18:20:19 -0700 120) code");
+                let blame = parse_git_blame_line(&line, "%Y-%m-%d %H:%M:%S %z").unwrap();
+                assert_eq!(blame.commit, hash);
+                assert_eq!(blame.author, "Dan Davison");
+                assert_eq!(blame.line_number, 120);
+                assert_eq!(blame.code, " code");
+            }
         }
     }
 

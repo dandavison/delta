@@ -222,6 +222,12 @@ impl GitConfig {
         self.remote_url.get_or_init(|| self.get_remote_url_impl())
     }
 
+    pub fn is_sha256_repo(&self) -> bool {
+        self.repo
+            .as_ref()
+            .is_some_and(|repo| repo.object_format() == git2::ObjectFormat::Sha256)
+    }
+
     pub fn has_feature(&self, feature: &str) -> bool {
         if !self.enabled {
             return false;
