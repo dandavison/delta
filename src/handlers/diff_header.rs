@@ -503,7 +503,7 @@ pub fn get_repeated_file_path_from_diff_line(line: &str) -> Option<String> {
 /// Remove the surrounding quotes, and decode the escapes inside them (`\303\274` is `ü`).
 /// A name that would contain control characters, or that is not UTF-8, stays escaped: it
 /// must not send escape sequences to the terminal.
-fn remove_surrounding_quotes(path: &str) -> Cow<'_, str> {
+pub fn remove_surrounding_quotes(path: &str) -> Cow<'_, str> {
     match path
         .strip_prefix('"')
         .and_then(|path| path.strip_suffix('"'))
