@@ -146,10 +146,6 @@ fn use_delta_as_renderer(config: &mut Config, delta: &str) {
         "cat".into(),
         "--color=always".into(),
     ];
-    #[cfg(feature = "rgi")]
-    {
-        diff.rg_command = vec![delta.into(), "rgi".into()];
-    }
 }
 
 /// Tell gitu what delta does with the user's config: the mode it renders in, so
