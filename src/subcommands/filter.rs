@@ -1,5 +1,5 @@
-//! `delta filter`: print the lines of stdin that a delta tui finder's filter keeps, in the order
-//! the finder lists them. A finder's command line ends with this command.
+//! `delta filter`: print the lines of stdin that a delta tui pipeline app's filter keeps, in the
+//! order the pipeline app lists them. A pipeline app's line ends with this command.
 
 use std::ffi::OsString;
 use std::io;
