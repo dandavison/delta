@@ -270,7 +270,7 @@ Movement and folding in the list are bound separately from the main view, as `re
 
 - A list to choose from, such as the branches to check out, is a pipeline app (see [Live Pipelines](#live-pipelines)) whose first stage is the list: typing filters it, as `delta filter` does; `down` / `up` (or `ctrl+n` / `ctrl+p`) move; `enter` chooses, or takes what was typed where the list allows that; `esc` / `ctrl+c` cancels. The lists of themes (`T`), features (`H`) and files (`&`) work the same way, and there `tab` / `shift+tab` also move. Bindings: `picker.next`, `picker.previous`, `picker.done`, `picker.cancel`.
 - A prompt takes readline keys (`ctrl+a`, `ctrl+e`, `alt+b`, `alt+f`, `ctrl+w`, `ctrl+k`, `ctrl+u`, `ctrl+y`, `ctrl+t`); `enter` answers and `esc` cancels. `up` / `down` step through the history of `:`, `&` and `/`, kept per worktree. A prompt with a default shows it in parentheses, and an empty answer takes it.
-- A question ending in `[y/n]` is answered by `y`; any other key answers no.
+- A question ending in `[y/n]` is answered yes by `y`, and `enter` does nothing; one ending in `[Y/n]` is answered yes by `y` or `enter`. Any other key answers no.
 
 ## Live Pipelines
 
