@@ -128,6 +128,11 @@ Options:
 
           [default: raw]
 
+      --compact-headers
+          Skip the extra blank line before file and hunk headers.
+
+          This leaves blank lines from the input unchanged.
+
       --dark
           Use default colors appropriate for a dark terminal background.
 

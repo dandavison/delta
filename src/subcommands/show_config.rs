@@ -46,6 +46,7 @@ fn option_values(opt: &cli::Opt) -> Vec<(String, String)> {
         };
     }
     values!(
+        compact_headers,
         dark,
         light,
         diff_highlight,
