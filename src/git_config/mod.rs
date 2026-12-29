@@ -214,6 +214,7 @@ impl GitConfig {
             .find_remote("origin")
             .ok()?
             .url()
+            .ok()
             .and_then(|url| GitRemoteRepo::from_str(url).ok())
     }
 
@@ -247,7 +248,7 @@ impl GitConfig {
         while let Some(entry) = entries.next() {
             let entry = entry.unwrap();
             let name = entry.name().unwrap();
-            f(name, entry.value());
+            f(name, entry.value().ok());
         }
     }
 }
@@ -340,7 +341,7 @@ impl GitConfigGet for cli::SideBySide {
         }
         let entry = git_config.config.get_entry(key).ok()?;
         if entry.has_value() {
-            entry.value()?.parse().ok()
+            entry.value().ok()?.parse().ok()
         } else {
             Some(Self::On(cli::SideBySideScope::All))
         }
