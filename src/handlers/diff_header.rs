@@ -332,7 +332,10 @@ impl StateMachine<'_> {
                 &mut self.mode_info,
                 self.config,
                 &osc,
-            )
+            )?;
+            self.handled_diff_header_header_line_file_pair
+                .clone_from(&self.current_file_pair);
+            Ok(())
         } else if !self.config.color_only
             && self.should_handle()
             && self.handled_diff_header_header_line_file_pair != self.current_file_pair
@@ -857,6 +860,51 @@ new mode 100755
         b.txt (mode +x)
         ───────────────────────────────────────────
         ");
+    }
+
+    #[test]
+    fn test_mode_only_header_not_repeated_under_next_commit() {
+        let input = "\
+commit make a.sh executable
+
+diff --git a/a.sh b/a.sh
+old mode 100644
+new mode 100755
+commit add b.txt
+
+diff --git a/b.txt b/b.txt
+new file mode 100644
+index 0000000..9daeafb
+--- /dev/null
++++ b/b.txt
+@@ -0,0 +1 @@
++b
+commit add a.sh
+
+diff --git a/a.sh b/a.sh
+new file mode 100644
+index 0000000..1e4f2c1
+--- /dev/null
++++ b/a.sh
+@@ -0,0 +1 @@
++a
+";
+
+        let result = DeltaTest::with_args(&[]).with_input(input);
+
+        assert!(result.output.contains("a.sh (mode +x)"));
+        assert!(result.output.contains("added: b.txt"));
+        assert!(result.output.contains("added: a.sh"));
+        let next_commit = result
+            .output
+            .split("commit add b.txt")
+            .nth(1)
+            .expect("second commit header");
+        let b_section = next_commit
+            .split("commit add a.sh")
+            .next()
+            .expect("third commit header");
+        assert!(!b_section.contains("a.sh"));
     }
 
     #[test]
