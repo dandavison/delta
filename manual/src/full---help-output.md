@@ -2,7 +2,9 @@
 
 ```txt
 A viewer for git and diff output. `delta tui` (experimental), or `delta`
-alone in a git repository, runs it in interactive mode.
+alone in a git repository, runs it in interactive mode. For a coding agent to
+tell you what delta can do, and set it up and configure it, give it the
+output of `delta --agent-instructions`.
 
 Usage: delta [OPTIONS] [MINUS_FILE] [PLUS_FILE]
 
@@ -20,6 +22,15 @@ Arguments:
           files
 
 Options:
+      --agent-instructions
+          Print instructions for a coding agent on helping you use delta and
+          delta tui.
+
+          They say what delta and delta tui can do, how to set them up and
+          configure them, and how to review code with you in delta tui. They
+          are a skill: markdown with YAML front matter, which can be saved as
+          a SKILL.md. Same as `delta tui --agent-instructions`.
+
       --blame-code-style <STYLE>
           Style string for the code section of a git blame line.
 
@@ -326,22 +337,6 @@ Options:
           Style string for lines highlighted by `delta cat -H`.
 
           See STYLES section.
-
-      --rgi-preview-window <SPEC>
-          `fzf --preview-window` specification for `delta rgi`
-
-      --rgi-editor <EDITOR>
-          Editor opened on Enter in `delta rgi`
-
-      --rgi-alt-editor <EDITOR>
-          Editor opened on Alt+Enter in `delta rgi`
-
-      --rgi-fzf-opts <OPTS>
-          Extra `fzf` options appended after `rgi`'s defaults in `delta rgi`
-
-      --rgi-preview-raw
-          Show raw syntax-highlighted markdown in `delta rgi` previews
-          instead of rendering it
 
       --grep-match-line-style <STYLE>
           Style string for matching lines of grep output.
