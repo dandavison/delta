@@ -2,6 +2,7 @@ use lazy_static::lazy_static;
 use regex::Regex;
 use std::borrow::Cow;
 
+use crate::ansi;
 use crate::config::Config;
 use crate::delta::{State, StateMachine};
 use crate::features;
@@ -61,7 +62,7 @@ pub fn relativize_path_in_diff_stat_line(line: &str, config: &Config) -> Option<
     let suffix = caps.get(2).unwrap().as_str();
     let pad_width = config
         .diff_stat_align_width
-        .saturating_sub(relative_path.len());
+        .saturating_sub(ansi::measure_text_width(relative_path));
     let padding = " ".repeat(pad_width);
     Some(format!(" {formatted_path}{padding}{suffix}"))
 }
@@ -69,6 +70,27 @@ pub fn relativize_path_in_diff_stat_line(line: &str, config: &Config) -> Option<
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tests::integration_test_utils::make_config_from_args;
+    use crate::utils::process::tests::FakeParentArgs;
+
+    #[test]
+    fn test_diff_stat_aligns_paths_by_display_width() {
+        let _args = FakeParentArgs::for_scope("git diff --stat");
+        let mut config =
+            make_config_from_args(&["--relative-paths", "--diff-stat-align-width", "8"]);
+        config.cwd_relative_to_repo_root = Some("src/".into());
+        for (line, expected) in [
+            (" src/file.rs | 1 +", " file.rs | 1 +"),
+            (" src/文.rs | 1 +", " 文.rs   | 1 +"),
+            (" src/é.rs | 1 +", " é.rs    | 1 +"),
+            (" src/e\u{301}.rs | 1 +", " e\u{301}.rs    | 1 +"),
+        ] {
+            assert_eq!(
+                relativize_path_in_diff_stat_line(line, &config).as_deref(),
+                Some(expected)
+            );
+        }
+    }
 
     #[test]
     fn test_diff_stat_line_regex_1() {
