@@ -319,6 +319,10 @@ pub fn run(
             }
         } else {
             match fs::File::open(path) {
+                Ok(file) if file.metadata().is_ok_and(|m| m.is_dir()) => {
+                    eprintln!("delta cat: {}: Is a directory", path.display());
+                    exit_code = 2;
+                }
                 Ok(file) if output.color => {
                     render_code_reader(
                         BufReader::new(file),

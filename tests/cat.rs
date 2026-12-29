@@ -840,6 +840,29 @@ fn cat_extension_and_language_flag_take_precedence_over_shebang() {
 }
 
 #[test]
+fn cat_reports_a_directory_and_continues_with_the_next_file() {
+    let dir = TempDir::new();
+    std::fs::create_dir(dir.path().join("subdir")).unwrap();
+    std::fs::write(dir.path().join("hello.txt"), "hello\n").unwrap();
+
+    let out = delta()
+        .current_dir(dir.path())
+        .args([
+            "--no-gitconfig",
+            "--paging=never",
+            "cat",
+            "subdir",
+            "hello.txt",
+        ])
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(out.stdout, b"hello\n");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("subdir"));
+}
+
+#[test]
 fn cat_outputs_input_bytes_unchanged_when_piped() {
     let dir = TempDir::new();
     let content: &[u8] = b"fn main() {\r\n\tlet s = \"\xff\";\n}";
