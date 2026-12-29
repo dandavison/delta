@@ -135,3 +135,75 @@ fn sha1_repo_does_not_link_64_char_checksums() {
         out
     );
 }
+
+#[test]
+fn sha256_links_known_commits_outside_repo_and_with_no_gitconfig() {
+    let sha256 = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    let checksum = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210";
+    let format = "https://example.com/commit/{commit}";
+    let expected_link =
+        format!("\x1b]8;;https://example.com/commit/{sha256}\x1b\\{sha256}\x1b]8;;\x1b\\");
+
+    let non_repo = TempDir::new();
+    let sha256_repo = TempDir::new();
+    init_repo(sha256_repo.path(), git2::ObjectFormat::Sha256);
+
+    for (dir, extra_args) in [
+        (non_repo.path(), &[][..]),
+        (sha256_repo.path(), &["--no-gitconfig"][..]),
+    ] {
+        let mut args = vec![
+            "--hyperlinks",
+            "--hyperlinks-commit-link-format",
+            format,
+        ];
+        args.extend_from_slice(extra_args);
+
+        let log_out = run_delta(
+            dir,
+            &args,
+            &format!(
+                "\x1b[33mcommit {sha256}\x1b[m\n\n    This reverts commit {sha256}.\n    sha256 {checksum}\n"
+            ),
+        );
+        assert!(
+            log_out.contains(&expected_link),
+            "expected commit line 64-char hash to be linked, got:\n{:?}",
+            log_out
+        );
+        assert!(
+            log_out.contains(&format!("This reverts commit {expected_link}.")),
+            "expected revert commit 64-char hash to be linked, got:\n{:?}",
+            log_out
+        );
+        assert!(
+            !log_out.contains(&format!("/commit/{checksum}")),
+            "expected 64-char checksum not to be linked, got:\n{:?}",
+            log_out
+        );
+
+        let patch_out = run_delta(
+            dir,
+            &args,
+            &format!("From {sha256} Mon Sep 17 00:00:00 2001\nSubject: test\n"),
+        );
+        assert!(
+            patch_out.contains(&expected_link),
+            "expected format-patch From 64-char hash to be linked, got:\n{:?}",
+            patch_out
+        );
+
+        let mut blame_args = args.clone();
+        blame_args.extend_from_slice(&["--blame-format", "{commit:<64}"]);
+        let blame_out = run_delta(
+            dir,
+            &blame_args,
+            &format!("{sha256} (Alice 2026-01-01 00:00:00 +0000 1) hello\n"),
+        );
+        assert!(
+            blame_out.contains(&expected_link),
+            "expected 64-char blame hash to be linked, got:\n{:?}",
+            blame_out
+        );
+    }
+}

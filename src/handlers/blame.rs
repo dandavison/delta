@@ -9,8 +9,9 @@ use crate::ansi::measure_text_width;
 use crate::color;
 use crate::config;
 use crate::config::delta_unreachable;
-use crate::delta::{self, State, StateMachine};
+use crate::delta::{State, StateMachine};
 use crate::fatal;
+use crate::features::hyperlinks;
 use crate::format::{self, FormatStringSimple, Placeholder};
 use crate::format::{make_placeholder_regex, parse_line_number_format};
 use crate::paint::{self, BgShouldFill, StyleSectionSpecifier};
@@ -310,7 +311,10 @@ pub fn format_blame_metadata(
             }
             Some(Placeholder::Str("author")) => Some(Cow::from(blame.author)),
             Some(Placeholder::Str("initials")) => Some(Cow::from(initials(blame.author))),
-            Some(Placeholder::Str("commit")) => Some(delta::format_raw_line(blame.commit, config)),
+            Some(Placeholder::Str("commit")) if config.hyperlinks => Some(
+                hyperlinks::format_commit_hash_with_osc8_hyperlink(blame.commit, config),
+            ),
+            Some(Placeholder::Str("commit")) => Some(Cow::from(blame.commit)),
             None => None,
             _ => unreachable!("Unexpected `git blame` input"),
         };
