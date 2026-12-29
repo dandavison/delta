@@ -11,7 +11,7 @@ use crate::config;
 use crate::config::delta_unreachable;
 use crate::delta::{State, StateMachine};
 use crate::fatal;
-use crate::features::hyperlinks;
+use crate::features;
 use crate::format::{self, FormatStringSimple, Placeholder};
 use crate::format::{make_placeholder_regex, parse_line_number_format};
 use crate::paint::{self, BgShouldFill, StyleSectionSpecifier};
@@ -311,10 +311,11 @@ pub fn format_blame_metadata(
             }
             Some(Placeholder::Str("author")) => Some(Cow::from(blame.author)),
             Some(Placeholder::Str("initials")) => Some(Cow::from(initials(blame.author))),
-            Some(Placeholder::Str("commit")) if config.hyperlinks => Some(
-                hyperlinks::format_commit_hash_with_osc8_hyperlink(blame.commit, config),
-            ),
-            Some(Placeholder::Str("commit")) => Some(Cow::from(blame.commit)),
+            Some(Placeholder::Str("commit")) => Some(if config.hyperlinks {
+                features::hyperlinks::format_commit_hash_with_osc8_hyperlink(blame.commit, config)
+            } else {
+                Cow::from(blame.commit)
+            }),
             None => None,
             _ => unreachable!("Unexpected `git blame` input"),
         };
