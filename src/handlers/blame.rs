@@ -215,9 +215,10 @@ lazy_static! {
     |
     [?*]?\ +               # boundary commit hash blanked by `git blame -b`, optionally with a marker
 )
-(?: [^(]+)?        # optional file name (unused; present if file has been renamed; TODO: inefficient?)
+(?:[^(]|[^\ (]\(+)* # optional file name (unused; present if file has been renamed; TODO: inefficient?)
 [\ ]
-\(                 # open ( which the previous file name may not contain in case a name does (which is more likely)
+\(                 # open ( is the first one after a space, so a path that starts with ( or contains ` (`
+                   # is not supported: author names may contain ` (` too (which is more likely)
 (
     [^\ ](?:.*?[^\ ])??  # author name (lazy, since some timestamp formats contain spaces)
 )
@@ -477,6 +478,23 @@ mod tests {
             "61f180c8 (Kangwook Lee (이강욱) 2021-06-09 23:33:59 +0900 130)     let mut output_type =";
         let caps = BLAME_LINE_REGEX.captures(line).unwrap();
         assert_eq!(caps.get(2).unwrap().as_str(), "Kangwook Lee (이강욱)");
+    }
+
+    #[test]
+    fn test_blame_line_with_parens_in_file_name() {
+        for (line, author) in &[
+            (
+                "^df7ab82 src/(auth)/page.tsx (Alice Smith           2020-01-02 03:04:05 +0000 1) export default function Page() {",
+                "Alice Smith",
+            ),
+            (
+                "0df249a6 src/(auth)/page.tsx (Kangwook Lee (이강욱) 2021-06-09 23:33:59 +0900 2)   return null;",
+                "Kangwook Lee (이강욱)",
+            ),
+        ] {
+            let blame = parse_git_blame_line(line, "%Y-%m-%d %H:%M:%S %z").unwrap();
+            assert_eq!(blame.author, *author);
+        }
     }
 
     #[test]
