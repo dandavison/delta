@@ -15,6 +15,7 @@ use crate::paint::{self, BgShouldFill, StyleSectionSpecifier};
 use crate::style::Style;
 use crate::utils::{process, tabs};
 
+use super::diff_header::remove_surrounding_quotes;
 use super::hunk_header::{HunkHeaderIncludeBlankRowAbove, HunkHeaderIncludeHunkLabel};
 
 #[derive(Debug, PartialEq, Eq)]
@@ -103,7 +104,7 @@ impl StateMachine<'_> {
         // Try parse_raw_grep_line on raw_line, and fall back to parse_grep_line
         let raw_line = self.raw_line.clone(); // TODO: avoid clone
         let line;
-        let grep_line = if let Some(grep_line) = parse_raw_grep_line(&raw_line) {
+        let mut grep_line = if let Some(grep_line) = parse_raw_grep_line(&raw_line) {
             grep_line
         } else {
             line = self.line.clone(); // TODO: avoid clone
@@ -116,6 +117,18 @@ impl StateMachine<'_> {
 
         if matches!(grep_line.line_type, LineType::Ignore) {
             return Ok(true);
+        }
+        let is_git_grep = matches!(
+            &*process::calling_process(),
+            process::CallingProcess::GitGrep(_)
+        );
+        // --color-only keeps the input's text.
+        if is_git_grep && !self.config.color_only {
+            if let Some(path) = unquote_git_grep_path(&grep_line.path) {
+                // The code is found in the raw line by the length of the path.
+                self.raw_line = self.raw_line.replacen(&*grep_line.path, &path, 1);
+                grep_line.path = path.into();
+            }
         }
         let first_path = previous_path.is_none();
         let new_path = first_path || previous_path.as_deref() != Some(&grep_line.path);
@@ -781,6 +794,18 @@ pub fn parse_grep_line(line: &str) -> Option<GrepLine<'_>> {
             _ => None,
         }
     }
+}
+
+/// git quotes names containing special characters, e.g. `"\303\274.rs"` for `ü.rs`. When a revision
+/// is searched, it comes before the quotes: `HEAD:"\303\274.rs"`. A quote that is part of a name is
+/// always escaped, so the first one starts the name.
+fn unquote_git_grep_path(path: &str) -> Option<String> {
+    let start = path.find('"')?;
+    let (revision, name) = path.split_at(start);
+    if !(revision.is_empty() || revision.ends_with(':')) {
+        return None;
+    }
+    Some(format!("{revision}{}", remove_surrounding_quotes(name)))
 }
 
 fn git_grep_emits_context_lines(command_line: &process::CommandLine) -> bool {
@@ -1566,6 +1591,57 @@ mod tests {
                 (miss, " state {")
             ]))
         );
+    }
+
+    /// A quoted path is drawn as the same path is without quotes, which git prints with
+    /// `core.quotePath = false`.
+    #[test]
+    fn test_git_grep_quoted_path() {
+        let run = |args: &str, delta_args: &[&str], line: &str| {
+            let _args = FakeParentArgs::for_scope(args);
+            let config = crate::tests::integration_test_utils::make_config_from_args(delta_args);
+            crate::tests::integration_test_utils::run_delta(line, &config)
+        };
+        let color = "\u{1b}[35mPATH\u{1b}[m\u{1b}[36m:\u{1b}[m";
+        let color_n =
+            "\u{1b}[35mPATH\u{1b}[m\u{1b}[36m-\u{1b}[m\u{1b}[32m7\u{1b}[m\u{1b}[36m-\u{1b}[m";
+        let code = "let s = \"\\303\"; \u{1b}[1;31mneedle\u{1b}[m \"";
+        for (args, prefix) in [
+            ("git grep needle", color),
+            ("git grep -n -C1 needle", color_n),
+            ("git grep needle", "PATH:"),
+            ("git grep -n needle", "PATH:7:"),
+            ("git grep -n -C1 needle", "PATH-7-"),
+            ("git grep -n -W needle", "PATH=7="),
+        ] {
+            for (quoted, path) in [
+                (r#""d\303\274r/a b.rs""#, "dür/a b.rs"),
+                (r#"HEAD:"\303\274.rs""#, "HEAD:ü.rs"),
+                (r#"HEAD:src:"\303\274.rs""#, "HEAD:src:ü.rs"),
+            ] {
+                let is_colored = prefix.starts_with('\u{1b}');
+                // Other uncolored lines are ambiguous when a revision comes before the path.
+                if path.starts_with("HEAD:") && !is_colored && prefix != "PATH:7:" {
+                    continue;
+                }
+                let code = if is_colored { code } else { "let needle = 1;" };
+                for delta_args in [vec![], vec!["--grep-output-type", "ripgrep"]] {
+                    let line = |path| prefix.replace("PATH", path) + code;
+                    let expected = run(args, &delta_args, &line(path));
+                    assert_eq!(run(args, &delta_args, &line(quoted)), expected);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_unquote_git_grep_path() {
+        let unquote = super::unquote_git_grep_path;
+        assert_eq!(unquote(r#""a\"b\\c.rs""#).unwrap(), r#"a"b\c.rs"#);
+        // A name with a control character stays escaped.
+        assert_eq!(unquote(r#""a\033b.rs""#).unwrap(), r"a\033b.rs");
+        assert_eq!(unquote("a b.rs"), None);
+        assert_eq!(unquote(r#"a"b".rs"#), None);
     }
 
     /// An OSC 1717 record, as (type, new line, file).
