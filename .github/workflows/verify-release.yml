@@ -24,6 +24,7 @@ jobs:
           tag="${{ inputs.version }}"
           expected=(
             "delta-${tag}-aarch64-apple-darwin.tar.gz"
+            "delta-${tag}-x86_64-apple-darwin.tar.gz"
             "delta-${tag}-aarch64-unknown-linux-gnu.tar.gz"
             "delta-${tag}-arm-unknown-linux-gnueabihf.tar.gz"
             "delta-${tag}-i686-unknown-linux-gnu.tar.gz"
