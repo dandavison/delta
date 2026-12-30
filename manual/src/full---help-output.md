@@ -88,7 +88,7 @@ Options:
           human-friendly but possibly less accurate form.
 
           See:
-          <https://docs.rs/chrono/latest/chrono/format/strftime/index.html>
+          <https://docs.rs/jiff/latest/jiff/fmt/strtime/index.html>
 
       --color-only
           Do not alter the input structurally in any way.
