@@ -1,4 +1,4 @@
-use chrono::{DateTime, FixedOffset};
+use jiff::{Timestamp, ZonedDateTime};
 use lazy_static::lazy_static;
 use regex::Regex;
 use std::borrow::Cow;
@@ -201,7 +201,7 @@ pub struct BlameLine<'a> {
     pub timestamp: &'a str,
     /// The timestamp parsed using blame-timestamp-format. This is None when git blame
     /// was asked for a different date format (e.g. `--date=relative`).
-    pub time: Option<DateTime<FixedOffset>>,
+    pub time: Option<ZonedDateTime>,
     pub line_number: usize,
     pub code: &'a str,
 }
@@ -262,7 +262,7 @@ pub fn parse_git_blame_line<'a>(line: &'a str, timestamp_format: &str) -> Option
     let author = caps.get(2).unwrap().as_str();
     let timestamp = caps.get(3).unwrap().as_str();
 
-    let time = DateTime::parse_from_str(timestamp, timestamp_format).ok();
+    let time = ZonedDateTime::strptime(timestamp_format, timestamp).ok();
 
     let line_number = caps.get(4).unwrap().as_str().parse::<usize>().ok()?;
 
@@ -299,12 +299,16 @@ pub fn format_blame_metadata(
 
         let field = match placeholder.placeholder {
             Some(Placeholder::Str("timestamp")) => {
-                Some(match (blame.time, &config.blame_timestamp_output_format) {
-                    (Some(time), Some(time_format)) => {
-                        Cow::from(time.format(time_format).to_string())
-                    }
+                Some(match (&blame.time, &config.blame_timestamp_output_format) {
+                    (Some(time), Some(time_format)) => Cow::from(
+                        jiff::fmt::strtime::format(time_format, time).unwrap_or_else(|err| {
+                            fatal(format!(
+                                "Invalid blame-timestamp-output-format \"{time_format}\": {err}"
+                            ))
+                        }),
+                    ),
                     (Some(time), None) => {
-                        Cow::from(chrono_humanize::HumanTime::from(time).to_string())
+                        Cow::from(format_relative_time(time.timestamp(), Timestamp::now()))
                     }
                     (None, _) => Cow::from(blame.timestamp),
                 })
@@ -334,6 +338,45 @@ pub fn format_blame_metadata(
     }
     s.push_str(suffix);
     s
+}
+
+/// Format a timestamp relative to `now` in rough human-readable English
+/// (matching the thresholds and wording of `chrono-humanize`).
+fn format_relative_time(time: Timestamp, now: Timestamp) -> String {
+    const S_MINUTE: u64 = 60;
+    const S_HOUR: u64 = S_MINUTE * 60;
+    const S_DAY: u64 = S_HOUR * 24;
+    const S_WEEK: u64 = S_DAY * 7;
+    const S_MONTH: u64 = S_DAY * 30;
+    const S_YEAR: u64 = S_DAY * 365;
+
+    let seconds = time.duration_since(now).as_secs();
+    let abs = seconds.unsigned_abs();
+    if abs <= 10 {
+        return "now".to_string();
+    }
+
+    let period: Cow<'static, str> = match abs {
+        n if n > 547 * S_DAY => format!("{} years", (n / S_YEAR).max(2)).into(),
+        n if n > 345 * S_DAY => "a year".into(),
+        n if n > 45 * S_DAY => format!("{} months", (n / S_MONTH).max(2)).into(),
+        n if n > 29 * S_DAY => "a month".into(),
+        n if n > 10 * S_DAY + 12 * S_HOUR => format!("{} weeks", (n / S_WEEK).max(2)).into(),
+        n if n > 6 * S_DAY + 12 * S_HOUR => "a week".into(),
+        n if n > 36 * S_HOUR => format!("{} days", (n / S_DAY).max(2)).into(),
+        n if n > 22 * S_HOUR => "a day".into(),
+        n if n > 90 * S_MINUTE => format!("{} hours", (n / S_HOUR).max(2)).into(),
+        n if n > 45 * S_MINUTE => "an hour".into(),
+        n if n > 90 => format!("{} minutes", (n / S_MINUTE).max(2)).into(),
+        n if n > 45 => "a minute".into(),
+        n => format!("{n} seconds").into(),
+    };
+
+    if seconds > 0 {
+        format!("in {period}")
+    } else {
+        format!("{period} ago")
+    }
 }
 
 /// The first grapheme of each whitespace-separated word, e.g. "John Doe" -> "JD".
@@ -821,6 +864,136 @@ mod tests {
     }
 
     #[test]
+    fn test_format_blame_metadata_preserves_timezone_offset() {
+        let line = "ea82f2d0 (Dan Davison 2021-08-22 18:20:19 +0530 120) code";
+        let blame = parse_git_blame_line(line, "%Y-%m-%d %H:%M:%S %z").unwrap();
+        assert!(blame.time.is_some());
+
+        for (fmt, expected) in [
+            ("%Y-%m-%d %H:%M:%S %z", "2021-08-22 18:20:19 +0530"),
+            ("%Y-%m-%dT%H:%M:%S%:z", "2021-08-22T18:20:19+05:30"),
+            ("%Y-%m-%d %H:%M", "2021-08-22 18:20"),
+            ("%a, %d %b %Y", "Sun, 22 Aug 2021"),
+        ] {
+            let format_data = format::FormatStringPlaceholderData {
+                placeholder: Some(Placeholder::Str("timestamp")),
+                width: Some(30),
+                ..Default::default()
+            };
+            let config = integration_test_utils::make_config_from_args(&[
+                "--blame-timestamp-output-format",
+                fmt,
+            ]);
+            let result = format_blame_metadata(&[format_data], &blame, &config);
+            assert_eq!(result.trim(), expected, "format: {fmt}");
+        }
+    }
+
+    #[test]
+    fn test_parse_git_blame_line_with_custom_timestamp_formats() {
+        for (input_fmt, line, expected_out) in [
+            (
+                "%Y-%m-%dT%H:%M:%S%:z",
+                "^97971b8 (Jo Q Public 2020-03-05T07:08:09+05:30 1) a",
+                "2020-03-05 07:08:09 +0530",
+            ),
+            (
+                "%a, %d %b %Y %H:%M:%S %z",
+                "^97971b8 (Jo Q Public Thu, 5 Mar 2020 07:08:09 +0530 1) a",
+                "2020-03-05 07:08:09 +0530",
+            ),
+            (
+                "%s %z",
+                "^97971b8 (Jo Q Public 1583372289 +0530 1) a",
+                "2020-03-05 07:08:09 +0530",
+            ),
+        ] {
+            let blame = parse_git_blame_line(line, input_fmt).unwrap();
+            let time = blame
+                .time
+                .as_ref()
+                .unwrap_or_else(|| panic!("failed to parse with {}", input_fmt));
+            assert_eq!(
+                jiff::fmt::strtime::format("%Y-%m-%d %H:%M:%S %z", time).unwrap(),
+                expected_out
+            );
+        }
+    }
+
+    #[test]
+    fn test_format_relative_time_boundaries() {
+        const S_MINUTE: i64 = 60;
+        const S_HOUR: i64 = S_MINUTE * 60;
+        const S_DAY: i64 = S_HOUR * 24;
+
+        let now = Timestamp::from_second(1_700_000_000).unwrap();
+        let rel = |delta_secs: i64| {
+            let ts = Timestamp::from_second(now.as_second() + delta_secs).unwrap();
+            format_relative_time(ts, now)
+        };
+
+        // Present ("now")
+        assert_eq!(rel(0), "now");
+        assert_eq!(rel(-10), "now");
+        assert_eq!(rel(10), "now");
+
+        // Seconds
+        assert_eq!(rel(-11), "11 seconds ago");
+        assert_eq!(rel(-45), "45 seconds ago");
+        assert_eq!(rel(11), "in 11 seconds");
+        assert_eq!(rel(45), "in 45 seconds");
+
+        // Minutes
+        assert_eq!(rel(-46), "a minute ago");
+        assert_eq!(rel(-90), "a minute ago");
+        assert_eq!(rel(-91), "2 minutes ago");
+        assert_eq!(rel(-45 * S_MINUTE), "45 minutes ago");
+        assert_eq!(rel(46), "in a minute");
+        assert_eq!(rel(91), "in 2 minutes");
+
+        // Hours
+        assert_eq!(rel(-(45 * S_MINUTE + 1)), "an hour ago");
+        assert_eq!(rel(-90 * S_MINUTE), "an hour ago");
+        assert_eq!(rel(-(90 * S_MINUTE + 1)), "2 hours ago");
+        assert_eq!(rel(-22 * S_HOUR), "22 hours ago");
+        assert_eq!(rel(45 * S_MINUTE + 1), "in an hour");
+        assert_eq!(rel(90 * S_MINUTE + 1), "in 2 hours");
+
+        // Days
+        assert_eq!(rel(-(22 * S_HOUR + 1)), "a day ago");
+        assert_eq!(rel(-36 * S_HOUR), "a day ago");
+        assert_eq!(rel(-(36 * S_HOUR + 1)), "2 days ago");
+        assert_eq!(rel(-(6 * S_DAY + 12 * S_HOUR)), "6 days ago");
+        assert_eq!(rel(22 * S_HOUR + 1), "in a day");
+        assert_eq!(rel(36 * S_HOUR + 1), "in 2 days");
+
+        // Weeks
+        assert_eq!(rel(-(6 * S_DAY + 12 * S_HOUR + 1)), "a week ago");
+        assert_eq!(rel(-(10 * S_DAY + 12 * S_HOUR)), "a week ago");
+        assert_eq!(rel(-(10 * S_DAY + 12 * S_HOUR + 1)), "2 weeks ago");
+        assert_eq!(rel(-29 * S_DAY), "4 weeks ago");
+        assert_eq!(rel(6 * S_DAY + 12 * S_HOUR + 1), "in a week");
+        assert_eq!(rel(10 * S_DAY + 12 * S_HOUR + 1), "in 2 weeks");
+
+        // Months
+        assert_eq!(rel(-(29 * S_DAY + 1)), "a month ago");
+        assert_eq!(rel(-45 * S_DAY), "a month ago");
+        assert_eq!(rel(-(45 * S_DAY + 1)), "2 months ago");
+        assert_eq!(rel(-345 * S_DAY), "11 months ago");
+        assert_eq!(rel(29 * S_DAY + 1), "in a month");
+        assert_eq!(rel(45 * S_DAY + 1), "in 2 months");
+
+        // Years
+        assert_eq!(rel(-(345 * S_DAY + 1)), "a year ago");
+        assert_eq!(rel(-547 * S_DAY), "a year ago");
+        assert_eq!(rel(-(547 * S_DAY + 1)), "2 years ago");
+        assert_eq!(rel(-1000 * S_DAY), "2 years ago");
+        assert_eq!(rel(-1095 * S_DAY), "3 years ago");
+        assert_eq!(rel(345 * S_DAY + 1), "in a year");
+        assert_eq!(rel(547 * S_DAY + 1), "in 2 years");
+    }
+
+    #[test]
     fn test_format_blame_metadata_with_accent_in_name() {
         let config = integration_test_utils::make_config_from_args(&[]);
 
@@ -1072,7 +1245,7 @@ mod tests {
     }
 
     fn make_blame_line_with_time(timestamp: &str) -> BlameLine<'_> {
-        let time = chrono::DateTime::parse_from_rfc3339(timestamp).unwrap();
+        let time = ZonedDateTime::strptime("%Y-%m-%dT%H:%M:%S%:z", timestamp).unwrap();
         BlameLine {
             commit: "",
             author: "",
@@ -1097,7 +1270,7 @@ mod tests {
             commit: "",
             author,
             timestamp: "",
-            time: Some(chrono::DateTime::default()),
+            time: Some(Timestamp::UNIX_EPOCH.to_zoned_datetime(jiff::tz::TimeZone::UTC)),
             line_number: 0,
             code: "",
         }
