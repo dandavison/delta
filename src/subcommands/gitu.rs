@@ -105,6 +105,11 @@ fn run(args: &Args) -> Res<i32> {
         println!("delta {}", env!("CARGO_PKG_VERSION"));
         return Ok(0);
     }
+    // A search command that is not to open a pipeline app, as `rg` aliased to `delta tui rg` with its
+    // output redirected, runs as it is before anything else.
+    if let Some(result) = ::delta_tui::pass_through(args) {
+        return result;
+    }
     if args.log {
         simple_logging::log_to_file(::delta_tui::LOG_FILE_NAME, log::LevelFilter::Debug)
             .map_err(Error::OpenLogFile)?;
@@ -146,10 +151,11 @@ fn use_delta_as_renderer(config: &mut Config, delta: &str) {
         "cat".into(),
         "--color=always".into(),
     ];
-    #[cfg(feature = "rgi")]
-    {
-        diff.rg_command = vec![delta.into(), "rgi".into()];
-    }
+    diff.grep_command = vec![
+        delta.into(),
+        "--paging=never".into(),
+        "--grep-output-type=classic".into(),
+    ];
 }
 
 /// Tell gitu what delta does with the user's config: the mode it renders in, so
@@ -248,6 +254,7 @@ fn render_markdown(
         | Options::ENABLE_YAML_STYLE_METADATA_BLOCKS;
     let mode = color_mode(&opt);
     let line_numbers = opt.line_numbers && subject != MarkdownSubject::Comment;
+    let header_width = width;
     let width = if line_numbers {
         width.saturating_sub(crate::subcommands::cat::LINE_NUMBER_GUTTER_WIDTH)
     } else {
@@ -288,11 +295,34 @@ fn render_markdown(
     .map_err(|e| format!("markdown renderer error: {e}"))?;
     let rendered =
         String::from_utf8(out).map_err(|e| format!("markdown renderer UTF-8 error: {e}"))?;
-    Ok(if line_numbers {
-        with_line_numbers(&rendered, &crate::parse_styles::parse_styles(&opt))
+    let styles = crate::parse_styles::parse_styles(&opt);
+    let rendered = if line_numbers {
+        with_line_numbers(&rendered, &styles)
     } else {
         rendered
-    })
+    };
+    let file_style = styles["file-style"];
+    if subject != MarkdownSubject::File || file_style.is_omitted {
+        return Ok(rendered);
+    }
+    // A file shown whole has the header `delta cat` draws, after the handshake row.
+    let mut header = Vec::new();
+    crate::subcommands::cat::write_styled_file_header(
+        file_path,
+        file_path,
+        file_style,
+        &crate::cli::Width::Fixed(header_width),
+        true,
+        Some(&crate::features::diff_line_metadata::DiffLineMetadata::v1()),
+        &mut header,
+    )
+    .map_err(|e| format!("markdown renderer error: {e}"))?;
+    let header =
+        String::from_utf8(header).map_err(|e| format!("markdown renderer UTF-8 error: {e}"))?;
+    let (handshake, body) = rendered
+        .split_once('\n')
+        .ok_or("the markdown renderer wrote no handshake row")?;
+    Ok(format!("{handshake}\n{header}{body}"))
 }
 
 /// `rendered`, markdown drawn with OSC 1717 records, with a line-number gutter, as `delta cat`
@@ -1104,11 +1134,12 @@ mod tests {
         assert!(dark.contains("48;5;235"), "{:?}", dark);
     }
 
-    /// The rows of `rendered` after its handshake, as they show.
+    /// The rows of `rendered` after its handshake and its file header, as they show.
     fn visible_rows(rendered: &str) -> Vec<String> {
         rendered
             .lines()
             .skip(1)
+            .filter(|row| !row.starts_with("\x1b]1717;1;f;"))
             .map(crate::ansi::strip_ansi_codes)
             .collect()
     }
@@ -1137,6 +1168,42 @@ mod tests {
         let rows = visible_rows(&comment);
         assert!(rows.contains(&"first".to_owned()), "{:?}", rows);
         assert!(!rows.iter().any(|row| row.contains('│')), "{:?}", rows);
+    }
+
+    /// A markdown file shown whole has the file header `delta cat` draws, so that it looks like
+    /// any other file shown whole; markdown in a diff or a comment has none.
+    #[test]
+    fn markdown_drawn_as_a_file_has_delta_cats_file_header() {
+        let md = "# Heading\n\nfirst\n";
+        let options = || options_with("[delta]\n    line-numbers = true\n");
+        let header = "\x1b]1717;1;f;;;notes.md\x1b\\";
+
+        let file = render_markdown(md, 80, "notes.md", options(), MarkdownSubject::File).unwrap();
+        let rows: Vec<&str> = file.lines().skip(1).collect();
+        assert!(rows[0].starts_with(header), "{:?}", rows);
+        assert_eq!(
+            crate::ansi::strip_ansi_codes(rows[0]).trim(),
+            "notes.md",
+            "{:?}",
+            rows
+        );
+        let first_content = rows
+            .iter()
+            .position(|row| !row.starts_with(header))
+            .unwrap();
+        for row in &rows[..first_content] {
+            assert!(crate::ansi::measure_text_width(row) <= 80, "{:?}", rows);
+        }
+        assert!(
+            crate::ansi::strip_ansi_codes(rows[first_content]).starts_with("   1 │ Heading"),
+            "{:?}",
+            rows
+        );
+
+        for subject in [MarkdownSubject::AddedFile, MarkdownSubject::Comment] {
+            let rendered = render_markdown(md, 80, "notes.md", options(), subject).unwrap();
+            assert!(!rendered.contains(header), "{:?}", rendered);
+        }
     }
 
     #[test]

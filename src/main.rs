@@ -77,21 +77,19 @@ fn main() -> std::io::Result<()> {
         eprintln!("{message}");
         process::exit(2);
     }
-    #[cfg(feature = "rgi")]
-    if std::env::args_os()
-        .nth(1)
-        .is_some_and(|arg| subcommands::rgi::is_rgi(&arg))
-    {
-        process::exit(subcommands::rgi::main(std::env::args_os().skip(2)));
-    }
-
     git_config::init();
 
     // Do this first because both parsing all the input in `run_app()` and
     // listing all processes takes about 50ms on Linux.
     // It also improves the chance that the calling process is still around when
     // input is piped into delta (e.g. `git show  --word-diff=color | delta`).
-    utils::process::start_determining_calling_process_in_thread();
+    // `--input-from` gives the calling process, so none is looked for.
+    if !std::env::args_os().any(|arg| {
+        arg.to_str()
+            .is_some_and(|arg| arg == "--input-from" || arg.starts_with("--input-from="))
+    }) {
+        utils::process::start_determining_calling_process_in_thread();
+    }
 
     // Ignore ctrl-c (SIGINT) to avoid leaving an orphaned pager process.
     // See https://github.com/dandavison/delta/issues/681
@@ -131,6 +129,26 @@ pub fn run_app(
         );
     }
     let opt = opt.unwrap_or_else(|| delta_unreachable("Opt is set"));
+    match (&opt.input_from, &call) {
+        (Some(_), Call::SubCommand(..)) => {
+            fatal("--input-from can't be given with a command for delta to run.")
+        }
+        // Set before creating the Config, which asks for the calling process.
+        (Some(command), _) => match shell_words::split(command) {
+            Ok(args) if !args.is_empty() => {
+                utils::process::set_calling_process_from_command_line(&args)
+            }
+            Ok(_) => fatal("--input-from was given no command."),
+            Err(err) => fatal(format!(
+                "Couldn't read --input-from's command {command}: {err}"
+            )),
+        },
+        // main() does not start it if an argument looked like `--input-from`.
+        #[cfg(not(test))]
+        (None, _) => utils::process::start_determining_calling_process_in_thread(),
+        #[cfg(test)]
+        (None, _) => {}
+    }
 
     #[cfg(feature = "tui")]
     if opt.agent_instructions {
@@ -201,6 +219,14 @@ pub fn run_app(
     // without opening an empty pager.
     let action = match call {
         Call::Cat(_, cat_args) => RunAction::Cat(cat_args),
+        // Not paged: its output is a pipeline's input, as at the end of a delta tui pipeline app's line.
+        #[cfg(feature = "tui")]
+        Call::Filter(_, filter_args) => {
+            return Ok(subcommands::filter::run(
+                &filter_args,
+                config.error_exit_code,
+            ))
+        }
         Call::DeltaFile(_, path) => {
             let file = match std::fs::File::open(&path) {
                 Ok(file) => file,
@@ -228,7 +254,7 @@ pub fn run_app(
                     "\
                         To use delta you should normally be in a git repo, or pipe some input to it. \
                         See https://github.com/dandavison/delta#get-started. \
-                        You can also use `delta cat`, or `delta rgi`, or diff two files: `delta file_A file_B`."
+                        You can also use `delta cat`, or diff two files: `delta file_A file_B`."
                 );
                 return Ok(config.error_exit_code);
             }

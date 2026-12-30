@@ -152,6 +152,8 @@ impl StateMachine<'_> {
                 }
             }
 
+            self.hunk_lines_remaining = parsed_hunk_header.unified_hunk_lengths().unwrap_or((0, 0));
+
             self.state = HunkHeader(
                 diff_type,
                 parsed_hunk_header,
@@ -213,8 +215,9 @@ impl StateMachine<'_> {
         if self.config.hunk_header_style.is_raw {
             write_hunk_header_raw(&mut self.painter, line, raw_line, &h_osc, self.config)?;
         } else if self.config.hunk_header_style.is_omitted {
-            write!(self.painter.writer, "{h_osc}")?;
-            writeln!(self.painter.writer)?;
+            if !self.config.compact_headers || !h_osc.is_empty() {
+                writeln!(self.painter.writer, "{h_osc}")?;
+            }
         } else {
             write_line_of_code_with_optional_path_and_line_number(
                 code_fragment,
@@ -314,7 +317,9 @@ fn write_hunk_header_raw(
 ) -> std::io::Result<()> {
     let (mut draw_fn, pad, decoration_ansi_term_style) =
         draw::get_draw_function(config.hunk_header_style.decoration_style);
-    if config.hunk_header_style.decoration_style != DecorationStyle::NoDecoration {
+    if !config.compact_headers
+        && config.hunk_header_style.decoration_style != DecorationStyle::NoDecoration
+    {
         writeln!(painter.writer)?;
     }
     crate::features::diff_line_metadata::write_with_header_osc(
@@ -379,8 +384,10 @@ pub fn write_line_of_code_with_optional_path_and_line_number(
         config,
     );
 
+    let include_blank_row_above =
+        matches!(include_blank_row_above, HunkHeaderIncludeBlankRowAbove::Yes);
     if !line.is_empty() || !file_with_line_number.is_empty() {
-        if matches!(include_blank_row_above, HunkHeaderIncludeBlankRowAbove::Yes) {
+        if include_blank_row_above && !config.compact_headers {
             writeln!(painter.writer)?;
         }
         write_to_output_buffer(
@@ -409,8 +416,8 @@ pub fn write_line_of_code_with_optional_path_and_line_number(
             },
         )?;
         painter.output_buffer.clear();
-    } else if matches!(include_blank_row_above, HunkHeaderIncludeBlankRowAbove::Yes) {
-        // There is no header row, so the blank row carries its metadata.
+    } else if include_blank_row_above && (!config.compact_headers || !metadata_osc.is_empty()) {
+        // With no header row, the hunk metadata still needs a row of its own.
         writeln!(painter.writer, "{metadata_osc}")?;
     }
 

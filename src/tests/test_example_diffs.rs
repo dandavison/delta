@@ -239,6 +239,29 @@ index 0123456..1234567 100644
     }
 
     #[test]
+    fn test_diff_recursive_normal_format_is_passed_through() {
+        // `diff -r` without `-u` follows each `diff` line with the normal format, which delta
+        // doesn't parse. Its lines used to be skipped as diff header lines.
+        DeltaTest::with_args(&["--width", "30"])
+            .with_input(DIFF_RECURSIVE_NORMAL_FORMAT)
+            .expect_after_skip(
+                1,
+                r#"
+            Only in a: just_a
+            ──────────────────────────────
+            diff -r a/changed b/changed
+            2c2
+            < old
+            ---
+            > new
+            diff -r a/more b/more
+            1a2,3
+            > added 1
+            > added 2"#,
+            );
+    }
+
+    #[test]
     #[ignore] // Ideally, delta would make this test pass. See #121.
     fn test_delta_ignores_non_diff_input() {
         let config = integration_test_utils::make_config_from_args(&[]);
@@ -325,6 +348,20 @@ index 0123456..1234567 100644
             some_submodule
             ──────────────────────────────
             ca030fd1a022..803be42ca46a"#,
+            );
+    }
+
+    #[test]
+    fn test_sha256_submodule_diff() {
+        DeltaTest::with_args(&["--width", "30"])
+            .with_input(SUBMODULE_SHA256)
+            .inspect()
+            .expect_after_skip(
+                1,
+                r#"
+            some_submodule
+            ──────────────────────────────
+            52f6587fb667..d55607a5d722 (dirty)"#,
             );
     }
 
@@ -1003,6 +1040,40 @@ index 8e37a9e..6ce4863 100644
     }
 
     #[test]
+    fn test_compact_headers_preserves_blank_context_lines() {
+        let input = concat!(
+            "diff --git a/f b/f\n--- a/f\n+++ b/f\n",
+            "@@ -1,3 +1,3 @@\n before\n \n-old\n+new\n",
+            "@@ -7 +7 @@\n-foo\n+bar\n",
+        );
+        let mut args = vec![
+            "--file-decoration-style=none",
+            "--hunk-header-decoration-style=none",
+        ];
+        DeltaTest::with_args(&args)
+            .with_input(input)
+            .expect("\n\nf\n\n1: \nbefore\n\nold\nnew\n\n7: \nfoo\nbar\n");
+        args.push("--compact-headers");
+        DeltaTest::with_args(&args)
+            .with_input(input)
+            .expect("\nf\n1: \nbefore\n\nold\nnew\n7: \nfoo\nbar\n");
+    }
+
+    #[test]
+    fn test_compact_headers_without_visible_hunk_header() {
+        for style in ["omit", "syntax"] {
+            DeltaTest::with_args(&[
+                "--compact-headers",
+                "--file-style=omit",
+                "--hunk-header-style",
+                style,
+            ])
+            .with_input("--- a/f\n+++ b/f\n@@ -1 +1 @@\n-old\n+new\n")
+            .expect("\nold\nnew\n");
+        }
+    }
+
+    #[test]
     fn test_file_decoration_style_omit() {
         _do_test_file_style_no_decoration(&[
             "--file-style",
@@ -1213,6 +1284,7 @@ src/align.rs
             &["--color-only", "--line-numbers"],
             &["--color-only", "--side-by-side"],
             &["--color-only", "--side-by-side=hunk"],
+            &["--color-only", "--compact-headers"],
             &["--color-only", "--diff-highlight"],
             &["--color-only", "--diff-so-fancy"],
             &["--color-only", "--navigate"],
@@ -1321,7 +1393,7 @@ src/align.rs
         for (n, input_line) in input_lines.into_iter().enumerate() {
             // If config.line_numbers is enabled,
             // we should remove line_numbers decoration while checking.
-            let output_line = if config.line_numbers && n > 11 {
+            let output_line = if config.line_numbers && n > 10 {
                 &output_lines[n][14..]
             } else {
                 output_lines[n]
@@ -2398,25 +2470,25 @@ src/align.rs:71: impl<'a> Alignment<'a> { │
         (blue)─────────────────────────────(blue)┐(normal)
         (blue)71(normal):(231) (81)impl(231)<(203)'a(231)> (149)Alignment(231)<(203)'a(normal)> { (blue)│(normal)
         (blue)─────────────────────────────(blue)┘(normal)
-
-        (blue)│(238) 71 (blue)│(231)        (203)for(231) (i, x_i)(blue)↵(blue) │(238) 71 (blue)│(231)        (203)for(231) (i, x_i)(blue)↵(normal)
+        (blue)│(238) 71 (blue)│(normal)                     (blue) │(238) 71 (blue)│(normal)
+        (blue)│(238) 72 (blue)│(231)        (203)for(231) (i, x_i)(blue)↵(blue) │(238) 72 (blue)│(231)        (203)for(231) (i, x_i)(blue)↵(normal)
         (blue)│(238)    (blue)│(231) i(normal)n self.x.iter().en(reverse normal)→(blue) │(238)    (blue)│(231) i(normal)n self.x.iter().en(reverse normal)→(normal)
-        (blue)│(238) 72 (blue)│(231)            (203)for(231) (j, (blue)↵(blue) │(238) 72 (blue)│(231)            (203)for(231) (j, (blue)↵(normal)
+        (blue)│(238) 73 (blue)│(231)            (203)for(231) (j, (blue)↵(blue) │(238) 73 (blue)│(231)            (203)for(231) (j, (blue)↵(normal)
         (blue)│(238)    (blue)│(231)y_(normal)j) in self.y.iter((reverse normal)→(blue) │(238)    (blue)│(231)y_(normal)j) in self.y.iter((reverse normal)→(normal)
-        (blue)│(88) 73 (blue)│(231 52)                (81)let(231) (blue)↵(blue) │(28) 73 (blue)│(231 22)                (81)let(231) (blue)↵(normal)
+        (blue)│(88) 74 (blue)│(231 52)                (81)let(231) (blue)↵(blue) │(28) 74 (blue)│(231 22)                (81)let(231) (blue)↵(normal)
         (blue)│(88)    (blue)│(231 52)(l(normal 52)eft, diag, up) =(normal 124) ((normal 52) (blue) │(28)    (blue)│(231 22)(l(normal 22)eft, diag, up) =(normal)
-        (blue)│(88) 74 (blue)│(231 52)                    (blue)↵(blue) │(28) 74 (blue)│(231 22)                    (blue)↵(normal)
+        (blue)│(88) 75 (blue)│(231 52)                    (blue)↵(blue) │(28) 75 (blue)│(231 22)                    (blue)↵(normal)
         (blue)│(88)    (blue)│(231 52)se(normal 52)lf.index(i, j + 1),(blue) │(28)    (blue)│(231 28)((normal 22)s(normal 22)elf.index(i, j + 1(reverse normal)→(normal)
-        (blue)│(88) 75 (blue)│(231 52)                    (blue)↵(blue) │(238)    (blue)│(normal)
-        (blue)│(88)    (blue)│(231 52)se(normal 52)lf.index(i, j),(normal 52)    (blue) │(238)    (blue)│(normal)
         (blue)│(88) 76 (blue)│(231 52)                    (blue)↵(blue) │(238)    (blue)│(normal)
+        (blue)│(88)    (blue)│(231 52)se(normal 52)lf.index(i, j),(normal 52)    (blue) │(238)    (blue)│(normal)
+        (blue)│(88) 77 (blue)│(231 52)                    (blue)↵(blue) │(238)    (blue)│(normal)
         (blue)│(88)    (blue)│(231 52)se(normal 52)lf.index(i + 1, j),(blue) │(238)    (blue)│(normal)
-        (blue)│(88) 77 (blue)│(231 52)                );(normal 52)   (blue) │(238)    (blue)│(normal)
-        (blue)│(238) 78 (blue)│(231)                (81)let(231) (blue)↵(blue) │(238) 75 (blue)│(231)                (81)let(231) (blue)↵(normal)
+        (blue)│(88) 78 (blue)│(231 52)                );(normal 52)   (blue) │(238)    (blue)│(normal)
+        (blue)│(238) 79 (blue)│(231)                (81)let(231) (blue)↵(blue) │(238) 76 (blue)│(231)                (81)let(231) (blue)↵(normal)
         (blue)│(238)    (blue)│(231)ca(normal)ndidates = [       (blue) │(238)    (blue)│(231)ca(normal)ndidates = [
-        (blue)│(238) 79 (blue)│(231)                    (blue)↵(blue) │(238) 76 (blue)│(231)                    (blue)↵(normal)
-        (blue)│(238)    (blue)│(231)Ce(normal)ll {               (blue) │(238)    (blue)│(231)Ce(normal)ll {
         (blue)│(238) 80 (blue)│(231)                    (blue)↵(blue) │(238) 77 (blue)│(231)                    (blue)↵(normal)
+        (blue)│(238)    (blue)│(231)Ce(normal)ll {               (blue) │(238)    (blue)│(231)Ce(normal)ll {
+        (blue)│(238) 81 (blue)│(231)                    (blue)↵(blue) │(238) 78 (blue)│(231)                    (blue)↵(normal)
         (blue)│(238)    (blue)│(231)  (normal)  parent: left,    (blue) │(238)    (blue)│(231)  (normal)  parent: left,
         "###);
     }
@@ -2893,6 +2965,19 @@ Only in b/: just_b
 +This is different from a
 ";
 
+    const DIFF_RECURSIVE_NORMAL_FORMAT: &str = "\
+Only in a: just_a
+diff -r a/changed b/changed
+2c2
+< old
+---
+> new
+diff -r a/more b/more
+1a2,3
+> added 1
+> added 2
+";
+
     const DIFF_UNIFIED_CONCATENATED: &str = "\
 --- 1/x 2022-03-06 11:16:06.313403500 -0800
 +++ 2/x 2022-03-06 11:18:14.083403500 -0800
@@ -2932,6 +3017,17 @@ index ca030fd1a0..803be42ca4 160000
 @@ -1 +1 @@
 -Subproject commit ca030fd1a02225a6fc1a834c480276d9c97a8c6f
 +Subproject commit 803be42ca46af0fbc65b54a9abfb499389516939-dirty
+";
+
+    // A submodule in a repository created with `git init --object-format=sha256`
+    const SUBMODULE_SHA256: &str = "\
+diff --git a/some_submodule b/some_submodule
+index 52f6587..d55607a 160000
+--- a/some_submodule
++++ b/some_submodule
+@@ -1 +1 @@
+-Subproject commit 52f6587fb6678390ada11c0aa23d0335127a96e8241452b43d24df6b57d52277
++Subproject commit d55607a5d7224a7484ecd1c65907f3a4223002edc43d873c37fd77ff5a147e38-dirty
 ";
 
     const SUBMODULE_CLEAN: &str = "\

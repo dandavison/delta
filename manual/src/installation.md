@@ -1,13 +1,13 @@
 # Installation
 
 You can download an executable for your system:
-[Linux (glibc)](https://github.com/dandavison/delta/releases/download/0.25.0/delta-0.25.0-x86_64-unknown-linux-gnu.tar.gz)
+[Linux (glibc)](https://github.com/dandavison/delta/releases/download/0.26.1/delta-0.26.1-x86_64-unknown-linux-gnu.tar.gz)
 |
-[Linux (musl)](https://github.com/dandavison/delta/releases/download/0.25.0/delta-0.25.0-x86_64-unknown-linux-musl.tar.gz)
+[Linux (musl)](https://github.com/dandavison/delta/releases/download/0.26.1/delta-0.26.1-x86_64-unknown-linux-musl.tar.gz)
 |
-[MacOS](https://github.com/dandavison/delta/releases/download/0.25.0/delta-0.25.0-aarch64-apple-darwin.tar.gz)
+[MacOS](https://github.com/dandavison/delta/releases/download/0.26.1/delta-0.26.1-aarch64-apple-darwin.tar.gz)
 |
-[Windows](https://github.com/dandavison/delta/releases/download/0.25.0/delta-0.25.0-x86_64-pc-windows-msvc.zip)
+[Windows](https://github.com/dandavison/delta/releases/download/0.26.1/delta-0.26.1-x86_64-pc-windows-msvc.zip)
 |
 [All](https://github.com/dandavison/delta/releases)
 
@@ -55,6 +55,18 @@ Note that the package is often called `git-delta`, but the executable installed 
   <tr>
     <td><a href="https://software.opensuse.org/package/git-delta">openSUSE</a></td>
     <td><code>zypper install git-delta</code></td>
+  </tr>
+  <tr>
+    <td><a href="https://pypi.org/project/git-delta/">PyPI</a></td>
+    <td>
+      <code>uv tool install git-delta</code>
+      <br>
+      <code>pipx install git-delta</code>
+      <br>
+      <code>pip install git-delta</code>
+      <br>
+      Or run without installing: <code>uvx --from git-delta delta</code>
+    </td>
   </tr>
   <tr>
     <td><a href="https://github.com/void-linux/void-packages/tree/master/srcpkgs/delta">Void Linux</a></td>

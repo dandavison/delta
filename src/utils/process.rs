@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::atomic::AtomicUsize;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, Once};
 
 use lazy_static::lazy_static;
 use sysinfo::{Pid, PidExt, Process, ProcessExt, ProcessRefreshKind, SystemExt};
@@ -72,37 +72,59 @@ lazy_static! {
 
 // delta was called by this process (or called by something which called delta and it),
 // try looking up this information in the process tree.
+// Only the first call starts it.
 pub fn start_determining_calling_process_in_thread() {
+    static STARTED: Once = Once::new();
     // The handle is neither kept nor returned nor joined but dropped, so the main
     // thread can exit early if it does not need to know its parent process.
-    std::thread::Builder::new()
-        .name("find_calling_process".into())
-        .spawn(move || {
-            let calling_process = determine_calling_process();
+    STARTED.call_once(|| {
+        std::thread::Builder::new()
+            .name("find_calling_process".into())
+            .spawn(move || {
+                let calling_process = determine_calling_process();
 
-            let (caller_mutex, determine_done) = &**CALLER;
+                let (caller_mutex, determine_done) = &**CALLER;
 
-            let mut caller = caller_mutex.lock().unwrap();
+                let mut caller = caller_mutex.lock().unwrap();
 
-            if CALLER_INFO_SOURCE.load(DELTA_ATOMIC_ORDERING) <= CALLER_GUESSED {
-                *caller = calling_process;
-            }
+                if CALLER_INFO_SOURCE.load(DELTA_ATOMIC_ORDERING) <= CALLER_GUESSED {
+                    *caller = calling_process;
+                }
 
-            determine_done.notify_all();
-        })
-        .unwrap();
+                determine_done.notify_all();
+            })
+            .unwrap();
+    });
 }
 
 // delta starts the process, so it is known.
 pub fn set_calling_process(args: &[String]) {
     if let ProcessArgs::Args(result) = describe_calling_process(args) {
-        let (caller_mutex, determine_done) = &**CALLER;
-
-        let mut caller = caller_mutex.lock().unwrap();
-        *caller = result;
-        CALLER_INFO_SOURCE.store(CALLER_KNOWN, DELTA_ATOMIC_ORDERING);
-        determine_done.notify_all();
+        set_known_calling_process(result);
     }
+}
+
+// delta's input is the output of `args`, as a program running delta on output it already has
+// says (`--input-from`), so no process is looked for. `args` are read as when delta finds them
+// running, except that a command delta does not know, other than a git subcommand, is taken for a
+// grep, where finding it running delta would look on for another process: delta tui gives such a
+// command only for rows it has found to be grep output.
+pub fn set_calling_process_from_command_line(args: &[String]) {
+    let caller = match describe_calling_process(args) {
+        ProcessArgs::Args(caller) => caller,
+        ProcessArgs::ArgError => CallingProcess::None,
+        ProcessArgs::OtherProcess => {
+            CallingProcess::OtherGrep(parse_command_line(args.iter().skip(1).map(String::as_str)))
+        }
+    };
+    set_known_calling_process(caller);
+}
+
+fn set_known_calling_process(caller: CallingProcess) {
+    let (caller_mutex, determine_done) = &**CALLER;
+    *caller_mutex.lock().unwrap() = caller;
+    CALLER_INFO_SOURCE.store(CALLER_KNOWN, DELTA_ATOMIC_ORDERING);
+    determine_done.notify_all();
 }
 
 #[cfg(not(test))]

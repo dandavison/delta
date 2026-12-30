@@ -9,8 +9,9 @@ use crate::ansi::measure_text_width;
 use crate::color;
 use crate::config;
 use crate::config::delta_unreachable;
-use crate::delta::{self, State, StateMachine};
+use crate::delta::{State, StateMachine};
 use crate::fatal;
+use crate::features::hyperlinks;
 use crate::format::{self, FormatStringSimple, Placeholder};
 use crate::format::{make_placeholder_regex, parse_line_number_format};
 use crate::paint::{self, BgShouldFill, StyleSectionSpecifier};
@@ -155,9 +156,9 @@ impl StateMachine<'_> {
                 // from previous key.
                 self.get_next_color(Some(previous_key_color))
             }
-            (None, None, false) => {
-                // The key has no color, and there is no previous key:
-                // Just assign the next color. is_repeat is necessarily false.
+            (None, None, _) => {
+                // The key has no color, and either there is no previous key or
+                // the previous line used a color from git rather than the palette.
                 self.get_next_color(None)
             }
             (Some(key_color), Some(previous_key_color), false) => {
@@ -169,9 +170,13 @@ impl StateMachine<'_> {
                     self.get_next_color(Some(key_color))
                 }
             }
-            (None, _, true) => delta_unreachable("is_repeat cannot be true when key has no color."),
-            (Some(_), None, _) => {
-                delta_unreachable("There must be a previous key if the key has a color.")
+            (Some(key_color), None, false) => {
+                // The previous line used a color from git rather than the palette,
+                // so reuse this key's palette color.
+                key_color.to_owned()
+            }
+            (None, Some(_), true) | (Some(_), None, true) => {
+                delta_unreachable("is_repeat requires this_key and previous_key to match.")
             }
         }
     }
@@ -213,16 +218,18 @@ lazy_static! {
         r"(?x)
 ^
 (
-    \^?[?*]?[0-9a-f]{4,64} # commit hash, optionally prefixed by markers: ^ boundary commit,
+    \^?[?*]?[0-9a-f]{4,64} # commit hash (in full: 40 digits, or 64 in a SHA-256 repository),
+                           # optionally prefixed by markers: ^ boundary commit,
                            # ? ignored line (blame.markIgnoredLines),
                            # * unblamable line (blame.markUnblamableLines)
     |
     [?*]?\ +               # boundary commit hash blanked by `git blame -b`, optionally with a marker
 )
-(?:\ +([^(]*?[^(\ ]))??       # optional file name (present if file has been renamed)
-((?:\ +[0-9]+)?\ *)          # padding of the file name, after the original line number if `git blame -n`
+(?:\ +([^\ ](?:.*?[^\ ])??))??  # optional file name (lazy so the first ' (' opens the author)
+((?:\ +[0-9]+)?\ *)             # padding of the file name, after the original line number if `git blame -n`
 [\ ]
-\(                 # open ( which the previous file name may not contain in case a name does (which is more likely)
+\(                 # open ( is the first one after a space, so a path that starts with ( or contains ` (`
+                   # is not supported: author names may contain ` (` too (which is more likely)
 (
     [^\ ](?:.*?[^\ ])??  # author name (lazy, since some timestamp formats contain spaces)
 )
@@ -317,7 +324,10 @@ pub fn format_blame_metadata(
             }
             Some(Placeholder::Str("author")) => Some(Cow::from(blame.author)),
             Some(Placeholder::Str("initials")) => Some(Cow::from(initials(blame.author))),
-            Some(Placeholder::Str("commit")) => Some(delta::format_raw_line(blame.commit, config)),
+            Some(Placeholder::Str("commit")) if config.hyperlinks => Some(
+                hyperlinks::format_commit_hash_with_osc8_hyperlink(blame.commit, config),
+            ),
+            Some(Placeholder::Str("commit")) => Some(Cow::from(blame.commit)),
             Some(Placeholder::Str("file")) => Some(Cow::from(blame.file.unwrap_or(""))),
             None => None,
             _ => unreachable!("Unexpected `git blame` input"),
@@ -453,6 +463,25 @@ mod tests {
     }
 
     #[test]
+    fn test_blame_line_with_full_length_hash() {
+        // `git blame -l` prints full hashes, less one digit for a boundary commit.
+        for hash in [
+            "ea82f2d0b1c3a4e5f60718293a4b5c6d7e8f9012",
+            "f9ad8b4278dec2a3aad30f04756fd5417760b79885351564a87ba62768c29477",
+            "^f9ad8b4278dec2a3aad30f04756fd5417760b79885351564a87ba62768c2947",
+        ] {
+            for file in ["", " src/old name.rs"] {
+                let line = format!("{hash}{file} (Dan Davison 2021-08-22 18:20:19 -0700 120) code");
+                let blame = parse_git_blame_line(&line, "%Y-%m-%d %H:%M:%S %z").unwrap();
+                assert_eq!(blame.commit, hash);
+                assert_eq!(blame.author, "Dan Davison");
+                assert_eq!(blame.line_number, 120);
+                assert_eq!(blame.code, " code");
+            }
+        }
+    }
+
+    #[test]
     fn test_blame_line_with_blank_boundary_commit() {
         // `git blame -b` (blame.blankBoundary) replaces the hash of a boundary commit with spaces.
         for line in &[
@@ -491,6 +520,62 @@ mod tests {
             "61f180c8 (Kangwook Lee (이강욱) 2021-06-09 23:33:59 +0900 130)     let mut output_type =";
         let caps = BLAME_LINE_REGEX.captures(line).unwrap();
         assert_eq!(caps.get(4).unwrap().as_str(), "Kangwook Lee (이강욱)");
+    }
+
+    #[test]
+    fn test_blame_line_with_parens_in_filename() {
+        for (line, commit, author, line_number, code) in [
+            (
+                "^df7ab82 src/(auth)/page.tsx (Alice Smith           2020-01-02 03:04:05 +0000 1) export default function Page() {",
+                "^df7ab82",
+                "Alice Smith",
+                1,
+                " export default function Page() {",
+            ),
+            (
+                "^df7ab82 src/(auth)/page.tsx    (Alice Smith 2020-01-02 03:04:05 +0000 12) code",
+                "^df7ab82",
+                "Alice Smith",
+                12,
+                " code",
+            ),
+            (
+                "61f180c8 src/(auth)/page.tsx (Kangwook Lee (이강욱) 2021-06-09 23:33:59 +0900 130) code",
+                "61f180c8",
+                "Kangwook Lee (이강욱)",
+                130,
+                " code",
+            ),
+            (
+                "         src/(auth)/page.tsx (Bob (Jr) 2026-12-19 18:18:42 +0000 1) a",
+                "",
+                "Bob (Jr)",
+                1,
+                " a",
+            ),
+            (
+                "         (Kangwook Lee (이강욱) 2021-06-09 23:33:59 +0900 130) code",
+                "",
+                "Kangwook Lee (이강욱)",
+                130,
+                " code",
+            ),
+            (
+                "^df7ab82 src/(auth)/my file.tsx (Alice Smith 2020-01-02 03:04:05 +0000 3) code",
+                "^df7ab82",
+                "Alice Smith",
+                3,
+                " code",
+            ),
+        ] {
+            let blame = parse_git_blame_line(line, "%Y-%m-%d %H:%M:%S %z").unwrap_or_else(|| {
+                panic!("failed to parse blame line: {:?}", line);
+            });
+            assert_eq!(blame.commit, commit);
+            assert_eq!(blame.author, author);
+            assert_eq!(blame.line_number, line_number);
+            assert_eq!(blame.code, code);
+        }
     }
 
     #[test]
@@ -840,6 +925,12 @@ mod tests {
                 "c5225204",
                 None,
             ),
+            // the first ` (` opens the author
+            (
+                "^df7ab82 src/(auth)/page.tsx    (Bob (Jr) 2026-12-25 22:07:30 +0000 12) x",
+                "^df7ab82",
+                Some("src/(auth)/page.tsx"),
+            ),
             // git blame -l, in a SHA-256 repository
             (
                 &format!("{sha256} (A 2026-12-25 22:07:30 +0000  8) x"),
@@ -983,6 +1074,56 @@ a9e5fed8 main.rs (A 2026-12-25 22:08:07 +0000 4) y"
     }
 
     #[test]
+    fn test_color_assignment_with_git_colored_lines() {
+        let mut writer = Cursor::new(vec![]);
+        let config = integration_test_utils::make_config_from_args(&[
+            "--blame-format",
+            "{author} {commit}",
+            "--blame-palette",
+            "1 2",
+        ]);
+        let mut machine = StateMachine::new(&mut writer, &config);
+
+        let a = "aaaaaaa (Dan Davison 2021-08-22 18:20:19 -0700 1) A";
+        let b = "bbbbbbb (Dan Davison 2021-08-22 18:20:19 -0700 2) B";
+        let c = "ccccccc (Dan Davison 2021-08-22 18:20:19 -0700 3) C";
+
+        // Uncolored line followed by a git-colored line, then the first key again
+        // (e.g. blame.coloring=highlightRecent with normal/default for older commits).
+        machine.line = a.into();
+        machine.raw_line = a.into();
+        machine.handle_blame_line().unwrap();
+
+        machine.line = b.into();
+        machine.raw_line = format!("\x1b[33m{b}\x1b[m");
+        machine.handle_blame_line().unwrap();
+
+        machine.line = a.into();
+        machine.raw_line = a.into();
+        machine.handle_blame_line().unwrap();
+        assert_eq!(
+            hashmap_items(&machine.blame_key_colors),
+            &[("Dan Davison     aaaaaaa        ", "1")]
+        );
+
+        // Git-colored line followed by an uncolored repeat of the same key.
+        machine.line = c.into();
+        machine.raw_line = format!("\x1b[33m{c}\x1b[m");
+        machine.handle_blame_line().unwrap();
+
+        machine.line = c.into();
+        machine.raw_line = c.into();
+        machine.handle_blame_line().unwrap();
+        assert_eq!(
+            hashmap_items(&machine.blame_key_colors),
+            &[
+                ("Dan Davison     aaaaaaa        ", "1"),
+                ("Dan Davison     ccccccc        ", "2"),
+            ]
+        );
+    }
+
+    #[test]
     fn test_format_blame_line_number_every_n() {
         let format = parse_blame_line_numbers("│{n:^4_every-5}│");
         for (line_number, is_repeat, expected) in [
@@ -1041,7 +1182,7 @@ a9e5fed8 main.rs (A 2026-12-25 22:08:07 +0000 4) y"
         let lines: Vec<&str> = output.lines().collect();
         assert_eq!(lines.len(), expected.len());
         for (line, needle) in lines.iter().zip(expected) {
-            assert!(line.contains(needle), "expected {needle:?} in {line:?}");
+            assert!(line.contains(needle), "expected {:?} in {:?}", needle, line);
         }
     }
 

@@ -214,11 +214,18 @@ impl GitConfig {
             .find_remote("origin")
             .ok()?
             .url()
+            .ok()
             .and_then(|url| GitRemoteRepo::from_str(url).ok())
     }
 
     pub fn get_remote_url(&self) -> &Option<GitRemoteRepo> {
         self.remote_url.get_or_init(|| self.get_remote_url_impl())
+    }
+
+    pub fn is_sha256_repo(&self) -> bool {
+        self.repo
+            .as_ref()
+            .is_some_and(|repo| repo.object_format() == git2::ObjectFormat::Sha256)
     }
 
     pub fn has_feature(&self, feature: &str) -> bool {
@@ -247,7 +254,7 @@ impl GitConfig {
         while let Some(entry) = entries.next() {
             let entry = entry.unwrap();
             let name = entry.name().unwrap();
-            f(name, entry.value());
+            f(name, entry.value().ok());
         }
     }
 }
@@ -340,7 +347,7 @@ impl GitConfigGet for cli::SideBySide {
         }
         let entry = git_config.config.get_entry(key).ok()?;
         if entry.has_value() {
-            entry.value()?.parse().ok()
+            entry.value().ok()?.parse().ok()
         } else {
             Some(Self::On(cli::SideBySideScope::All))
         }
