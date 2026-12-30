@@ -56,6 +56,100 @@ mod tests {
         println!("{}", t.output);
     }
 
+    const MOVED_REGEX_ESCAPE_DIFF: &str = r#"diff --git a/fish/functions/__abbr_git.fish b/fish/functions/__abbr_git.fish
+index be08aa9..094a60b 100644
+--- a/fish/functions/__abbr_git.fish
++++ b/fish/functions/__abbr_git.fish
+@@ -7 +7 @@ function __abbr_git
+-    if not string match --regex --quiet '^\w[\-\w]*$' -- $short
++    if not string match --regex --quiet '^\w[\w\-]*$' -- $short
+"#;
+
+    const ESCAPE_EMPHASIS_ARGS: &[&str] = &[
+        "--syntax-theme=none",
+        "--width=variable",
+        "--minus-style=normal red",
+        "--minus-emph-style=normal magenta",
+        "--plus-style=normal green",
+        "--plus-emph-style=normal cyan",
+    ];
+
+    fn emphasized_text<'a>(output: &'a str, needle: &str, background: &str) -> Vec<&'a str> {
+        let line = output
+            .lines()
+            .find(|line| strip_ansi_codes(line).contains(needle))
+            .unwrap();
+        let expected_style = style::Style::from_git_str(background).ansi_term_style;
+        ansi::parse_style_sections(line)
+            .into_iter()
+            .filter_map(|(style, text)| {
+                style::ansi_term_style_equality(style, expected_style).then_some(text)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn test_moved_regex_escape_uses_the_same_emphasis_on_both_lines() {
+        let output = DeltaTest::with_args(ESCAPE_EMPHASIS_ARGS)
+            .with_input(MOVED_REGEX_ESCAPE_DIFF)
+            .raw_output;
+        for (regex, style) in [
+            (r"^\w[\-\w]*$", "normal magenta"),
+            (r"^\w[\w\-]*$", "normal cyan"),
+        ] {
+            assert_eq!(
+                emphasized_text(&output, regex, style),
+                [r"\-"],
+                "regex: {regex}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_windows_path_dot_deletion_emphasizes_only_the_dot() {
+        let input = r"diff --git a/paths.txt b/paths.txt
+--- a/paths.txt
++++ b/paths.txt
+@@ -1 +1 @@
+-C:\.git\hooks
++C:\git\hooks
+";
+        let output = DeltaTest::with_args(ESCAPE_EMPHASIS_ARGS)
+            .with_input(input)
+            .raw_output;
+        for (path, background, expected) in [
+            (r"C:\.git\hooks", "normal magenta", &["."][..]),
+            (r"C:\git\hooks", "normal cyan", &[][..]),
+        ] {
+            assert_eq!(
+                emphasized_text(&output, path, background),
+                expected,
+                "path: {path}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_windows_path_side_by_side_pairs_with_the_first_added_line() {
+        let input = r"diff --git a/paths.txt b/paths.txt
+--- a/paths.txt
++++ b/paths.txt
+@@ -1 +1,2 @@
+-\.
++\
++\.\tmp
+";
+        let test = DeltaTest::with_args(&["--side-by-side", "--width=72", "--syntax-theme=none"])
+            .with_input(input);
+        let paired_row = test
+            .output
+            .lines()
+            .find(|line| line.contains(r"\."))
+            .unwrap();
+        let columns: Vec<_> = paired_row.split('│').map(str::trim).collect();
+        assert_eq!(columns, ["", "1", r"\.", "1", "\\"], "{paired_row}");
+    }
+
     #[test]
     fn test_recognized_file_type() {
         // In addition to the background color, the code has language syntax highlighting.

@@ -200,19 +200,28 @@ where
                 minus_tok.ids[0],
                 align::MAX_TABLE_CELLS,
             );
-            let (annotated_minus_line, annotated_plus_line, distance) = annotate(
-                coalesced_ops,
-                &minus_tok.tokens,
-                &plus_tok.tokens,
-                noop_deletions[minus_index],
-                deletion,
-                noop_insertions[plus_index],
-                insertion,
-                minus_line,
-                plus_line,
-            );
+            let annotate_pair = |ops: &[(align::Operation, usize)]| {
+                annotate(
+                    ops,
+                    &minus_tok.tokens,
+                    &plus_tok.tokens,
+                    noop_deletions[minus_index],
+                    deletion,
+                    noop_insertions[plus_index],
+                    insertion,
+                    minus_line,
+                    plus_line,
+                )
+            };
+            let (mut annotated_minus_line, mut annotated_plus_line, distance) =
+                annotate_pair(coalesced_ops);
             if distance <= threshold {
-                // minus_line and plus_line are inferred to be a homologous pair.
+                // Normalize the emphasis only; line pairing uses the original distance.
+                if let Some(ops) =
+                    align_moved_span_starts(coalesced_ops, &minus_tok.tokens, &plus_tok.tokens)
+                {
+                    (annotated_minus_line, annotated_plus_line, _) = annotate_pair(&ops);
+                }
 
                 // Emit as unpaired the plus lines already considered and rejected
                 for plus_line in &plus_lines[plus_index..(plus_index + considered)] {
@@ -250,6 +259,58 @@ where
     }
 
     (annotated_minus_lines, annotated_plus_lines, line_alignment)
+}
+
+/// Slide a moved span's first edit left by one token when this makes both
+/// edits show the same text, e.g. `bar.` and `.bar` become `.bar` on both sides.
+fn align_moved_span_starts(
+    ops: &[(align::Operation, usize)],
+    minus: &[&str],
+    plus: &[&str],
+) -> Option<Vec<(align::Operation, usize)>> {
+    use align::Operation::{Deletion, Insertion, NoOp};
+
+    let mut updated = None;
+    let (mut x, mut y) = (0, 0);
+    let mut next_window = 0;
+    for (i, &(op, n)) in ops.iter().enumerate() {
+        if op != Insertion {
+            x += n;
+        }
+        if op != Deletion {
+            y += n;
+        }
+        if i < next_window || op != NoOp {
+            continue;
+        }
+        let [(first, len), (NoOp, middle), (last, end_len), ..] = &ops[i + 1..] else {
+            continue;
+        };
+        if len != end_len || *len < 2 || (n == 1 && i > 0 && ops[i - 1].0 == *first) {
+            continue;
+        }
+        let (source, start, target) = match (first, last) {
+            (Deletion, Insertion) => (minus, x, &plus[y + middle..y + middle + len]),
+            (Insertion, Deletion) => (plus, y, &minus[x + middle..x + middle + len]),
+            _ => continue,
+        };
+        let delimiter = source[start - 1];
+        if !delimiter.trim().is_empty()
+            && delimiter == source[start + len - 1]
+            && &source[start..start + len] != target
+            && &source[start - 1..start + len - 1] == target
+        {
+            let updated = updated.get_or_insert_with(|| ops.to_vec());
+            updated[i].1 -= 1;
+            updated[i + 2].1 += 1;
+            // The window still consumes the same tokens on both sides.
+            next_window = i + 4;
+        }
+    }
+    updated.map(|mut ops| {
+        ops.retain(|&(_, n)| n != 0);
+        ops
+    })
 }
 
 // Return `None` if there is no trailing whitespace.
@@ -1277,6 +1338,98 @@ mod tests {
         assert!(exceeds_distance_lower_bound(&a, &b, &token_widths, 0.6));
         assert!(!exceeds_distance_lower_bound(&a, &b, &token_widths, 1.0));
         assert!(!exceeds_distance_lower_bound(&a, &c, &token_widths, 0.1));
+    }
+
+    #[test]
+    fn test_infer_edits_moved_escape_in_regex_class() {
+        assert_paired_edits(
+            vec![r"    if not string match --regex --quiet '^\w[\-\w]*$' -- $short"],
+            vec![r"    if not string match --regex --quiet '^\w[\w\-]*$' -- $short"],
+            (
+                vec![vec![
+                    (MinusNoop, r"    if not string match --regex --quiet '^\w["),
+                    (Deletion, r"\-"),
+                    (MinusNoop, r"\w"),
+                    (MinusNoop, r"]*$' -- $short"),
+                ]],
+                vec![vec![
+                    (PlusNoop, r"    if not string match --regex --quiet '^\w["),
+                    (PlusNoop, r"\w"),
+                    (Insertion, r"\-"),
+                    (PlusNoop, r"]*$' -- $short"),
+                ]],
+            ),
+        );
+    }
+
+    #[test]
+    fn test_infer_edits_moved_escape_reversed() {
+        assert_paired_edits(
+            vec![r"    if not string match --regex --quiet '^\w[\w\-]*$' -- $short"],
+            vec![r"    if not string match --regex --quiet '^\w[\-\w]*$' -- $short"],
+            (
+                vec![vec![
+                    (MinusNoop, r"    if not string match --regex --quiet '^\w["),
+                    (Deletion, r"\w"),
+                    (MinusNoop, r"\-"),
+                    (MinusNoop, r"]*$' -- $short"),
+                ]],
+                vec![vec![
+                    (PlusNoop, r"    if not string match --regex --quiet '^\w["),
+                    (PlusNoop, r"\-"),
+                    (Insertion, r"\w"),
+                    (PlusNoop, r"]*$' -- $short"),
+                ]],
+            ),
+        );
+    }
+
+    #[test]
+    fn test_infer_edits_two_moved_escapes_on_same_line() {
+        assert_paired_edits(
+            vec![r"[\-\w][\+\d]"],
+            vec![r"[\w\-][\d\+]"],
+            (
+                vec![vec![
+                    (MinusNoop, "["),
+                    (Deletion, r"\-"),
+                    (MinusNoop, r"\w"),
+                    (MinusNoop, "]["),
+                    (Deletion, r"\+"),
+                    (MinusNoop, r"\d"),
+                    (MinusNoop, "]"),
+                ]],
+                vec![vec![
+                    (PlusNoop, "["),
+                    (PlusNoop, r"\w"),
+                    (Insertion, r"\-"),
+                    (PlusNoop, "]["),
+                    (PlusNoop, r"\d"),
+                    (Insertion, r"\+"),
+                    (PlusNoop, "]"),
+                ]],
+            ),
+        );
+    }
+
+    #[test]
+    fn test_infer_edits_moved_delimited_item() {
+        assert_paired_edits(
+            vec!["foo.bar.baz"],
+            vec!["foo.baz.bar"],
+            (
+                vec![vec![
+                    (MinusNoop, "foo"),
+                    (Deletion, ".bar"),
+                    (MinusNoop, ".baz"),
+                ]],
+                vec![vec![
+                    (PlusNoop, "foo"),
+                    (PlusNoop, ".baz"),
+                    (Insertion, ".bar"),
+                ]],
+            ),
+        );
     }
 
     #[test]
