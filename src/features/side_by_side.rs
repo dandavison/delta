@@ -390,7 +390,6 @@ fn paint_right_panel_plus_line<'a>(
 
 #[allow(clippy::too_many_arguments)]
 fn get_right_fill_style_for_panel(
-    line_is_empty: bool,
     line_index: Option<usize>,
     diff_style_sections: &[LineSections<'_, Style>],
     lines_have_homolog: Option<&[bool]>,
@@ -406,10 +405,9 @@ fn get_right_fill_style_for_panel(
         None
     };
 
-    match (line_is_empty, line_index) {
-        (true, _) => (none_or_override, config.null_style),
-        (false, None) => (none_or_override, config.null_style),
-        (false, Some(index)) => {
+    match line_index {
+        None => (none_or_override, config.null_style),
+        Some(index) => {
             let (bg_fill_mode, fill_style) =
                 Painter::get_should_right_fill_background_color_and_fill_style(
                     &diff_style_sections[index],
@@ -520,10 +518,25 @@ fn pad_panel_line_to_width(
     background_color_extends_to_terminal_width: BgShouldFill,
     config: &Config,
 ) {
+    let (bg_fill_mode, fill_style) = get_right_fill_style_for_panel(
+        line_index,
+        diff_style_sections,
+        lines_have_homolog,
+        state,
+        panel_side,
+        background_color_extends_to_terminal_width,
+        config,
+    );
+
     // Emit empty line marker if the panel line is empty but not empty-by-construction. IOW if the
     // other panel contains a real line, and we are currently emitting an empty counterpart panel
-    // to form the other half of the line, then don't emit the empty line marker.
-    if panel_line_is_empty && line_index.is_some() {
+    // to form the other half of the line, then don't emit the empty line marker. Nor if the line
+    // has a background color.
+    if panel_line_is_empty
+        && line_index.is_some()
+        && config.get_style(state).get_background_color().is_none()
+        && fill_style.get_background_color().is_none()
+    {
         match state {
             State::HunkMinus(_, _) => Painter::mark_empty_line(
                 &config.minus_empty_line_marker_style,
@@ -547,17 +560,6 @@ fn pad_panel_line_to_width(
         *panel_line =
             ansi::truncate_str(panel_line, panel_width, &config.truncation_symbol).to_string();
     }
-
-    let (bg_fill_mode, fill_style) = get_right_fill_style_for_panel(
-        panel_line_is_empty,
-        line_index,
-        diff_style_sections,
-        lines_have_homolog,
-        state,
-        panel_side,
-        background_color_extends_to_terminal_width,
-        config,
-    );
 
     match bg_fill_mode {
         Some(BgFillMethod::TryAnsiSequence) => {

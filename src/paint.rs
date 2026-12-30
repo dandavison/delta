@@ -506,7 +506,10 @@ impl<'p> Painter<'p> {
                         .to_string(),
                 );
             } else if line_is_empty {
-                if let Some(empty_line_style) = empty_line_style {
+                // The marker is not used if the minus or plus style has a background color.
+                if let Some(empty_line_style) = empty_line_style
+                    .filter(|_| config.get_style(state).get_background_color().is_none())
+                {
                     Painter::mark_empty_line(
                         &empty_line_style,
                         &mut line,
@@ -688,6 +691,11 @@ impl<'p> Painter<'p> {
             config.null_syntect_style,
         );
 
+        // The text of an empty line is the newline added by `prepare()`, which
+        // `superimpose_style_sections` has removed again. A line with a +/- prefix is not empty.
+        let is_empty =
+            painted_prefix.is_none() && superimposed.iter().all(|(_, text)| text.is_empty());
+
         let mut handled_prefix = false;
         for (section_style, text) in &superimposed {
             // If requested re-insert the +/- prefix with proper styling.
@@ -703,8 +711,6 @@ impl<'p> Painter<'p> {
             handled_prefix = true;
         }
 
-        // Only if syntax is empty (implies diff empty) can a line actually be empty.
-        let is_empty = syntax_sections.is_empty();
         (ansi_term::ANSIStrings(&ansi_strings).to_string(), is_empty)
     }
 
