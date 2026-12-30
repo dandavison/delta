@@ -48,13 +48,6 @@ pub fn main(args: impl IntoIterator<Item = OsString>) -> i32 {
     }
 }
 
-/// Whether this delta-tui has `--agent-instructions`.
-pub fn has_agent_instructions() -> bool {
-    Args::command()
-        .get_arguments()
-        .any(|arg| arg.get_long() == Some("agent-instructions"))
-}
-
 fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Args, clap::Error> {
     ::delta_tui::cli::try_parse_with(
         Args::command()
