@@ -9,7 +9,7 @@ use regex::Regex;
 use syntect::highlighting::{
     HighlightIterator, HighlightState, Highlighter, Style as SyntectStyle, Theme,
 };
-use syntect::parsing::{ParseState, ScopeStack, SyntaxReference, SyntaxSet};
+use syntect::parsing::{ParseState, Scope, ScopeStack, SyntaxReference, SyntaxSet};
 
 /// Wrapper around `syntect`'s highlighter that constructs the compiled
 /// `Highlighter` (and sorted theme scope rules) once and reuses it across
@@ -18,6 +18,11 @@ pub struct ReusableHighlightLines<'a> {
     highlighter: Highlighter<'a>,
     parse_state: ParseState,
     highlight_state: HighlightState,
+    // The state at the start of a PHP file, which is HTML. Some only while the lines are taken to be
+    // PHP code although no `<?php` tag was seen: see `assume_php_code`.
+    html_state: Option<(ParseState, HighlightState)>,
+    // Whether no line was highlighted since `assume_php_code`.
+    is_first_php_line: bool,
 }
 
 impl<'a> ReusableHighlightLines<'a> {
@@ -28,12 +33,62 @@ impl<'a> ReusableHighlightLines<'a> {
             highlighter,
             parse_state: ParseState::new(syntax),
             highlight_state,
+            html_state: None,
+            is_first_php_line: false,
         }
     }
 
     pub fn reset(&mut self, syntax: &SyntaxReference) {
         self.parse_state = ParseState::new(syntax);
         self.highlight_state = HighlightState::new(&self.highlighter, ScopeStack::new());
+        self.html_state = None;
+        self.is_first_php_line = false;
+    }
+
+    /// Highlight the next lines of a PHP file as PHP code, as if they followed a `<?php` tag.
+    ///
+    /// A PHP file starts in HTML and contains PHP code only after such a tag. The tag is usually the
+    /// first line of the file, so lines from the middle of the file, such as a hunk, rarely include it.
+    pub fn assume_php_code(&mut self, syntax_set: &SyntaxSet) {
+        let html_state = (self.parse_state.clone(), self.highlight_state.clone());
+        if self.highlight_line("<?php\n", syntax_set).is_ok() {
+            self.html_state = Some(html_state);
+            self.is_first_php_line = true;
+        }
+    }
+
+    /// Correct what `assume_php_code` assumed, if `line` shows that it is something else.
+    fn check_php_code_assumption(
+        &mut self,
+        line: &str,
+        syntax_set: &SyntaxSet,
+    ) -> Result<(), syntect::Error> {
+        let is_first_line = std::mem::take(&mut self.is_first_php_line);
+        if self.html_state.is_none() || !self.is_in_php_code() {
+            return Ok(());
+        }
+        if TAG_REGEX.is_match(line) {
+            // PHP code does not start a line with a tag, so the lines were HTML after all.
+            if let Some((parse_state, highlight_state)) = self.html_state.take() {
+                self.parse_state = parse_state;
+                self.highlight_state = highlight_state;
+            }
+        } else if is_first_line && line.trim_start().starts_with('*') {
+            // The lines start inside a doc comment.
+            self.highlight_line("/**\n", syntax_set)?;
+        }
+        Ok(())
+    }
+
+    /// Whether the next line starts in PHP code, and not in e.g. a string or an HTML heredoc.
+    fn is_in_php_code(&self) -> bool {
+        self.highlight_state
+            .path
+            .as_slice()
+            .iter()
+            .rev()
+            .find(|scope| CONTENT_SCOPES.iter().any(|s| s.is_prefix_of(**scope)))
+            .is_some_and(|scope| PHP_CODE_SCOPE.is_prefix_of(*scope))
     }
 
     pub fn highlight_line<'b>(
@@ -41,6 +96,7 @@ impl<'a> ReusableHighlightLines<'a> {
         line: &'b str,
         syntax_set: &SyntaxSet,
     ) -> Result<Vec<(SyntectStyle, &'b str)>, syntect::Error> {
+        self.check_php_code_assumption(line, syntax_set)?;
         let ops = self.parse_state.parse_line(line, syntax_set)?;
         let iter = HighlightIterator::new(&mut self.highlight_state, &ops, line, &self.highlighter);
         Ok(iter.collect())
@@ -74,6 +130,8 @@ pub struct Painter<'p> {
     pub subhunk_line_endings: SubhunkLineEndings,
     pub writer: &'p mut dyn Write,
     pub syntax: &'p SyntaxReference,
+    // Whether `syntax` is PHP, and the file is likely to consist of PHP code.
+    is_php_code_file: bool,
     pub highlighter: Option<ReusableHighlightLines<'p>>,
     pub config: &'p config::Config,
     // Whether the lines being painted are laid out side-by-side. Starts out as
@@ -123,6 +181,13 @@ pub enum StyleSectionSpecifier<'l> {
 }
 
 lazy_static! {
+    static ref PHP_FILE_SCOPE: Scope = Scope::new("embedding.php").unwrap();
+    static ref PHP_CODE_SCOPE: Scope = Scope::new("source.php").unwrap();
+    // The innermost of these scopes tells what kind of content a line is in.
+    static ref CONTENT_SCOPES: [Scope; 4] =
+        ["source", "text", "string", "comment"].map(|s| Scope::new(s).unwrap());
+    // `<div>`, `</div>`, `<!-- -->`, `<?php`, `<?=`
+    static ref TAG_REGEX: Regex = Regex::new(r"^\s*<[A-Za-z/!?]").unwrap();
     // Fallback shebang rules not yet in bat's bundled syntaxes.bin (bat 0.26.1).
     static ref EXTRA_FIRST_LINE_SYNTAXES: Vec<(Regex, &'static str)> = vec![
         // `#!/usr/bin/env -S uv run --script` and `#!/path/to/uv run ...`
@@ -172,6 +237,7 @@ impl<'p> Painter<'p> {
             subhunk_line_endings: SubhunkLineEndings::default(),
             output_buffer: String::new(),
             syntax: default_syntax,
+            is_php_code_file: false,
             highlighter: None,
             writer,
             config,
@@ -195,6 +261,9 @@ impl<'p> Painter<'p> {
             first_line,
             &self.config.default_language,
         );
+        // Blade templates are HTML throughout, and have no `<?php` tag at the top.
+        self.is_php_code_file = self.syntax.scope == *PHP_FILE_SCOPE
+            && !filename.is_some_and(|f| f.ends_with(".blade.php"));
     }
 
     fn get_syntax<'a>(
@@ -256,6 +325,16 @@ impl<'p> Painter<'p> {
                 None => {
                     self.highlighter = Some(ReusableHighlightLines::new(self.syntax, syntax_theme));
                 }
+            }
+        }
+    }
+
+    /// Like `set_highlighter`, for lines that do not have to start at the top of the file.
+    pub fn set_highlighter_mid_file(&mut self) {
+        self.set_highlighter();
+        if let Some(ref mut highlighter) = self.highlighter {
+            if self.is_php_code_file {
+                highlighter.assume_php_code(&self.config.syntax_set);
             }
         }
     }
