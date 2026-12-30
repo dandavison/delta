@@ -44,7 +44,13 @@ lazy_static! {
 
 pub fn relativize_path_in_diff_stat_line(line: &str, config: &Config) -> Option<String> {
     let caps = DIFF_STAT_LINE_REGEX.captures(line)?;
-    let mut relative_path = caps.get(1).unwrap().as_str().to_string();
+    let path = caps.get(1).unwrap().as_str();
+    // In a rename, git can quote the two names separately.
+    let mut relative_path = if config.raw || config.color_only || path.contains("\" => \"") {
+        path.to_string()
+    } else {
+        super::diff_header::remove_surrounding_quotes(path).into_owned()
+    };
     utils::path::relativize_path_maybe(&mut relative_path, config);
     let relative_path = relative_path.as_str();
     let formatted_path = match (
@@ -83,6 +89,7 @@ mod tests {
             (" src/file.rs | 1 +", " file.rs | 1 +"),
             (" src/文.rs | 1 +", " 文.rs   | 1 +"),
             (" src/é.rs | 1 +", " é.rs    | 1 +"),
+            (r#" "src/\303\251.rs" | 1 +"#, " é.rs    | 1 +"),
             (" src/e\u{301}.rs | 1 +", " e\u{301}.rs    | 1 +"),
         ] {
             assert_eq!(
