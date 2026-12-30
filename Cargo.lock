@@ -1054,7 +1054,7 @@ dependencies = [
 
 [[package]]
 name = "git-delta"
-version = "0.26.2"
+version = "0.26.3"
 dependencies = [
  "ansi_colours",
  "ansi_term",
