@@ -2014,13 +2014,16 @@ src/align.rs:71: impl<'a> Alignment<'a> { │
     fn test_added_empty_line_marker_follows_line_number() {
         let plus_empty_line_marker_style = "bold yellow red ul";
         for arg in ["--line-numbers", "--side-by-side"] {
-            let line = _get_added_empty_line(&[
-                arg,
-                "--plus-style",
-                "green",
-                "--plus-empty-line-marker-style",
-                plus_empty_line_marker_style,
-            ]);
+            let line = _get_added_empty_line(
+                DIFF_WITH_ADDED_EMPTY_LINE,
+                &[
+                    arg,
+                    "--plus-style",
+                    "green",
+                    "--plus-empty-line-marker-style",
+                    plus_empty_line_marker_style,
+                ],
+            );
             let style =
                 style::Style::from_str(plus_empty_line_marker_style, None, None, true, None);
             assert!(line.ends_with(&style.paint(" ").to_string()), "{}", arg);
@@ -2029,34 +2032,65 @@ src/align.rs:71: impl<'a> Alignment<'a> { │
 
     #[test]
     fn test_added_empty_line_with_background_color_is_not_marked() {
+        let input = DIFF_WITH_ADDED_EMPTY_LINE;
         let plus_style = "normal green";
         let style = style::Style::from_str(plus_style, None, None, true, None);
 
-        let line = _get_added_empty_line(&["--side-by-side", "--plus-style", plus_style]);
+        let line = _get_added_empty_line(input, &["--side-by-side", "--plus-style", plus_style]);
         assert!(line.ends_with(&style.paint(ansi::ANSI_CSI_CLEAR_TO_EOL).to_string()));
+        assert!(strip_ansi_codes(&line).ends_with('│'));
 
-        let line = _get_added_empty_line(&["--width", "variable", "--plus-style", plus_style]);
+        let args = ["--width", "variable", "--plus-style", plus_style];
+        assert_eq!(_get_added_empty_line(input, &args), "");
+    }
+
+    #[test]
+    fn test_added_empty_line_with_non_emph_background_color_is_not_marked() {
+        let input = DIFF_WITH_ADDED_EMPTY_LINE.replace("@@ -0,0 +1 @@\n", "@@ -1 +1 @@\n-  \n");
+        let plus_non_emph_style = "normal green";
+        let style = style::Style::from_str(plus_non_emph_style, None, None, true, None);
+        let line = _get_added_empty_line(
+            &input,
+            &[
+                "--side-by-side",
+                "--plus-style",
+                "green",
+                "--plus-non-emph-style",
+                plus_non_emph_style,
+            ],
+        );
+        assert!(line.ends_with(&style.paint(ansi::ANSI_CSI_CLEAR_TO_EOL).to_string()));
+        assert!(strip_ansi_codes(&line).ends_with('│'));
+    }
+
+    #[test]
+    fn test_moved_empty_line_is_not_marked_if_plus_style_has_background_color() {
+        let input = DIFF_WITH_ADDED_EMPTY_LINE.replace("\n+\n", "\n\x1b[1;36m+\x1b[m\n");
+        let line = _get_added_empty_line(&input, &["--plus-style", "green red"]);
         assert_eq!(line, "");
+        let line = _get_added_empty_line(&input, &["--side-by-side", "--plus-style", "green red"]);
+        assert!(strip_ansi_codes(&line).ends_with('│'));
     }
 
     #[test]
     fn test_added_empty_line_with_plus_prefix_is_not_marked() {
         let style = style::Style::from_str("green", None, None, true, None);
-        let line = _get_added_empty_line(&["--keep-plus-minus-markers", "--plus-style", "green"]);
+        let args = ["--keep-plus-minus-markers", "--plus-style", "green"];
+        let line = _get_added_empty_line(DIFF_WITH_ADDED_EMPTY_LINE, &args);
         assert_eq!(line, style.paint("+").to_string());
 
-        let config = integration_test_utils::make_config_from_args(&["--plus-style", "green"]);
-        let output =
-            integration_test_utils::run_delta(COMBINED_DIFF_WITH_ADDED_EMPTY_LINE, &config);
-        assert_eq!(
-            output.lines().nth(8).unwrap(),
-            style.paint("++").to_string()
-        );
+        let args = [&args[..], &["--side-by-side"]].concat();
+        let line = _get_added_empty_line(DIFF_WITH_ADDED_EMPTY_LINE, &args);
+        assert!(line.ends_with(&style.paint("+").to_string()));
+
+        let args = ["--plus-style", "green"];
+        let line = _get_added_empty_line(COMBINED_DIFF_WITH_ADDED_EMPTY_LINE, &args);
+        assert_eq!(line, style.paint("++").to_string());
     }
 
-    fn _get_added_empty_line(args: &[&str]) -> String {
+    fn _get_added_empty_line(input: &str, args: &[&str]) -> String {
         let config = integration_test_utils::make_config_from_args(args);
-        let output = integration_test_utils::run_delta(DIFF_WITH_ADDED_EMPTY_LINE, &config);
+        let output = integration_test_utils::run_delta(input, &config);
         output.lines().nth(8).unwrap().to_string()
     }
 

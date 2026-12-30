@@ -518,6 +518,16 @@ fn pad_panel_line_to_width(
     background_color_extends_to_terminal_width: BgShouldFill,
     config: &Config,
 ) {
+    let (bg_fill_mode, fill_style) = get_right_fill_style_for_panel(
+        line_index,
+        diff_style_sections,
+        lines_have_homolog,
+        state,
+        panel_side,
+        background_color_extends_to_terminal_width,
+        config,
+    );
+
     // Emit empty line marker if the panel line is empty but not empty-by-construction. IOW if the
     // other panel contains a real line, and we are currently emitting an empty counterpart panel
     // to form the other half of the line, then don't emit the empty line marker. Nor if the line
@@ -525,6 +535,7 @@ fn pad_panel_line_to_width(
     if panel_line_is_empty
         && line_index.is_some()
         && config.get_style(state).get_background_color().is_none()
+        && fill_style.get_background_color().is_none()
     {
         match state {
             State::HunkMinus(_, _) => Painter::mark_empty_line(
@@ -549,16 +560,6 @@ fn pad_panel_line_to_width(
         *panel_line =
             ansi::truncate_str(panel_line, panel_width, &config.truncation_symbol).to_string();
     }
-
-    let (bg_fill_mode, fill_style) = get_right_fill_style_for_panel(
-        line_index,
-        diff_style_sections,
-        lines_have_homolog,
-        state,
-        panel_side,
-        background_color_extends_to_terminal_width,
-        config,
-    );
 
     match bg_fill_mode {
         Some(BgFillMethod::TryAnsiSequence) => {

@@ -475,17 +475,15 @@ impl<'p> Painter<'p> {
             .zip_eq(diff_style_sections)
             .zip_eq(lines_have_homolog)
         {
-            let prefix = emit_prefix
-                .then(|| painted_prefix(state.clone(), config))
-                .flatten();
-            let has_prefix = prefix.is_some();
             let (mut line, line_is_empty) = Painter::paint_line(
                 syntax_sections,
                 diff_sections,
                 state,
                 line_numbers_data,
                 None,
-                prefix,
+                emit_prefix
+                    .then(|| painted_prefix(state.clone(), config))
+                    .flatten(),
                 config,
             );
             let (bg_fill_mode, fill_style) =
@@ -507,12 +505,11 @@ impl<'p> Painter<'p> {
                         .paint(" ".repeat(config.available_terminal_width - text_width))
                         .to_string(),
                 );
-            } else if line_is_empty
-                && fill_style.get_background_color().is_none()
-                // The marker must neither erase nor follow a +/- prefix.
-                && !has_prefix
-            {
-                if let Some(empty_line_style) = empty_line_style {
+            } else if line_is_empty {
+                // The marker is not used if the minus or plus style has a background color.
+                if let Some(empty_line_style) = empty_line_style
+                    .filter(|_| config.get_style(state).get_background_color().is_none())
+                {
                     Painter::mark_empty_line(
                         &empty_line_style,
                         &mut line,
@@ -694,6 +691,11 @@ impl<'p> Painter<'p> {
             config.null_syntect_style,
         );
 
+        // The text of an empty line is the newline added by `prepare()`, which
+        // `superimpose_style_sections` has removed again. A line with a +/- prefix is not empty.
+        let is_empty =
+            painted_prefix.is_none() && superimposed.iter().all(|(_, text)| text.is_empty());
+
         let mut handled_prefix = false;
         for (section_style, text) in &superimposed {
             // If requested re-insert the +/- prefix with proper styling.
@@ -709,9 +711,6 @@ impl<'p> Painter<'p> {
             handled_prefix = true;
         }
 
-        // The text of an empty line is the newline added by `prepare()`, which
-        // `superimpose_style_sections` has removed again.
-        let is_empty = superimposed.iter().all(|(_, text)| text.is_empty());
         (ansi_term::ANSIStrings(&ansi_strings).to_string(), is_empty)
     }
 
