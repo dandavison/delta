@@ -336,8 +336,16 @@ pub fn format_blame_metadata(
     s
 }
 
+/// The placeholder git uses as the author of uncommitted lines.
+const NOT_COMMITTED_YET: &str = "Not Committed Yet";
+
 /// The first grapheme of each whitespace-separated word, e.g. "John Doe" -> "JD".
+/// Uncommitted lines ("Not Committed Yet") have no author, so display "--"
+/// instead of the misleading "NCY".
 fn initials(author: &str) -> String {
+    if author == NOT_COMMITTED_YET {
+        return "--".to_string();
+    }
     author
         .split_whitespace()
         .filter_map(|word| word.graphemes(true).next())
@@ -866,6 +874,9 @@ mod tests {
         );
         assert_eq!(format("{initials:<1}|", "dandavison"), "d|");
         assert_eq!(format("{initials:<2}|", "E\u{301}dith Piaf"), "E\u{301}P|");
+        // Uncommitted lines have no author: show "--", not "NCY".
+        assert_eq!(format("{initials:<3}|", "Not Committed Yet"), "-- |");
+        assert_eq!(format("{initials}|", "Not Committed Yet"), "--             |");
     }
 
     #[test]
