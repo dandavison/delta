@@ -165,6 +165,31 @@ where
         (0..plus_lines.len()).map(|_| None).collect();
     let mut workspace = align::AlignWorkspace::new();
 
+    // The distance between two lines, without keeping the annotations.
+    let mut distance_workspace = align::AlignWorkspace::new();
+    let mut line_distance = |minus_line: &str, plus_line: &str| {
+        let minus_tokens = tokenize(minus_line, tokenization_regex);
+        let plus_tokens = tokenize(plus_line, tokenization_regex);
+        let coalesced_ops = distance_workspace.coalesced_operations_bounded(
+            &minus_tokens,
+            &plus_tokens,
+            "",
+            align::MAX_TABLE_CELLS,
+        );
+        annotate(
+            coalesced_ops,
+            &minus_tokens,
+            &plus_tokens,
+            noop_deletions[0],
+            deletion,
+            noop_insertions[0],
+            insertion,
+            minus_line,
+            plus_line,
+        )
+        .2
+    };
+
     'minus_lines_loop: for (minus_index, minus_line) in minus_lines.iter().enumerate() {
         if plus_index >= plus_lines.len() {
             annotated_minus_lines.push(vec![(noop_deletions[minus_index], minus_line)]);
@@ -213,6 +238,28 @@ where
             );
             if distance <= threshold {
                 // minus_line and plus_line are inferred to be a homologous pair.
+
+                // The plus lines this minus line skipped are emitted as unpaired below,
+                // so a later minus line cannot pair with them. If the next minus line is
+                // a better match for one of them than this pair is, leave this minus line
+                // unpaired instead: the stronger pair is the one worth keeping.
+                if considered > 0 {
+                    if let Some(next_minus_line) = minus_lines.get(minus_index + 1) {
+                        let better_skipped = plus_lines[plus_index..(plus_index + considered)]
+                            .iter()
+                            .map(|skipped_line| line_distance(next_minus_line, skipped_line))
+                            .filter(|skipped_distance| *skipped_distance <= threshold)
+                            .fold(None, |best: Option<f64>, skipped_distance| {
+                                Some(best.map_or(skipped_distance, |b| b.min(skipped_distance)))
+                            });
+                        if matches!(better_skipped, Some(skipped) if skipped < distance) {
+                            annotated_minus_lines
+                                .push(vec![(noop_deletions[minus_index], minus_line)]);
+                            line_alignment.push((Some(minus_index), None));
+                            continue 'minus_lines_loop;
+                        }
+                    }
+                }
 
                 // Emit as unpaired the plus lines already considered and rejected
                 for plus_line in &plus_lines[plus_index..(plus_index + considered)] {
@@ -1053,6 +1100,49 @@ mod tests {
             ),
             1.0,
         );
+    }
+
+    // https://github.com/dandavison/delta/issues/2336: one deleted line matches a
+    // later added line, and the pair before them is nearly identical. Pairing the
+    // nearly identical lines keeps the word-level difference visible.
+    #[test]
+    fn test_infer_edits_prefers_the_nearly_identical_pair() {
+        let minus_lines = vec![
+            "    file, err := open(path)",
+            "// Lorem ipsum dolor sit amet, consectetur adipiscing elit. BEFORE",
+        ];
+        let plus_lines = vec![
+            "// Lorem ipsum dolor sit amet, consectetur adipiscing elit. AFTER",
+            "    st, err := stat(path)",
+        ];
+        let (annotated_minus_lines, annotated_plus_lines, line_alignment) = infer_edits(
+            minus_lines.clone(),
+            plus_lines.clone(),
+            minus_lines.iter().map(|_| MinusNoop).collect(),
+            Deletion,
+            plus_lines.iter().map(|_| PlusNoop).collect(),
+            Insertion,
+            &DEFAULT_TOKENIZATION_REGEXP,
+            0.6,
+            0.0,
+        );
+        assert_eq!(
+            line_alignment,
+            vec![(Some(0), None), (Some(1), Some(0)), (None, Some(1))]
+        );
+        // Only the paired comment lines carry within-line edits.
+        assert!(!annotated_minus_lines[0]
+            .iter()
+            .any(|(edit, _)| is_edit(edit)));
+        assert!(annotated_minus_lines[1]
+            .iter()
+            .any(|(edit, _)| is_edit(edit)));
+        assert!(annotated_plus_lines[0]
+            .iter()
+            .any(|(edit, _)| is_edit(edit)));
+        assert!(!annotated_plus_lines[1]
+            .iter()
+            .any(|(edit, _)| is_edit(edit)));
     }
 
     fn assert_edits(
