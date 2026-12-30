@@ -109,14 +109,11 @@ impl StateMachine<'_> {
                 // into this file's metadata (`diff_header_osc`) before the `+++`
                 // line sets the real one.
                 self.plus_file.clear();
-                self.painter
-                    .set_syntax(get_filename_from_marker_line(&self.line));
-            } else {
-                self.painter
-                    .set_syntax(get_filename_from_diff_header_line_file_path(
-                        &self.minus_file,
-                    ));
             }
+            self.painter
+                .set_syntax(get_filename_from_diff_header_line_file_path(
+                    &self.minus_file,
+                ));
         }
 
         self.painter.paint_buffered_minus_and_plus_lines();
@@ -410,16 +407,6 @@ pub fn continues_file_header(line: &str) -> bool {
     .any(|prefix| line.starts_with(prefix))
 }
 
-/// Given input like
-/// "--- a/zero/one.rs\t2019-11-20 06:16:08.000000000 +0100"
-/// Return "one.rs"
-fn get_filename_from_marker_line(line: &str) -> Option<&str> {
-    line.split('\t')
-        .next()
-        .and_then(|column| column.split(' ').nth(1))
-        .and_then(get_filename_from_diff_header_line_file_path)
-}
-
 fn get_filename_from_diff_header_line_file_path(path: &str) -> Option<&str> {
     Path::new(path).file_name().and_then(|filename| {
         if path != "/dev/null" {
@@ -648,16 +635,26 @@ pub fn get_file_change_description_from_file_paths(
 mod tests {
     use super::*;
     use crate::tests::integration_test_utils::{
-        make_config_from_args, run_delta_with_diff_line_metadata, DeltaTest,
+        make_config_from_args, run_delta, run_delta_with_diff_line_metadata, DeltaTest,
     };
     use insta::assert_snapshot;
 
     #[test]
-    fn test_get_filename_from_marker_line() {
-        assert_eq!(
-            get_filename_from_marker_line("--- src/one.rs	2019-11-20 06:47:56.000000000 +0100"),
-            Some("one.rs")
-        );
+    fn test_unified_diff_deleted_file_with_spaces_keeps_syntax() {
+        let config = make_config_from_args(&[
+            "--minus-style",
+            "syntax",
+            "--syntax-theme",
+            "Monokai Extended",
+        ]);
+        let deletion = |path: &str| {
+            let diff = format!(
+                "--- {path}\t2026-01-01\n+++ /dev/null\t2026-01-01\n@@ -1 +0,0 @@\n-fn main() {{}}\n"
+            );
+            run_delta(&diff, &config).lines().last().unwrap().to_owned()
+        };
+        assert_ne!(deletion("old.rs"), deletion("old.txt"));
+        assert_eq!(deletion("\"old name.rs\""), deletion("old.rs"));
     }
 
     #[test]
