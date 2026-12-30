@@ -128,6 +128,22 @@ Options:
 
           [default: raw]
 
+      --commit-meta-style <STYLE>
+          Style string for commit metadata fields such as Merge, Author,
+          Commit, and Date.
+
+          Only the field names are styled. The default, 'raw', preserves the
+          input. See STYLES section.
+
+          [default: raw]
+
+      --commit-message-style <STYLE>
+          Style string for the commit message in git log and git show output.
+
+          The default, 'raw', preserves the input. See STYLES section.
+
+          [default: raw]
+
       --compact-headers
           Skip the extra blank line before file and hunk headers.
 

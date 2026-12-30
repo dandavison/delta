@@ -152,6 +152,28 @@ pub struct Opt {
     /// output.
     pub commit_style: String,
 
+    #[arg(
+        long = "commit-meta-style",
+        default_value = "raw",
+        value_name = "STYLE"
+    )]
+    /// Style string for commit metadata fields such as Merge, Author, Commit, and Date.
+    ///
+    /// Only the field names are styled. The default, 'raw', preserves the input.
+    /// See STYLES section.
+    pub commit_meta_style: String,
+
+    #[arg(
+        long = "commit-message-style",
+        default_value = "raw",
+        value_name = "STYLE"
+    )]
+    /// Style string for the commit message in git log and git show output.
+    ///
+    /// The default, 'raw', preserves the input.
+    /// See STYLES section.
+    pub commit_message_style: String,
+
     #[arg(long = "compact-headers")]
     /// Skip the extra blank line before file and hunk headers.
     ///

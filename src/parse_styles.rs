@@ -337,6 +337,26 @@ fn make_commit_file_hunk_header_styles(opt: &cli::Opt, styles: &mut HashMap<&str
             ),
         ),
         (
+            "commit-meta-style",
+            style_from_str(
+                &opt.commit_meta_style,
+                None,
+                None,
+                true_color,
+                opt.git_config(),
+            ),
+        ),
+        (
+            "commit-message-style",
+            style_from_str(
+                &opt.commit_message_style,
+                None,
+                None,
+                true_color,
+                opt.git_config(),
+            ),
+        ),
+        (
             "file-style",
             style_from_str_with_handling_of_special_decoration_attributes(
                 &opt.file_style,

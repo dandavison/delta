@@ -90,6 +90,7 @@ pub enum Source {
 // | HunkPlus    | flush, emit | flush, emit | flush, emit | flush, emit | flush, push | push     |
 
 pub struct StateMachine<'a> {
+    pub(crate) commit_section: handlers::commit_meta::CommitSection,
     pub line: String,
     pub raw_line: String,
     /// Whether the input line ended with CR LF. The CR is not in `line` or `raw_line`.
@@ -142,6 +143,7 @@ where
 impl<'a> StateMachine<'a> {
     pub fn new(writer: &'a mut dyn Write, config: &'a Config) -> Self {
         Self {
+            commit_section: Default::default(),
             line: "".to_string(),
             raw_line: "".to_string(),
             line_ends_with_cr: false,
@@ -324,10 +326,17 @@ impl<'a> StateMachine<'a> {
             self.write_color_only_header_row(row.as_bytes())?;
             return Ok(true);
         }
+        let commit_section_style = self.format_commit_section();
         let formatted = if matches!(self.state, State::CommitMeta | State::Unknown) {
             format_commit_message_line(&self.raw_line, self.config)
         } else {
             format_raw_line(&self.raw_line, self.config)
+        };
+        let formatted = match commit_section_style {
+            Some((range, style)) => Cow::Owned(handlers::commit_meta::paint_commit_section(
+                &formatted, range, style,
+            )),
+            None => formatted,
         };
         let cr = if self.line_ends_with_cr && self.config.raw {
             "\r"
