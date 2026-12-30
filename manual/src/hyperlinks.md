@@ -7,6 +7,13 @@ Delta uses [terminal hyperlinks](https://gist.github.com/egmontkob/eb114294efbcd
     hyperlinks = true
 ```
 
+In `less` 658 or later with `-R` enabled, press `Ctrl+O` then `n` to select the
+next hyperlink, or `Ctrl+O` then `p` to select the previous one. Press `Ctrl+O`
+then `l` to jump to the selected link. Use these keys to move between linked
+hunk headers while keeping `n` and `N` available to repeat your text search.
+These keys also stop at other hyperlinks, including linked line numbers in
+the body of a diff when `line-numbers` is enabled.
+
 Commit hashes link to GitHub/GitLab/Bitbucket (use `hyperlinks-commit-link-format` for full control).
 
 The links on line numbers (in grep output, as well as diffs) are particularly interesting: with a little bit of effort, they can be made to open your editor or IDE at the correct line.
