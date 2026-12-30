@@ -71,6 +71,7 @@ pub struct Painter<'p> {
     // `minus_lines` are painted, so that they are painted together with the plus lines that
     // follow it.
     pub minus_no_newline_marker: Option<String>,
+    pub subhunk_line_endings: SubhunkLineEndings,
     pub writer: &'p mut dyn Write,
     pub syntax: &'p SyntaxReference,
     pub highlighter: Option<ReusableHighlightLines<'p>>,
@@ -168,6 +169,7 @@ impl<'p> Painter<'p> {
             minus_lines: Vec::new(),
             plus_lines: Vec::new(),
             minus_no_newline_marker: None,
+            subhunk_line_endings: SubhunkLineEndings::default(),
             output_buffer: String::new(),
             syntax: default_syntax,
             highlighter: None,
@@ -258,10 +260,23 @@ impl<'p> Painter<'p> {
         }
     }
 
+    /// Paint the buffered lines of a subhunk that has ended.
     pub fn paint_buffered_minus_and_plus_lines(&mut self) {
+        self.paint_buffered_lines(true);
+        self.subhunk_line_endings = SubhunkLineEndings::default();
+    }
+
+    /// Paint the buffered lines of a subhunk that continues after them, to empty the buffers.
+    pub fn paint_full_line_buffers(&mut self) {
+        self.paint_buffered_lines(false);
+        self.subhunk_line_endings.partly_painted = true;
+    }
+
+    fn paint_buffered_lines(&mut self, subhunk_ends: bool) {
         if self.minus_lines.is_empty() && self.plus_lines.is_empty() {
             return;
         }
+        self.show_line_endings(subhunk_ends);
         paint_minus_and_plus_lines(
             MinusPlus::new(&self.minus_lines, &self.plus_lines),
             &mut self.line_numbers_data,
@@ -276,7 +291,87 @@ impl<'p> Painter<'p> {
         self.plus_lines.clear();
     }
 
-    pub fn paint_zero_line(&mut self, line: &str, state: State) {
+    /// The buffered lines end in "\r\n" or "\n". With --raw, keep the line endings as they are.
+    /// Otherwise remove the CRs, and show where the line endings of removed lines differ from
+    /// those of added lines: when the whole subhunk is in the buffers, by showing '␍' on each line
+    /// whose line ending differs from that of the line it is paired with, and otherwise by one note
+    /// line before the first painted added lines (side-by-side, before the row that contains them).
+    ///
+    /// The note does not say which lines have which line ending, and it describes the added lines
+    /// painted so far: it is wrong if later added lines have a line ending that earlier ones did
+    /// not. With --color-only, which must emit one line per input line, there is no note, so a
+    /// subhunk longer than the buffers does not show line endings. A removed or added line that is
+    /// not paired with another line shows no '␍'.
+    fn show_line_endings(&mut self, subhunk_ends: bool) {
+        if self.config.raw {
+            return;
+        }
+        let endings = &mut self.subhunk_line_endings;
+        endings.minus.add(&self.minus_lines);
+        endings.plus.add(&self.plus_lines);
+        // A subhunk of a file with both line endings can have both on each side without any
+        // line ending having changed.
+        let differ = endings.minus != endings.plus;
+        let whole_subhunk = subhunk_ends && !endings.partly_painted;
+        if differ
+            && !whole_subhunk
+            && !endings.noted
+            && endings.minus.any()
+            && !self.plus_lines.is_empty()
+            && !self.config.color_only
+        {
+            let note = format!(
+                "\\ Line endings: {} → {}\n",
+                endings.minus.describe(),
+                endings.plus.describe()
+            );
+            endings.noted = true;
+            // Side-by-side, removed and added lines are painted in the same rows.
+            if self.side_by_side {
+                self.output_buffer.push_str(&note);
+            } else {
+                let marker = self.minus_no_newline_marker.take().unwrap_or_default();
+                self.minus_no_newline_marker = Some(marker + &note);
+            }
+        }
+        let strip_crs = |lines: &mut [(String, State)]| -> Vec<bool> {
+            lines
+                .iter_mut()
+                .map(|(line, _)| {
+                    let ends_with_cr = line.ends_with("\r\n");
+                    if ends_with_cr {
+                        line.remove(line.len() - 2);
+                    }
+                    ends_with_cr
+                })
+                .collect()
+        };
+        let minus_ends_with_cr = strip_crs(&mut self.minus_lines);
+        let plus_ends_with_cr = strip_crs(&mut self.plus_lines);
+        if !(endings.are_mixed() && whole_subhunk) {
+            return;
+        }
+        // Pair the lines as they will be painted, without their CRs, and show '␍' where the lines
+        // of a pair differ. This pairs the lines a second time, but only in a subhunk that has
+        // both line endings.
+        let minus = self.minus_lines.clone();
+        let plus = self.plus_lines.clone();
+        let (_, line_alignment) =
+            get_diff_style_sections(&MinusPlus::new(&minus, &plus), self.config);
+        for (minus_index, plus_index) in line_alignment {
+            let (Some(m), Some(p)) = (minus_index, plus_index) else {
+                continue;
+            };
+            let line = match (minus_ends_with_cr[m], plus_ends_with_cr[p]) {
+                (true, false) => &mut self.minus_lines[m].0,
+                (false, true) => &mut self.plus_lines[p].0,
+                _ => continue,
+            };
+            line.insert(line.len() - 1, '␍');
+        }
+    }
+
+    pub fn paint_zero_line(&mut self, line: &str, state: State, emit_prefix: bool) {
         let lines = &[(line.to_string(), state.clone())];
         let syntax_style_sections =
             get_syntax_style_sections_for_lines(lines, self.highlighter.as_mut(), self.config);
@@ -290,6 +385,9 @@ impl<'p> Painter<'p> {
             self.config,
         );
         if self.side_by_side {
+            let prefix = emit_prefix
+                .then(|| painted_prefix(state.clone(), self.config))
+                .flatten();
             // `lines[0].0` so the line has the '\n' already added (as in the +- case)
             side_by_side::paint_zero_lines_side_by_side(
                 &lines[0].0,
@@ -300,11 +398,11 @@ impl<'p> Painter<'p> {
                 &mut self.line_numbers_data.as_mut(),
                 &mut self.diff_line_metadata.as_mut(),
                 &state,
-                painted_prefix(state.clone(), self.config),
+                prefix,
                 BgShouldFill::With(BgFillMethod::Spaces),
             );
         } else {
-            Painter::paint_lines(
+            Painter::paint_lines_inner(
                 lines,
                 &syntax_style_sections,
                 diff_style_sections.as_slice(),
@@ -315,6 +413,7 @@ impl<'p> Painter<'p> {
                 &mut self.diff_line_metadata.as_mut(),
                 None,
                 BgShouldFill::default(),
+                emit_prefix,
             );
         }
     }
@@ -334,6 +433,35 @@ impl<'p> Painter<'p> {
         empty_line_style: Option<Style>, // a style with background color to highlight an empty line
         background_color_extends_to_terminal_width: BgShouldFill,
     ) {
+        Painter::paint_lines_inner(
+            lines,
+            syntax_style_sections,
+            diff_style_sections,
+            lines_have_homolog,
+            output_buffer,
+            config,
+            line_numbers_data,
+            diff_line_metadata,
+            empty_line_style,
+            background_color_extends_to_terminal_width,
+            true,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn paint_lines_inner<'a>(
+        lines: &'a [(String, State)],
+        syntax_style_sections: &[LineSections<'a, SyntectStyle>],
+        diff_style_sections: &[LineSections<'a, Style>],
+        lines_have_homolog: &[bool],
+        output_buffer: &mut String,
+        config: &config::Config,
+        line_numbers_data: &mut Option<&mut line_numbers::LineNumbersData>,
+        diff_line_metadata: &mut Option<&mut DiffLineMetadata>,
+        empty_line_style: Option<Style>,
+        background_color_extends_to_terminal_width: BgShouldFill,
+        emit_prefix: bool,
+    ) {
         // There's some unfortunate hackery going on here for two reasons:
         //
         // 1. The prefix needs to be injected into the output stream.
@@ -347,7 +475,9 @@ impl<'p> Painter<'p> {
             .zip_eq(diff_style_sections)
             .zip_eq(lines_have_homolog)
         {
-            let prefix = painted_prefix(state.clone(), config);
+            let prefix = emit_prefix
+                .then(|| painted_prefix(state.clone(), config))
+                .flatten();
             let has_prefix = prefix.is_some();
             let (mut line, line_is_empty) = Painter::paint_line(
                 syntax_sections,
@@ -706,6 +836,54 @@ impl<'p> Painter<'p> {
     }
 }
 
+/// The line endings of the removed and added lines of the subhunk being painted. A subhunk longer
+/// than the line buffers is painted in parts, so this is kept from one part to the next.
+#[derive(Default)]
+pub struct SubhunkLineEndings {
+    minus: LineEndings,
+    plus: LineEndings,
+    partly_painted: bool,
+    noted: bool,
+}
+
+impl SubhunkLineEndings {
+    fn are_mixed(&self) -> bool {
+        let lf = self.minus.lf || self.plus.lf;
+        let crlf = self.minus.crlf || self.plus.crlf;
+        lf && crlf
+    }
+}
+
+#[derive(Default, PartialEq)]
+struct LineEndings {
+    lf: bool,
+    crlf: bool,
+}
+
+impl LineEndings {
+    fn add(&mut self, lines: &[(String, State)]) {
+        for (line, _) in lines {
+            if line.ends_with("\r\n") {
+                self.crlf = true;
+            } else {
+                self.lf = true;
+            }
+        }
+    }
+
+    fn any(&self) -> bool {
+        self.lf || self.crlf
+    }
+
+    fn describe(&self) -> &'static str {
+        match (self.lf, self.crlf) {
+            (true, false) => "LF",
+            (false, true) => "CRLF",
+            _ => "LF and CRLF",
+        }
+    }
+}
+
 /// Remove initial -/+ character, expand tabs as spaces, and terminate with newline.
 // Terminating with newline character is necessary for many of the sublime syntax definitions to
 // highlight correctly.
@@ -726,9 +904,10 @@ pub fn prepare(line: &str, prefix_length: usize, config: &config::Config) -> Str
 // Remove initial -/+ characters, expand tabs as spaces, retaining ANSI sequences. Terminate with
 // newline character.
 pub fn prepare_raw_line(raw_line: &str, prefix_length: usize, config: &config::Config) -> String {
-    let mut line = tabs::expand(raw_line, &config.tab_cfg);
+    let expanded = tabs::expand(raw_line, &config.tab_cfg);
+    let mut line = ansi::ansi_preserving_slice(&expanded, prefix_length);
     line.push('\n');
-    ansi::ansi_preserving_slice(&line, prefix_length)
+    line
 }
 
 /// The line numbers data for painting unified lines. Side-by-side mode always has line numbers

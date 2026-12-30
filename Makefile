@@ -53,16 +53,10 @@ flamegraph: build
 chronologer:
 	chronologer etc/performance/chronologer.yaml
 
-# Records the TUI demo videos; see etc/demo/README.md. VOICE is none, me or elevenlabs.
-VOICE ?= none
-THEMES ?= light dark
-video:
-	etc/demo/demo record --voice $(VOICE) --themes $(THEMES)
-
 # Opens delta's TUI on a repo of examples comparing git's and difftastic's view of changes; see
 # etc/difftastic-demo/README.md.
 DIFFTASTIC_DEMO_DIR ?= /tmp/difftastic-demo
 difftastic-demo: build
 	etc/difftastic-demo/make-repo $(DIFFTASTIC_DEMO_DIR)
 
-.PHONY: bump-tui build difftastic-demo format lint test unit-test end-to-end-test help-output release shell-completion version benchmark flamegraph chronologer video
+.PHONY: bump-tui build difftastic-demo format lint test unit-test end-to-end-test help-output release shell-completion version benchmark flamegraph chronologer

@@ -10,7 +10,8 @@ use crate::delta::{DiffType, Source, State, StateMachine};
 use crate::{features, utils};
 
 // https://git-scm.com/docs/git-config#Documentation/git-config.txt-diffmnemonicPrefix
-const DIFF_PREFIXES: [&str; 6] = ["a/", "b/", "c/", "i/", "o/", "w/"];
+// "1/" and "2/" are the prefixes of git diff --no-index.
+const DIFF_PREFIXES: [&str; 8] = ["a/", "b/", "c/", "i/", "o/", "w/", "1/", "2/"];
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum FileEvent {
@@ -90,25 +91,32 @@ impl StateMachine<'_> {
         let (mut path_or_mode, file_event) =
             parse_diff_header_line(&self.line, self.source == Source::GitDiff);
 
-        utils::path::relativize_path_maybe(&mut path_or_mode, self.config);
-        self.minus_file = path_or_mode;
-        self.minus_file_event = file_event;
+        if !is_stripped_absolute_rename_or_copy_path(
+            &self.minus_file,
+            &self.minus_file_event,
+            &path_or_mode,
+            &file_event,
+        ) {
+            utils::path::relativize_path_maybe(&mut path_or_mode, self.config);
+            self.minus_file = path_or_mode;
+            self.minus_file_event = file_event;
 
-        if self.source == Source::DiffUnified {
-            self.state = State::DiffHeader(DiffType::Unified);
-            // The `---` line starts a new file section, and with no `diff --git`
-            // line in this format, nothing has reset `plus_file`: it still holds
-            // the previous file's path. Clear it so the stale path cannot leak
-            // into this file's metadata (`diff_header_osc`) before the `+++`
-            // line sets the real one.
-            self.plus_file.clear();
-            self.painter
-                .set_syntax(get_filename_from_marker_line(&self.line));
-        } else {
-            self.painter
-                .set_syntax(get_filename_from_diff_header_line_file_path(
-                    &self.minus_file,
-                ));
+            if self.source == Source::DiffUnified {
+                self.state = State::DiffHeader(DiffType::Unified);
+                // The `---` line starts a new file section, and with no `diff --git`
+                // line in this format, nothing has reset `plus_file`: it still holds
+                // the previous file's path. Clear it so the stale path cannot leak
+                // into this file's metadata (`diff_header_osc`) before the `+++`
+                // line sets the real one.
+                self.plus_file.clear();
+                self.painter
+                    .set_syntax(get_filename_from_marker_line(&self.line));
+            } else {
+                self.painter
+                    .set_syntax(get_filename_from_diff_header_line_file_path(
+                        &self.minus_file,
+                    ));
+            }
         }
 
         self.painter.paint_buffered_minus_and_plus_lines();
@@ -117,7 +125,7 @@ impl StateMachine<'_> {
 
     #[inline]
     fn test_diff_header_plus_line(&self) -> bool {
-        (matches!(self.state, State::DiffHeader(_)) || self.source == Source::DiffUnified)
+        matches!(self.state, State::DiffHeader(_))
             && (self.line.starts_with("+++ ")
                 || self.line.starts_with("rename to ")
                 || self.line.starts_with("copy to "))
@@ -132,9 +140,16 @@ impl StateMachine<'_> {
         let (mut path_or_mode, file_event) =
             parse_diff_header_line(&self.line, self.source == Source::GitDiff);
 
-        utils::path::relativize_path_maybe(&mut path_or_mode, self.config);
-        self.plus_file = path_or_mode;
-        self.plus_file_event = file_event;
+        if !is_stripped_absolute_rename_or_copy_path(
+            &self.plus_file,
+            &self.plus_file_event,
+            &path_or_mode,
+            &file_event,
+        ) {
+            utils::path::relativize_path_maybe(&mut path_or_mode, self.config);
+            self.plus_file = path_or_mode;
+            self.plus_file_event = file_event;
+        }
         // For a removed file the plus file is /dev/null: keep the syntax set from the minus file.
         if let Some(filename) = get_filename_from_diff_header_line_file_path(&self.plus_file) {
             self.painter.set_syntax(Some(filename));
@@ -278,7 +293,9 @@ impl StateMachine<'_> {
 
     #[inline]
     fn test_pending_line_with_diff_name(&self) -> bool {
-        matches!(self.state, State::DiffHeader(_)) || self.source == Source::DiffUnified
+        matches!(self.state, State::DiffHeader(_))
+            // In State::Unknown a section of normal format `diff -r` output is passed through.
+            || (self.source == Source::DiffUnified && !matches!(self.state, State::Unknown))
     }
 
     pub fn handle_pending_line_with_diff_name(&mut self) -> std::io::Result<()> {
@@ -349,8 +366,7 @@ pub fn write_generic_diff_header_header_line(
     }
     let (mut draw_fn, pad, decoration_ansi_term_style) =
         draw::get_draw_function(config.file_style.decoration_style);
-    if !config.color_only {
-        // Maintain 1-1 correspondence between input and output lines.
+    if !config.color_only && !config.compact_headers {
         writeln!(writer)?;
     }
     crate::features::diff_line_metadata::write_with_header_osc(writer, metadata_osc, |w| {
@@ -414,6 +430,23 @@ fn get_filename_from_diff_header_line_file_path(path: &str) -> Option<&str> {
     })
 }
 
+/// When `git diff` compares absolute paths outside a repository, `rename from`/`rename to`
+/// and `copy from`/`copy to` keep the leading `/`, while `---`/`+++` drop it (and prepend any
+/// diff prefix). Keep the earlier absolute path so the file header is not printed twice with a
+/// broken relative path.
+fn is_stripped_absolute_rename_or_copy_path(
+    prev_path: &str,
+    prev_event: &FileEvent,
+    new_path: &str,
+    new_event: &FileEvent,
+) -> bool {
+    matches!(prev_event, FileEvent::Rename | FileEvent::Copy)
+        && *new_event == FileEvent::Change
+        && prev_path
+            .strip_prefix('/')
+            .is_some_and(|stripped| !stripped.is_empty() && new_path.ends_with(stripped))
+}
+
 fn parse_diff_header_line(line: &str, git_diff_name: bool) -> (String, FileEvent) {
     match line {
         line if line.starts_with("--- ") || line.starts_with("+++ ") => {
@@ -421,18 +454,25 @@ fn parse_diff_header_line(line: &str, git_diff_name: bool) -> (String, FileEvent
             let file = _parse_file_path(&line[offset..], git_diff_name);
             (file, FileEvent::Change)
         }
-        line if line.starts_with("rename from ") => {
-            (line[12..].to_string(), FileEvent::Rename) // "rename from ".len()
-        }
-        line if line.starts_with("rename to ") => {
-            (line[10..].to_string(), FileEvent::Rename) // "rename to ".len()
-        }
-        line if line.starts_with("copy from ") => {
-            (line[10..].to_string(), FileEvent::Copy) // "copy from ".len()
-        }
-        line if line.starts_with("copy to ") => {
-            (line[8..].to_string(), FileEvent::Copy) // "copy to ".len()
-        }
+        // Git quotes these paths like the ones in `---`/`+++` lines, so remove the
+        // quotes here too: otherwise the paths don't match and the file header is
+        // printed twice.
+        line if line.starts_with("rename from ") => (
+            remove_surrounding_quotes(&line[12..]).to_string(), // "rename from ".len()
+            FileEvent::Rename,
+        ),
+        line if line.starts_with("rename to ") => (
+            remove_surrounding_quotes(&line[10..]).to_string(), // "rename to ".len()
+            FileEvent::Rename,
+        ),
+        line if line.starts_with("copy from ") => (
+            remove_surrounding_quotes(&line[10..]).to_string(), // "copy from ".len()
+            FileEvent::Copy,
+        ),
+        line if line.starts_with("copy to ") => (
+            remove_surrounding_quotes(&line[8..]).to_string(), // "copy to ".len()
+            FileEvent::Copy,
+        ),
         line if line.starts_with("new file mode ") => {
             (line[14..].to_string(), FileEvent::Added) // "new file mode ".len()
         }
@@ -460,31 +500,63 @@ pub fn get_repeated_file_path_from_diff_line(line: &str) -> Option<String> {
     None
 }
 
-fn remove_surrounding_quotes(path: &str) -> &str {
-    path.strip_prefix('"')
+/// Remove the surrounding quotes, and decode the escapes inside them (`\303\274` is `ü`).
+/// A name that would contain control characters, or that is not UTF-8, stays escaped: it
+/// must not send escape sequences to the terminal.
+fn remove_surrounding_quotes(path: &str) -> Cow<'_, str> {
+    match path
+        .strip_prefix('"')
         .and_then(|path| path.strip_suffix('"'))
-        .unwrap_or(path)
+    {
+        Some(quoted) => unescape_path(quoted).map_or(Cow::from(quoted), Cow::from),
+        None => Cow::from(path),
+    }
+}
+
+fn unescape_path(path: &str) -> Option<String> {
+    let mut bytes = Vec::with_capacity(path.len());
+    let mut rest = path.as_bytes();
+    while let Some((&byte, tail)) = rest.split_first() {
+        rest = tail;
+        if byte != b'\\' {
+            bytes.push(byte);
+            continue;
+        }
+        match *rest {
+            [c @ (b'"' | b'\\'), ..] => {
+                bytes.push(c);
+                rest = &rest[1..];
+            }
+            [a @ b'0'..=b'3', b @ b'0'..=b'7', c @ b'0'..=b'7', ..] => {
+                bytes.push((a - b'0') << 6 | (b - b'0') << 3 | (c - b'0'));
+                rest = &rest[3..];
+            }
+            // The other escapes, e.g. \n and \t, are control characters.
+            _ => return None,
+        }
+    }
+    String::from_utf8(bytes)
+        .ok()
+        .filter(|path| !path.contains(char::is_control))
 }
 
 fn _parse_file_path(path: &str, git_diff_name: bool) -> String {
-    // When git config 'core.quotepath = true' (the default), and `path` contains
-    // non-ASCII characters, a backslash, or a quote; then it is quoted, so remove
-    // these quotes. Characters may also be escaped, but these are left as-is.
-    // It appears that, if the file name contains a space, git appends a tab
-    // character in the diff metadata lines, e.g.
+    // Git and GNU diff quote a name containing special characters, e.g. a space,
+    // a non-ASCII character (git with 'core.quotepath = true', the default), a
+    // backslash, or a quote; remove these quotes, and decode the characters escaped
+    // inside them. Neither leaves a tab unescaped in a name.
+    // A tab may follow the name: git appends one if the name contains a space,
+    // and diff -u appends one followed by a timestamp. Both put it after the
+    // closing quote, so remove it first. E.g.
     // $ git diff --no-index "a b" "c d" | cat -A
-    // diff·--git·a/a·b·b/c·d␊
-    // index·d00491f..0cfbf08·100644␊
     // ---·a/a·b├──┤␊
-    // +++·b/c·d├──┤␊
-    let path = path.strip_suffix('\t').unwrap_or(path);
-    // Git puts that tab after the closing quote, so strip it first.
+    // $ diff -u "a b" "c d" | cat -A
+    // ---·"a·b"├──┤2026-12-22·12:40:33.255622566·+0000␊
+    let path = path.split('\t').next().unwrap_or(path);
     let path = remove_surrounding_quotes(path);
-    match path {
-        "/dev/null" => "/dev/null",
+    match path.as_ref() {
         path if git_diff_name && DIFF_PREFIXES.iter().any(|s| path.starts_with(s)) => &path[2..],
-        path if git_diff_name => path,
-        path => path.split('\t').next().unwrap_or(""),
+        path => path,
     }
     .to_string()
 }
@@ -729,12 +801,85 @@ mod tests {
         // Git appends a tab after the closing quote when the name contains a space.
         assert_eq!(
             parse_diff_header_line("+++ \"b/\\303\\274 x.txt\"\t", true),
-            ("\\303\\274 x.txt".to_string(), FileEvent::Change)
+            ("ü x.txt".to_string(), FileEvent::Change)
         );
         assert_eq!(
             parse_diff_header_line("--- \"a/\\303\\274 x.txt\"\t", true),
-            ("\\303\\274 x.txt".to_string(), FileEvent::Change)
+            ("ü x.txt".to_string(), FileEvent::Change)
         );
+    }
+
+    #[test]
+    fn test_parse_diff_header_line_quoted_path_with_timestamp() {
+        // GNU diff quotes a name containing a space and appends a tab and timestamp.
+        assert_eq!(
+            parse_diff_header_line(
+                "--- \"a/my file.rs\"\t2026-12-22 12:40:33.255622566 +0000",
+                false
+            ),
+            ("a/my file.rs".to_string(), FileEvent::Change)
+        );
+        assert_eq!(
+            parse_diff_header_line(
+                "+++ \"b/my file.rs\"\t2026-12-22 12:40:33.255622566 +0000",
+                false
+            ),
+            ("b/my file.rs".to_string(), FileEvent::Change)
+        );
+    }
+
+    #[test]
+    fn test_parse_diff_header_line_decodes_escapes() {
+        let parse = |line| parse_diff_header_line(line, true).0;
+        assert_eq!(parse(r#"+++ "b/\303\274n\303\257.txt""#), "ünï.txt");
+        assert_eq!(parse(r#"+++ "b/a \"b\" \\303.txt""#), r#"a "b" \303.txt"#);
+        // Not quoted: a backslash is only a backslash.
+        assert_eq!(parse(r"+++ b/\303\274.txt"), r"\303\274.txt");
+        // Control characters (ESC, newline, C1) and bytes that are not UTF-8 stay escaped.
+        for name in [
+            r"\033[31m\303\274",
+            r"\303\274\nb",
+            r"\302\233",
+            r"\303",
+            r"\3",
+            r"\",
+        ] {
+            let line = format!(r#"+++ "b/{name}""#);
+            assert_eq!(parse_diff_header_line(&line, true).0, name);
+        }
+        assert_eq!(
+            get_repeated_file_path_from_diff_line(
+                r#"diff --git "a/\303\274.txt" "b/\303\274.txt""#
+            ),
+            Some("ü.txt".to_string())
+        );
+    }
+
+    #[test]
+    fn test_quoted_rename_and_copy_print_one_header() {
+        for (event, label) in [("rename", "renamed"), ("copy", "copied")] {
+            let input = format!(
+                r#"diff --git "a/\303\274.txt" "b/a \"b\".txt"
+similarity index 80%
+{event} from "\303\274.txt"
+{event} to "a \"b\".txt"
+index 0ddd0f3..b8cb000 100644
+--- "a/\303\274.txt"
++++ "b/a \"b\".txt"
+@@ -2,2 +2,3 @@ l1
+ l2
+ l3
++l4
+"#
+            );
+            let output = DeltaTest::with_args(&[]).with_input(&input).output;
+            assert!(
+                output.contains(&format!("{label}: ü.txt ⟶   a \"b\".txt\n")),
+                "{}",
+                output
+            );
+            assert_eq!(output.matches('⟶').count(), 1, "{output}");
+        }
     }
 
     #[test]
@@ -773,6 +918,10 @@ mod tests {
         assert_eq!(
             get_repeated_file_path_from_diff_line(r#"diff --git "a/quoted" "b/quoted""#),
             Some("quoted".to_string())
+        );
+        assert_eq!(
+            get_repeated_file_path_from_diff_line("diff --git 1/src/main.rs 2/src/main.rs"),
+            Some("src/main.rs".to_string())
         );
     }
 
@@ -1001,6 +1150,107 @@ index 0000000..323fae0
         "###);
     }
 
+    pub const DIFF_AMBIGUOUS_HEADER_3X_PLUS: &str = r#"--- a.txt
++++ b.txt
+@@ -1,4 +1,5 @@
+ first
+ second
++++ added line
+ third
+ fourth
+"#;
+
+    pub const DIFF_AMBIGUOUS_HEADER_3X_PLUS_LAST_LINE: &str = r#"--- c.txt
++++ d.txt
+@@ -1,2 +1,3 @@
+ first
+ second
++++ last line
+"#;
+
+    #[test]
+    fn test_diff_header_ambiguous_3x_plus() {
+        let result = DeltaTest::with_args(&[])
+            .explain_ansi()
+            .with_input(DIFF_AMBIGUOUS_HEADER_3X_PLUS);
+
+        assert_snapshot!(result.output, @r###"
+        (normal)
+        (blue)a.txt ⟶   b.txt(normal)
+        (blue)───────────────────────────────────────────(normal)
+
+        (blue)───(blue)┐(normal)
+        (blue)1(normal): (blue)│(normal)
+        (blue)───(blue)┘(normal)
+        (231)first(normal)
+        (231)second(normal)
+        (231 22)++ added line(normal)
+        (231)third(normal)
+        (231)fourth(normal)
+        "###);
+    }
+
+    #[test]
+    fn test_diff_header_ambiguous_3x_plus_concatenated() {
+        let result = DeltaTest::with_args(&[])
+            .explain_ansi()
+            .with_input(&format!(
+                "{}{}",
+                DIFF_AMBIGUOUS_HEADER_3X_PLUS_LAST_LINE, DIFF_AMBIGUOUS_HEADER_3X_PLUS
+            ));
+
+        assert_snapshot!(result.output, @r###"
+        (normal)
+        (blue)c.txt ⟶   d.txt(normal)
+        (blue)───────────────────────────────────────────(normal)
+
+        (blue)───(blue)┐(normal)
+        (blue)1(normal): (blue)│(normal)
+        (blue)───(blue)┘(normal)
+        (231)first(normal)
+        (231)second(normal)
+        (231 22)++ last line(normal)
+
+        (blue)a.txt ⟶   b.txt(normal)
+        (blue)───────────────────────────────────────────(normal)
+
+        (blue)───(blue)┐(normal)
+        (blue)1(normal): (blue)│(normal)
+        (blue)───(blue)┘(normal)
+        (231)first(normal)
+        (231)second(normal)
+        (231 22)++ added line(normal)
+        (231)third(normal)
+        (231)fourth(normal)
+        "###);
+    }
+
+    #[test]
+    fn test_diff_header_ambiguous_3x_plus_diff_ru() {
+        let input = r#"diff -ru dir1/a.txt dir2/a.txt
+--- dir1/a.txt
++++ dir2/a.txt
+@@ -1,2 +1,3 @@
+ first
++++ added line
+ second
+"#;
+        let result = DeltaTest::with_args(&[]).explain_ansi().with_input(input);
+
+        assert_snapshot!(result.output, @r###"
+        (normal)
+        (blue)dir1/a.txt ⟶   dir2/a.txt(normal)
+        (blue)───────────────────────────────────────────(normal)
+
+        (blue)───(blue)┐(normal)
+        (blue)1(normal): (blue)│(normal)
+        (blue)───(blue)┘(normal)
+        (231)first(normal)
+        (231 22)++ added line(normal)
+        (231)second(normal)
+        "###);
+    }
+
     /// Run delta with OSC 1717 metadata emission and render the output for
     /// asserting on the records: each `ESC ] 1717 ; … ESC \` becomes a
     /// visible `⟦…⟧`, colors are stripped.
@@ -1152,6 +1402,14 @@ Only in dir1: g.txt
         ⟦1;a;2;;b.txt⟧TWO
         ⟦1;c;3;;b.txt⟧three
         ");
+
+        for style in ["syntax", "omit"] {
+            let compact = visible_metadata_records(
+                input,
+                &["--compact-headers", "--hunk-header-style", style],
+            );
+            assert!(compact.contains("⟦1;h;1;;b.txt⟧\n⟦1;c;1;;b.txt⟧one"));
+        }
     }
 
     #[test]
@@ -1365,6 +1623,45 @@ index 257cc56..0000000
     }
 
     #[test]
+    fn test_diff_no_index_mnemonic_prefix() {
+        let input = "\
+diff --git 1/d1/f.rs 2/d2/f.rs
+index 7898192..6178079 100644
+--- 1/d1/f.rs
++++ 2/d2/f.rs
+@@ -1 +1 @@
+-a
++b
+";
+        let cwd = utils::path::fake_delta_cwd_for_tests();
+        let path1 = cwd.join("d1").join("f.rs");
+        let path2 = cwd.join("d2").join("f.rs");
+        DeltaTest::with_args(&[
+            "--hyperlinks",
+            "--hyperlinks-file-link-format",
+            "file://{path}",
+        ])
+        .with_input(input)
+        .expect_raw_contains(&format!(
+            "\x1b]8;;file://{}\x1b\\d1/f.rs\x1b]8;;\x1b\\ ⟶   \x1b]8;;file://{}\x1b\\d2/f.rs\x1b]8;;\x1b\\",
+            path1.display(),
+            path2.display()
+        ));
+
+        // Standalone diff (not git) must keep 1/ and 2/ prefixes.
+        let standalone_input = "\
+--- 1/f.rs\t2026-01-01 00:00:00.000000000 +0000
++++ 2/f.rs\t2026-01-01 00:00:00.000000000 +0000
+@@ -1 +1 @@
+-a
++b
+";
+        DeltaTest::with_args(&[])
+            .with_input(standalone_input)
+            .expect_contains("1/f.rs ⟶   2/f.rs");
+    }
+
+    #[test]
     fn test_diff_header_ambiguous_3x_minus_extra_and_concatenated() {
         let result = DeltaTest::with_args(&[])
             .explain_ansi()
@@ -1429,5 +1726,130 @@ index 257cc56..0000000
         (81)print(231)((186)"Hello"(231))(normal)
         (normal 52)-- World?(normal)
         "###);
+    }
+
+    #[test]
+    fn test_renamed_file_header_is_written_once() {
+        // The paths in the `---` and `+++` lines can differ from those in the rename lines.
+        for (rename_root, minus_root, plus_root) in [
+            ("", "a/", "b/"),
+            ("/tmp/", "a/tmp/", "b/tmp/"), // git diff /tmp/dir-1 /tmp/dir-2
+            ("/tmp/", "tmp/", "tmp/"),     // with diff.noprefix
+            ("/tmp/", "1/tmp/", "2/tmp/"), // with diff.mnemonicPrefix
+            ("/tmp/", "old/tmp/", "new/tmp/"), // with --src-prefix and --dst-prefix
+        ] {
+            for (operation, label) in [("rename", "renamed"), ("copy", "copied")] {
+                let input = format!(
+                    "\
+diff --git {minus_root}dir-1/one.rs {plus_root}dir-2/two.rs
+similarity index 96%
+{operation} from {rename_root}dir-1/one.rs
+{operation} to {rename_root}dir-2/two.rs
+index 0b4d47c..7c07815 100644
+--- {minus_root}dir-1/one.rs
++++ {plus_root}dir-2/two.rs
+@@ -1 +1,2 @@
+ fn one() {{}}
++fn two() {{}}
+diff --git a/other.rs b/other.rs
+index 0b4d47c..7c07815 100644
+--- a/other.rs
++++ b/other.rs
+@@ -1 +1,2 @@
+ fn one() {{}}
++fn two() {{}}
+"
+                );
+                let output = DeltaTest::with_args(&["--hunk-header-style", "file"])
+                    .with_input(&input)
+                    .output;
+                let file_lines: Vec<_> = output.lines().filter(|l| l.contains(".rs")).collect();
+                let minus_file = format!("{rename_root}dir-1/one.rs");
+                let plus_file = format!("{rename_root}dir-2/two.rs");
+                assert_eq!(
+                    file_lines,
+                    [
+                        format!("{label}: {minus_file} ⟶   {plus_file}"),
+                        format!("{plus_file}: │"),
+                        "other.rs".to_string(),
+                        "other.rs: │".to_string(),
+                    ],
+                    "{input}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn test_renamed_file_with_absolute_paths_after_plain_diff() {
+        let input = "\
+--- a.txt
++++ b.txt
+@@ -1 +1 @@
+-old
++new
+diff --git a/tmp/dir-1/one.rs b/tmp/dir-2/two.rs
+similarity index 80%
+rename from /tmp/dir-1/one.rs
+rename to /tmp/dir-2/two.rs
+index 94053253..a82821df 100644
+--- a/tmp/dir-1/one.rs
++++ b/tmp/dir-2/two.rs
+@@ -1 +1 @@
+-b
++c
+";
+        let result = DeltaTest::with_args(&[]).with_input(input);
+        assert_snapshot!(result.output, @r"
+
+        a.txt ⟶   b.txt
+        ───────────────────────────────────────────
+
+        ───┐
+        1: │
+        ───┘
+        old
+        new
+
+        /tmp/dir-1/one.rs ⟶   /tmp/dir-2/two.rs
+        ───────────────────────────────────────────
+
+        ───┐
+        1: │
+        ───┘
+        b
+        c
+        ");
+    }
+
+    #[test]
+    fn test_renamed_file_in_submodule_keeps_submodule_prefix() {
+        let input = "\
+diff --git a/sub/old.rs b/sub/new.rs
+similarity index 80%
+rename from old.rs
+rename to new.rs
+index 94053253..a82821df 100644
+--- a/sub/old.rs
++++ b/sub/new.rs
+@@ -1 +1 @@
+-b
++c
+";
+        let result = DeltaTest::with_args(&["--hunk-header-style", "file"]).with_input(input);
+        assert_snapshot!(result.output, @r"
+
+        renamed: old.rs ⟶   new.rs
+        ───────────────────────────────────────────
+
+        sub/old.rs ⟶   sub/new.rs
+        ───────────────────────────────────────────
+
+        ────────────┐
+        sub/new.rs: │
+        ────────────┘
+        b
+        c
+        ");
     }
 }

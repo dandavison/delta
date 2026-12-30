@@ -95,8 +95,9 @@ impl StateMachine<'_> {
 }
 
 lazy_static! {
+    // The commit has 40 digits in SHA-1 repositories and 64 in SHA-256 repositories.
     static ref SUBMODULE_SHORT_LINE_REGEX: Regex =
-        Regex::new("^[-+]Subproject commit ([0-9a-f]{40})(-dirty)?$").unwrap();
+        Regex::new("^[-+]Subproject commit ([0-9a-f]{40}|[0-9a-f]{64})(-dirty)?$").unwrap();
 
     /// Matches the row git opens a submodule's section with, capturing the
     /// submodule's path. There are two kinds: the commit the submodule is

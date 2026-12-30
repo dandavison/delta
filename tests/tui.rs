@@ -1,7 +1,7 @@
 // These run the delta binary, which prints nothing when CI runs the Linux ARM tests under emulation
 // with cross.
 #![cfg(all(
-    feature = "gitu",
+    feature = "tui",
     not(all(target_os = "linux", any(target_arch = "arm", target_arch = "aarch64")))
 ))]
 
@@ -54,6 +54,83 @@ fn test_tui_draws_a_markdown_file_with_line_numbers() {
         tui.output()
     );
     assert!(exited, "delta tui did not quit on q");
+}
+
+#[cfg(unix)]
+#[test]
+fn test_delta_with_no_arguments_in_a_git_repository_opens_the_status_screen() {
+    let dir = temp_dir("delta-bare-in-repo");
+    let git = |args: &[&str]| {
+        let status = Command::new("git")
+            .args(args)
+            .current_dir(&dir)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .status()
+            .unwrap();
+        assert!(status.success(), "git {:?} failed", args);
+    };
+    git(&["init", "--quiet", "--initial-branch", "main"]);
+    git(&[
+        "-c",
+        "user.name=A",
+        "-c",
+        "user.email=a@example.com",
+        "commit",
+        "--quiet",
+        "--allow-empty",
+        "--message",
+        "first",
+    ]);
+    let mut tui = pty::Tui::spawn(&dir, &[], &[]);
+    let drawn = tui.wait_for("Branch: main", std::time::Duration::from_secs(10));
+    let exited = tui.quit(std::time::Duration::from_secs(10));
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(
+        drawn,
+        "delta did not open the status screen:\n{}",
+        tui.output()
+    );
+    assert!(exited, "delta tui did not quit on q");
+}
+
+#[cfg(unix)]
+#[test]
+fn test_delta_with_no_arguments_outside_a_git_repository_says_how_to_use_delta() {
+    let dir = temp_dir("delta-bare-outside-repo");
+    let mut tui = pty::Tui::spawn(
+        &dir,
+        &[],
+        &[
+            (
+                "GIT_CEILING_DIRECTORIES",
+                dir.parent().unwrap().to_str().unwrap(),
+            ),
+            // A pager that waits for q, even with nothing to show.
+            ("DELTA_PAGER", "less -R"),
+            ("LESS", ""),
+        ],
+    );
+    let exited = tui.exits_within(std::time::Duration::from_secs(10));
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(
+        tui.output()
+            .contains("To use delta you should normally be in a git repo"),
+        "delta did not say how to use it:\n{}",
+        tui.output()
+    );
+    assert!(
+        exited,
+        "delta did not exit without waiting for a key:\n{}",
+        tui.output()
+    );
+}
+
+#[cfg(unix)]
+fn temp_dir(name: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
 }
 
 #[cfg(unix)]
@@ -133,6 +210,11 @@ mod pty {
         /// Types q, and whether delta exits within `timeout`; it is killed if not.
         pub fn quit(&mut self, timeout: Duration) -> bool {
             self.input.write_all(b"q").unwrap();
+            self.exits_within(timeout)
+        }
+
+        /// Whether delta exits within `timeout`; it is killed if not.
+        pub fn exits_within(&mut self, timeout: Duration) -> bool {
             let start = Instant::now();
             while start.elapsed() < timeout {
                 if self.child.try_wait().unwrap().is_some() {

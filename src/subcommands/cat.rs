@@ -173,11 +173,21 @@ fn max_end(ranges: &[LineRange]) -> Option<usize> {
 /// Also verifies that `args[..cat_pos]` is valid delta options with no positional file,
 /// so `delta --syntax-theme cat a b` and `delta a cat` are not mistaken for `delta cat`.
 pub fn extract(args: &[OsString]) -> Option<Call<ArgMatches>> {
+    extract_subcommand(args, "cat", Call::Cat)
+}
+
+/// Check if `args` invokes `delta [DELTA_OPTIONS] <name> [ARGS]...`, as [`extract`] does for
+/// `cat`, giving `make` delta's options and the subcommand's arguments, parsed as `T`.
+pub(crate) fn extract_subcommand<T: Parser>(
+    args: &[OsString],
+    name: &str,
+    make: impl FnOnce(ArgMatches, T) -> Call<ArgMatches>,
+) -> Option<Call<ArgMatches>> {
     for (pos, arg) in args.iter().enumerate().skip(1) {
         if arg == "--" {
             return None;
         }
-        if arg != "cat" {
+        if arg != name {
             continue;
         }
         let matches = match Opt::command().try_get_matches_from(&args[..pos]) {
@@ -187,10 +197,10 @@ pub fn extract(args: &[OsString]) -> Option<Call<ArgMatches>> {
         if matches.get_one::<PathBuf>("minus_file").is_some() {
             return None;
         }
-        let cat_argv =
-            std::iter::once(OsString::from("delta cat")).chain(args[pos + 1..].iter().cloned());
-        match CatArgs::try_parse_from(cat_argv) {
-            Ok(cat_args) => return Some(Call::Cat(matches, cat_args)),
+        let argv = std::iter::once(OsString::from(format!("delta {name}")))
+            .chain(args[pos + 1..].iter().cloned());
+        match T::try_parse_from(argv) {
+            Ok(parsed) => return Some(make(matches, parsed)),
             Err(e) if e.kind() == clap::error::ErrorKind::DisplayHelp => {
                 return Some(Call::Help(e.to_string()));
             }
@@ -201,7 +211,7 @@ pub fn extract(args: &[OsString]) -> Option<Call<ArgMatches>> {
                 #[cfg(not(test))]
                 e.exit();
                 #[cfg(test)]
-                panic!("delta cat argument error: {}", e);
+                panic!("delta {name} argument error: {}", e);
             }
         }
     }
@@ -238,7 +248,33 @@ pub fn run(
         }
         if path.as_os_str() == "-" {
             let display_name = args.file_name.as_deref();
-            if !output.color {
+            if can_render_markdown(output, render_markdown_enabled, args, display_name) {
+                let mut content = String::new();
+                io::stdin().read_to_string(&mut content)?;
+                render_source(
+                    &content,
+                    display_name,
+                    None,
+                    args,
+                    config,
+                    output,
+                    color_mode,
+                    md.as_ref(),
+                    true,
+                    writer,
+                )?;
+            } else if output.color {
+                render_code_reader(
+                    io::stdin().lock(),
+                    display_name,
+                    None,
+                    args,
+                    config,
+                    output,
+                    md.as_ref(),
+                    writer,
+                )?;
+            } else {
                 render_plain(
                     io::stdin().lock(),
                     display_name,
@@ -248,22 +284,7 @@ pub fn run(
                     md.as_ref(),
                     writer,
                 )?;
-                continue;
             }
-            let mut content = String::new();
-            io::stdin().read_to_string(&mut content)?;
-            render_source(
-                &content,
-                display_name,
-                None,
-                args,
-                config,
-                output,
-                color_mode,
-                md.as_ref(),
-                render_markdown_enabled,
-                writer,
-            )?;
             continue;
         }
         let display_name = args
@@ -272,11 +293,8 @@ pub fn run(
             .map(str::to_owned)
             .unwrap_or_else(|| path.to_string_lossy().into_owned());
         let abs_path = fs::canonicalize(path).ok();
-        let can_use_markdown = output.color
-            && render_markdown_enabled
-            && args.lines.is_empty()
-            && args.highlight_lines.is_empty()
-            && is_markdown(args.language.as_deref(), Some(&display_name));
+        let can_use_markdown =
+            can_render_markdown(output, render_markdown_enabled, args, Some(&display_name));
 
         if can_use_markdown {
             match fs::read_to_string(path) {
@@ -301,6 +319,10 @@ pub fn run(
             }
         } else {
             match fs::File::open(path) {
+                Ok(file) if file.metadata().is_ok_and(|m| m.is_dir()) => {
+                    eprintln!("delta cat: {}: Is a directory", path.display());
+                    exit_code = 2;
+                }
                 Ok(file) if output.color => {
                     render_code_reader(
                         BufReader::new(file),
@@ -354,15 +376,12 @@ fn render_plain<R: BufRead>(
     let stop_after = max_end(&args.lines);
     let mut line = Vec::new();
     let mut lineno = 0usize;
-    loop {
+    while stop_after.is_none_or(|end| lineno < end) {
         line.clear();
         if reader.read_until(b'\n', &mut line)? == 0 {
             break;
         }
         lineno += 1;
-        if stop_after.is_some_and(|end| lineno > end) {
-            break;
-        }
         if !(args.lines.is_empty() || args.lines.iter().any(|r| r.contains(lineno))) {
             continue;
         }
@@ -390,7 +409,7 @@ fn render_source(
     render_markdown_enabled: bool,
     writer: &mut dyn Write,
 ) -> io::Result<()> {
-    #[cfg(feature = "gitu")]
+    #[cfg(feature = "tui")]
     if render_markdown_enabled
         && args.lines.is_empty()
         && args.highlight_lines.is_empty()
@@ -407,7 +426,7 @@ fn render_source(
             writer,
         );
     }
-    #[cfg(not(feature = "gitu"))]
+    #[cfg(not(feature = "tui"))]
     let _ = (color_mode, render_markdown_enabled);
 
     render_code_reader(
@@ -420,6 +439,20 @@ fn render_source(
         md,
         writer,
     )
+}
+
+fn can_render_markdown(
+    output: Output,
+    render_markdown_enabled: bool,
+    args: &CatArgs,
+    display_name: Option<&str>,
+) -> bool {
+    cfg!(feature = "tui")
+        && output.color
+        && render_markdown_enabled
+        && args.lines.is_empty()
+        && args.highlight_lines.is_empty()
+        && is_markdown(args.language.as_deref(), display_name)
 }
 
 fn is_markdown(language: Option<&str>, display_name: Option<&str>) -> bool {
@@ -455,10 +488,32 @@ fn write_file_header(
     } else {
         display_name.to_owned()
     };
+    write_styled_file_header(
+        display_name,
+        &formatted_name,
+        config.file_style,
+        &config.decorations_width,
+        color,
+        md,
+        writer,
+    )
+}
+
+/// The file header of `display_name`, shown as `formatted_name`, in `file_style`, as wide as
+/// `decorations_width` makes its decoration.
+pub(crate) fn write_styled_file_header(
+    display_name: &str,
+    formatted_name: &str,
+    file_style: Style,
+    decorations_width: &Width,
+    color: bool,
+    md: Option<&DiffLineMetadata>,
+    writer: &mut dyn Write,
+) -> io::Result<()> {
     let (mut draw_fn, pad, decoration_ansi_term_style) =
-        draw::get_draw_function(config.file_style.decoration_style);
+        draw::get_draw_function(file_style.decoration_style);
     let (text_style, decoration_ansi_term_style) = if color {
-        (config.file_style, decoration_ansi_term_style)
+        (file_style, decoration_ansi_term_style)
     } else {
         (Style::new(), ansi_term::Style::new())
     };
@@ -469,7 +524,7 @@ fn write_file_header(
             &format!("{}{}", formatted_name, if pad { " " } else { "" }),
             &format!("{}{}", display_name, if pad { " " } else { "" }),
             "",
-            &config.decorations_width,
+            decorations_width,
             text_style,
             decoration_ansi_term_style,
         )
@@ -521,7 +576,7 @@ fn render_code_reader<R: BufRead>(
     let mut raw_line = first_line;
     let mut have_line = true;
 
-    loop {
+    while stop_after.is_none_or(|end| lineno < end) {
         if have_line {
             have_line = false;
         } else {
@@ -532,11 +587,6 @@ fn render_code_reader<R: BufRead>(
             }
         }
         lineno += 1;
-        if let Some(end) = stop_after {
-            if lineno > end {
-                break;
-            }
-        }
         // Normalize CRLF -> LF and ensure trailing newline for Painter.
         if raw_line.ends_with("\r\n") {
             raw_line.truncate(raw_line.len() - 2);
@@ -611,7 +661,7 @@ pub(crate) fn line_number_gutter(number: &str, separator_style: Style) -> String
     format!("{number} {separator} ")
 }
 
-#[cfg(feature = "gitu")]
+#[cfg(feature = "tui")]
 #[allow(clippy::too_many_arguments)]
 fn render_markdown_output(
     content: &str,
@@ -708,7 +758,7 @@ fn render_markdown_output(
 
 /// Remove OSC 8 hyperlink open/close sequences (`\x1b]8;...;...\x1b\\` or `\x07`) while keeping
 /// the visible link text intact.
-#[cfg(feature = "gitu")]
+#[cfg(feature = "tui")]
 fn strip_osc8_hyperlinks(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut rest = s;

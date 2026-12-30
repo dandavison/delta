@@ -1,23 +1,36 @@
 # Full --help output
 
 ```txt
-A viewer for git and diff output. `delta tui` runs it as an interactive git
-client and pager: see `delta tui --help`.
+A viewer for git and diff output. `delta tui` (experimental), or `delta`
+alone in a git repository, runs it in interactive mode. For a coding agent to
+tell you what delta can do, and set it up and configure it, give it the
+output of `delta --agent-instructions`.
 
 Usage: delta [OPTIONS] [MINUS_FILE] [PLUS_FILE]
 
 Arguments:
   [MINUS_FILE]
-          First file to be compared when delta is being used to diff two
-          files.
+          File to display when passed as a single argument, or the first file
+          to be compared when delta is being used to diff two files.
 
-          `delta file1 file2` is equivalent to `diff -u file1 file2 | delta`.
+          `delta file.patch` displays a diff/patch file (use `-` to read from
+          stdin). `delta file1 file2` is equivalent to `diff -u file1 file2 |
+          delta`.
 
   [PLUS_FILE]
           Second file to be compared when delta is being used to diff two
           files
 
 Options:
+      --agent-instructions
+          Print instructions for a coding agent on helping you use delta and
+          delta tui.
+
+          They say what delta and delta tui can do, how to set them up and
+          configure them, and how to review code with you in delta tui. They
+          are a skill: markdown with YAML front matter, which can be saved as
+          a SKILL.md. Same as `delta tui --agent-instructions`.
+
       --blame-code-style <STYLE>
           Style string for the code section of a git blame line.
 
@@ -30,8 +43,9 @@ Options:
       --blame-format <FMT>
           Format string for git blame commit metadata.
 
-          Available placeholders are "{timestamp}", "{author}", and
-          "{commit}".
+          Available placeholders are "{timestamp}", "{author}", "{initials}",
+          and "{commit}". "{initials}" is the first character of each word in
+          the author name, e.g. "JD" for "John Doe".
 
           [default: "{timestamp:<15} {author:<15.14} {commit:<8}"]
 
@@ -99,7 +113,10 @@ Options:
 
       --commit-regex <REGEX>
           Regular expression used to identify the commit line when parsing
-          git output
+          git output.
+
+          `delta tui` takes the commit from what a group named `commit`
+          matched, or else from the word after the match.
 
           [default: "^commit "]
 
@@ -111,8 +128,17 @@ Options:
 
           [default: raw]
 
+      --compact-headers
+          Skip the extra blank line before file and hunk headers.
+
+          This leaves blank lines from the input unchanged.
+
       --dark
           Use default colors appropriate for a dark terminal background.
+
+          Without --dark or --light, delta asks the terminal for its
+          background color (see --detect-dark-light). Settings in a [delta
+          "dark"] git config section apply when delta uses dark colors.
 
           For more control, see the style options and --syntax-theme.
 
@@ -130,6 +156,11 @@ Options:
           its colors.
 
           Ignored if either `--dark` or `--light` is specified.
+
+          If delta does not query the terminal, or gets no answer, it uses
+          dark colors, or light ones if --syntax-theme is a light theme.
+          Programs that run delta in their own terminal, such as lazygit, may
+          not answer; use --dark or --light there.
 
           Querying the terminal for its colors requires "exclusive" access
           since delta reads/writes from the terminal and enables/disables raw
@@ -307,6 +338,11 @@ Options:
 
           [possible values: ripgrep, classic]
 
+      --cat-highlight-line-style <STYLE>
+          Style string for lines highlighted by `delta cat -H`.
+
+          See STYLES section.
+
       --grep-match-line-style <STYLE>
           Style string for matching lines of grep output.
 
@@ -443,6 +479,10 @@ Options:
 
       --light
           Use default colors appropriate for a light terminal background.
+
+          Without --dark or --light, delta asks the terminal for its
+          background color (see --detect-dark-light). Settings in a [delta
+          "light"] git config section apply when delta uses light colors.
 
           For more control, see the style options and --syntax-theme.
 
@@ -840,13 +880,6 @@ Options:
           [default: auto]
           [possible values: auto, always, never]
 
-      --agent-instructions
-          Print instructions for AI agents on using delta.
-
-          They are a skill: markdown with YAML front matter, which can be
-          saved as a SKILL.md. For now they cover reviewing code with a
-          person in delta tui. Same as `delta tui --agent-instructions`.
-
       --whitespace-error-style <STYLE>
           Style string for whitespace errors.
 
@@ -969,18 +1002,20 @@ Features
   [delta]
       features = my-highlight-styles-colors-feature my-line-number-styles-feature
 
-  If more than one feature sets the same option, the last one wins, with two
-  exceptions. A section with the same name as a builtin feature, such as
-  [delta "side-by-side"], beats every other feature while that builtin
-  feature is in effect. And what a switch feature (side-by-side,
-  line-numbers, keep-plus-minus-markers, navigate, hyperlinks) sets besides
-  its own option, such as side-by-side's line-number formats, is a default
-  that any of your features beats.
+  If more than one feature sets the same option, the last one wins, except
+  that what a switch feature (side-by-side, line-numbers,
+  keep-plus-minus-markers, navigate, hyperlinks) sets besides its own option,
+  such as side-by-side's line-number formats, is a default that any of your
+  features beats.
 
-  If an option is present in the [delta] section, then features are not
-  considered at all. The exception is a switch feature named in --features or
-  DELTA_FEATURES, which is the same as its flag: DELTA_FEATURES=+side-by-side
-  turns side-by-side on even if [delta] has side-by-side = false.
+  An option set in the [delta] section beats every feature of your own, even
+  one named in --features or DELTA_FEATURES. So does an option set in the
+  section for the current mode ([delta "dark"] or [delta "light"]), or in a
+  section with the same name as a builtin feature in effect, such as [delta
+  "side-by-side"]; these two beat [delta]. A builtin feature named on the
+  command line beats all of these: delta --raw shows raw file headers even if
+  [delta] sets file-style, and DELTA_FEATURES=+side-by-side turns
+  side-by-side on even if [delta] has side-by-side = false.
 
   If you want an option to be fully overridable by a feature and also have a
   non default value when no features are used, then you need to define a

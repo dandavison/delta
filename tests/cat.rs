@@ -2,6 +2,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
 struct TempDir(PathBuf);
 
@@ -236,7 +237,7 @@ fn cat_reads_stdin_with_language_and_file_name() {
     );
 }
 
-#[cfg(feature = "gitu")]
+#[cfg(feature = "tui")]
 #[test]
 fn cat_renders_markdown_and_respects_hyperlinks() {
     let dir = TempDir::new();
@@ -324,7 +325,7 @@ fn cat_renders_markdown_and_respects_hyperlinks() {
 
 /// `delta cat` renders a markdown file by default. `--render-markdown=false` shows its source,
 /// and `--render-markdown` renders it even when the features turn rendering off.
-#[cfg(feature = "gitu")]
+#[cfg(feature = "tui")]
 #[test]
 fn cat_renders_markdown_by_default_and_render_markdown_overrides_the_features() {
     let dir = TempDir::new();
@@ -839,6 +840,29 @@ fn cat_extension_and_language_flag_take_precedence_over_shebang() {
 }
 
 #[test]
+fn cat_reports_a_directory_and_continues_with_the_next_file() {
+    let dir = TempDir::new();
+    std::fs::create_dir(dir.path().join("subdir")).unwrap();
+    std::fs::write(dir.path().join("hello.txt"), "hello\n").unwrap();
+
+    let out = delta()
+        .current_dir(dir.path())
+        .args([
+            "--no-gitconfig",
+            "--paging=never",
+            "cat",
+            "subdir",
+            "hello.txt",
+        ])
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(out.stdout, b"hello\n");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("subdir"));
+}
+
+#[test]
 fn cat_outputs_input_bytes_unchanged_when_piped() {
     let dir = TempDir::new();
     let content: &[u8] = b"fn main() {\r\n\tlet s = \"\xff\";\n}";
@@ -996,4 +1020,57 @@ fn strip_sgr(s: &str) -> String {
     }
     out.push_str(rest);
     out
+}
+
+fn assert_cat_finishes_bounded_stdin_ranges(color: &str) {
+    let mut child = delta()
+        .args([
+            "--no-gitconfig",
+            "--paging=never",
+            "--color-only",
+            "cat",
+            color,
+            "--lines=2",
+            "--lines=4",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    stdin.write_all(b"one\ntwo\nthree\nfour\n").unwrap();
+    stdin.flush().unwrap();
+
+    // Keep the pipe open: the last requested line, not EOF, should end the read.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while child.try_wait().unwrap().is_none() {
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            child.wait().unwrap();
+            panic!("delta cat {} waited past the last line", color);
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let out = child.wait_with_output().unwrap();
+    drop(stdin);
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        strip_sgr(&String::from_utf8_lossy(&out.stdout)),
+        "two\nfour\n"
+    );
+}
+
+#[test]
+fn cat_finishes_bounded_stdin_ranges_without_color() {
+    assert_cat_finishes_bounded_stdin_ranges("--color=never");
+}
+
+#[test]
+fn cat_finishes_bounded_stdin_ranges_with_color() {
+    assert_cat_finishes_bounded_stdin_ranges("--color=always");
 }
