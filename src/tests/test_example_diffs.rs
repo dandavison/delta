@@ -1115,6 +1115,42 @@ src/align.rs
     }
 
     #[test]
+    fn test_file_style_omit_preserves_renames_and_copies_when_hunk_headers_show_paths() {
+        let args = [
+            "--file-style",
+            "omit",
+            "--hunk-header-style",
+            "file line-number",
+            "--right-arrow=->",
+        ];
+        DeltaTest::with_args(&args)
+            .with_input(RENAMED_FILE_INPUT)
+            .expect_contains_once("renamed: a.py -> b.py\n");
+        DeltaTest::with_args(&args)
+            .with_input(GIT_DIFF_WITH_COPIED_FILE)
+            .expect_contains_once("copied: first_file -> copied_file\n");
+        DeltaTest::with_args(&args)
+            .with_input(RENAMED_FILE_WITH_CHANGES_INPUT)
+            .expect_contains_once(
+                "renamed: Casks/font-dejavusansmono-nerd-font.rb -> Casks/font-dejavu-sans-mono-nerd-font.rb\n",
+            );
+    }
+
+    #[test]
+    fn test_file_style_omit_can_hide_paths_for_renames_and_copies() {
+        let config = integration_test_utils::make_config_from_args(&[
+            "--file-style",
+            "omit",
+            "--hunk-header-style",
+            "line-number",
+        ]);
+        let renamed = integration_test_utils::run_delta(RENAMED_FILE_INPUT, &config);
+        assert!(!renamed.contains("renamed: a.py"));
+        let copied = integration_test_utils::run_delta(GIT_DIFF_WITH_COPIED_FILE, &config);
+        assert!(!copied.contains("copied: first_file"));
+    }
+
+    #[test]
     fn test_file_style_box() {
         _do_test_file_style_box(&[
             "--file-style",
