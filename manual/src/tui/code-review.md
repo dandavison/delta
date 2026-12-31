@@ -68,7 +68,9 @@ An agent session is a conversation with an agent, with its history. Tell delta w
     agent = codex delta tui acp codex
 ```
 
-When you send a message in a new thread, delta lists your agents' sessions, with the title and directory of each, and whether it is open. Choose one, or a new session. The reply appears in the thread, and your later messages in the thread go to the same session. The thread's first row says which session that is.
+When you send a message in a new thread, delta lists your agents' sessions, with the title and directory of each, and whether it is open, those in this directory first. Choose one, or a new session: typing an agent's name, as `claude`, selects a new session of it. The reply appears in the thread, and your later messages in the thread go to the same session. An agent's reply says which session it is from, with the session's directory, when that is not the session of the reply before it, and the box you write a reply in says where it will go.
+
+The agent is sent what you would type to it yourself: where the comment is, with the file's full path, the lines it is on, and what you wrote. It answers as it would answer you, and delta puts its answer in the thread.
 
 `delta tui acp` speaks the [Agent Client Protocol](https://agentclientprotocol.com) (ACP) to delta. For each message it finds out where the session is:
 
@@ -115,7 +117,7 @@ A walkthrough is a branch's diff in chapters, in an order that explains the chan
 
 ## Command line
 
-`delta tui threads` reads, writes and imports comments, and `delta tui review` syncs reviews with GitHub. They are for scripts and agents; see `delta tui threads -h` and `delta tui review -h`.
+`delta tui threads` reads, writes and imports comments, and `delta tui review` syncs reviews with GitHub. `delta tui sessions` lists your agents' sessions, and `delta tui send` sends a message to one and prints its reply. They are for scripts and agents; see `delta tui threads -h`, `delta tui review -h` and `delta tui send -h`.
 
 ## Storage
 
