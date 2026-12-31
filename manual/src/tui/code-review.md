@@ -63,10 +63,12 @@ An agent session is a conversation with an agent, with its history. A message ca
 
 | the session | how delta knows | how the message gets there | how progress and the reply come back | what you set up |
 |---|---|---|---|---|
-| is new | you choose a new session | delta starts the agent | the agent sends them to delta | the command that starts the agent (`agent` in git config) |
-| exists, and no program has it open | you choose the session | delta starts the agent, which continues the session | the agent sends them to delta | the command that starts the agent (`agent` in git config) |
-| is open in another program, and its agent is listening | `delta tui threads listen` is running | the agent collects the message | the agent runs `delta tui threads progress` and `delta tui threads reply` | nothing in git config: ask the agent to listen |
-| is open in another program, and its agent is not listening | you choose the session, and your `choose-session` command says it is open | a command of yours sends the message to that program | your command prints them | the command that sends the message (`live-session-command` in git config) |
+| is new | `choose-session` prints `new <agent>`, or you press `enter` at the prompt for an ID | delta runs the agent's ACP command as a child process: `session/new`, then `session/prompt` with the message | `session/update` notifications on the process's stdout are progress. The agent's last text before the turn ends is the reply | `agent = <name> <ACP command>`, such as `claude-agent-acp` |
+| exists, and no program has it open | `choose-session` prints `<session> <agent>`, or you type the ID | as above, but with `session/resume`, or `session/load` if the agent can't resume | as above | as above |
+| is open in another program, and its agent is listening | `delta tui threads listen` holds a lock file while it runs | the message is written to delta's SQLite database. `threads listen`, which polls it, prints the message and exits, which wakes the agent | the agent runs `delta tui threads progress` and `delta tui threads reply`, which write to the database | the agent has delta's skill, and you ask it to listen |
+| is open in another program, and its agent is not listening | `choose-session` prints `<session> <agent> live` | delta runs `live-session-command` with the message on stdin. The command might paste it into the agent's terminal | the command's stdout: JSON lines, `{"type":"progress","body":"..."}` and `{"type":"reply","body":"..."}`. The command has to get these from the agent somehow, such as from its transcript file | `live-session-command` |
+
+ACP is the [Agent Client Protocol](https://agentclientprotocol.com): JSON-RPC over the agent process's stdin and stdout. delta runs one process for each message, and it exits after the reply. The session's ID is stored with the agent's comments, so that the next message in the thread resumes the same session.
 
 If a session is open in another program and there is no way to send to it, delta refuses to send the message.
 
