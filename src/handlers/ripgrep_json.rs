@@ -14,7 +14,13 @@ pub fn parse_line(line: &str) -> Option<grep::GrepLine<'_>> {
         Some(ripgrep_line) => {
             // A real line of rg --json output, i.e. either of type "match" or
             // "context".
-            let mut code = ripgrep_line.data.lines.text;
+            let mut submatches: Vec<_> = ripgrep_line
+                .data
+                .submatches
+                .iter()
+                .map(|m| (m.start, m.end))
+                .collect();
+            let mut code = ripgrep_line.data.lines.into_string(&mut submatches)?;
             // Keep newlines so the syntax highlighter handles C-style line comments
             // correctly. Also remove \r, see [EndCRLF] in src/delta.rs, but this time
             // it is syntect which adds an ANSI escape sequence in between \r\n later.
@@ -26,16 +32,9 @@ pub fn parse_line(line: &str) -> Option<grep::GrepLine<'_>> {
                 grep_type: crate::config::GrepType::Ripgrep,
                 line_type: ripgrep_line._type,
                 line_number: ripgrep_line.data.line_number,
-                path: Cow::from(ripgrep_line.data.path.text),
+                path: Cow::from(ripgrep_line.data.path.into_string(&mut [])?),
                 code: Cow::from(code),
-                submatches: Some(
-                    ripgrep_line
-                        .data
-                        .submatches
-                        .iter()
-                        .map(|m| (m.start, m.end))
-                        .collect(),
-                ),
+                submatches: Some(submatches),
             })
         }
         None => {
@@ -103,9 +102,62 @@ struct RipGrepLineData {
     submatches: Vec<RipGrepLineSubmatch>,
 }
 
+/// Text that is not valid UTF-8, e.g. a line of a Latin-1 file, is emitted by ripgrep as
+/// `{"bytes": "<base64>"}` instead of `{"text": "..."}`.
 #[derive(Deserialize, PartialEq, Debug)]
-struct RipGrepLineText {
-    text: String,
+#[serde(rename_all = "lowercase")]
+enum RipGrepLineText {
+    Text(String),
+    Bytes(String),
+}
+
+impl RipGrepLineText {
+    /// Return the text, with U+FFFD in place of invalid UTF-8 as for all other input. The
+    /// `submatches`, which are in order, are updated to be offsets in the returned text.
+    fn into_string(self, submatches: &mut [(usize, usize)]) -> Option<String> {
+        let bytes = match self {
+            RipGrepLineText::Text(text) => return Some(text),
+            RipGrepLineText::Bytes(base64) => decode_base64(&base64)?,
+        };
+        let mut text = String::with_capacity(bytes.len());
+        let mut n_bytes = 0; // number of bytes that are in `text` so far
+        let mut offsets = submatches.iter_mut().flat_map(|(a, b)| [a, b]).peekable();
+        for chunk in bytes.utf8_chunks() {
+            text.push_str(chunk.valid());
+            n_bytes += chunk.valid().len();
+            while let Some(offset) = offsets.next_if(|offset| **offset <= n_bytes) {
+                *offset = text.len() - (n_bytes - *offset);
+            }
+            if !chunk.invalid().is_empty() {
+                text.push(char::REPLACEMENT_CHARACTER);
+                n_bytes += chunk.invalid().len();
+            }
+        }
+        offsets.for_each(|offset| *offset = text.len());
+        Some(text)
+    }
+}
+
+fn decode_base64(base64: &str) -> Option<Vec<u8>> {
+    let mut decoded = Vec::with_capacity(base64.len() / 4 * 3);
+    let (mut buffer, mut n_bits) = (0u32, 0);
+    for c in base64.trim_end_matches('=').bytes() {
+        let sextet = match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        };
+        buffer = buffer << 6 | u32::from(sextet);
+        n_bits += 6;
+        if n_bits >= 8 {
+            n_bits -= 8;
+            decoded.push((buffer >> n_bits) as u8);
+        }
+    }
+    Some(decoded)
 }
 
 #[derive(Deserialize, PartialEq, Debug)]
@@ -191,16 +243,12 @@ mod tests {
             RipGrepLine {
                 _type: grep::LineType::Match,
                 data: RipGrepLineData {
-                    path: RipGrepLineText {
-                        text: "src/cli.rs".into()
-                    },
-                    lines: RipGrepLineText {
-                        text: "    fn from_clap_and_git_config(\n".into(),
-                    },
+                    path: RipGrepLineText::Text("src/cli.rs".into()),
+                    lines: RipGrepLineText::Text("    fn from_clap_and_git_config(\n".into()),
                     line_number: None,
                     absolute_offset: 35837,
                     submatches: vec![RipGrepLineSubmatch {
-                        _match: RipGrepLineText { text: "fn".into() },
+                        _match: RipGrepLineText::Text("fn".into()),
                         start: 4,
                         end: 6
                     }]
@@ -218,52 +266,48 @@ mod tests {
             RipGrepLine {
                 _type: grep::LineType::Match,
                 data: RipGrepLineData {
-                    path: RipGrepLineText {
-                        text: "src/handlers/submodule.rs".into()
-                    },
-                    lines: RipGrepLineText {
-                        text: "                        .paint(minus_commit.chars().take(7).collect::<String>()),\n".into(),
-                    },
+                    path: RipGrepLineText::Text("src/handlers/submodule.rs".into()),
+                    lines: RipGrepLineText::Text("                        .paint(minus_commit.chars().take(7).collect::<String>()),\n".into()),
                     line_number: Some(41),
                     absolute_offset: 1430,
                     submatches: vec![
                         RipGrepLineSubmatch {
-                            _match: RipGrepLineText { text: "(".into() },
+                            _match: RipGrepLineText::Text("(".into()),
                             start: 30,
                             end: 31
                         },
                         RipGrepLineSubmatch {
-                            _match: RipGrepLineText { text: "(".into() },
+                            _match: RipGrepLineText::Text("(".into()),
                             start: 49,
                             end: 50
                         },
                         RipGrepLineSubmatch {
-                            _match: RipGrepLineText { text: ")".into() },
+                            _match: RipGrepLineText::Text(")".into()),
                             start: 50,
                             end: 51
                         },
                         RipGrepLineSubmatch {
-                            _match: RipGrepLineText { text: "(".into() },
+                            _match: RipGrepLineText::Text("(".into()),
                             start: 56,
                             end: 57
                         },
                         RipGrepLineSubmatch {
-                            _match: RipGrepLineText { text: ")".into() },
+                            _match: RipGrepLineText::Text(")".into()),
                             start: 58,
                             end: 59
                         },
                         RipGrepLineSubmatch {
-                            _match: RipGrepLineText { text: "(".into() },
+                            _match: RipGrepLineText::Text("(".into()),
                             start: 77,
                             end: 78
                         },
                         RipGrepLineSubmatch {
-                            _match: RipGrepLineText { text: ")".into() },
+                            _match: RipGrepLineText::Text(")".into()),
                             start: 78,
                             end: 79
                         },
                         RipGrepLineSubmatch {
-                            _match: RipGrepLineText { text: ")".into() },
+                            _match: RipGrepLineText::Text(")".into()),
                             start: 79,
                             end: 80
                         },
@@ -271,6 +315,36 @@ mod tests {
                 }
             }
         )
+    }
+
+    #[test]
+    fn test_rg_json_line_that_is_not_utf8() {
+        // Output of `rg --json tea menu.txt` where menu.txt contains "caf\xe9: tea or iced tea\n"
+        let data = r#"{"type":"begin","data":{"path":{"text":"menu.txt"}}}
+{"type":"match","data":{"path":{"text":"menu.txt"},"lines":{"bytes":"Y2Fm6TogdGVhIG9yIGljZWQgdGVhCg=="},"line_number":1,"absolute_offset":0,"submatches":[{"match":{"text":"tea"},"start":6,"end":9},{"match":{"text":"tea"},"start":18,"end":21}]}}
+{"type":"end","data":{"path":{"text":"menu.txt"},"binary_offset":null,"stats":{"elapsed":{"secs":0,"nanos":154667,"human":"0.000155s"},"searches":1,"searches_with_match":1,"bytes_searched":22,"bytes_printed":273,"matched_lines":1,"matches":2}}}
+"#;
+        let result = DeltaTest::with_args(&[]).explain_ansi().with_input(data);
+        assert_snapshot!(result.output, @r#"
+        (purple)menu.txt(normal) 
+        (green)1(normal):(231)caf�: (normal 28)tea(231) or iced (normal 28)tea(normal)
+        "#);
+    }
+
+    #[test]
+    fn test_deserialize_bytes() {
+        // Matches in "\xff\xfe \xe9\xe8!", in a file named "caf\xe9"
+        let line = r#"{"type":"match","data":{"path":{"bytes":"Y2Fm6Q=="},"lines":{"bytes":"//4g6egh"},"line_number":1,"absolute_offset":0,"submatches":[{"match":{"bytes":"//4="},"start":0,"end":2},{"match":{"bytes":"6egh"},"start":3,"end":6}]}}"#;
+        let grep_line = parse_line(line).unwrap();
+        assert_eq!(grep_line.path, "caf\u{fffd}");
+        assert_eq!(grep_line.code, "\u{fffd}\u{fffd} \u{fffd}\u{fffd}!");
+        let matches: Vec<_> = grep_line
+            .submatches
+            .iter()
+            .flatten()
+            .map(|&(start, end)| &grep_line.code[start..end])
+            .collect();
+        assert_eq!(matches, ["\u{fffd}\u{fffd}", "\u{fffd}\u{fffd}!"]);
     }
 
     #[test]
