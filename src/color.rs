@@ -98,12 +98,64 @@ pub fn ansi_16_color_name_to_number(name: &str) -> Option<u8> {
 }
 
 fn ansi_16_color_number_to_name(n: u8) -> Option<&'static str> {
-    for (k, _n) in &*ANSI_16_COLORS {
-        if *_n == n {
-            return Some(*k);
+    // Several numbers have multiple accepted names in `ANSI_16_COLORS`
+    // (e.g. "magenta"/"purple", "brightblack"/"bright-black"), so looking a
+    // number up by iterating that map returned whichever synonym happened to
+    // come first in hash order, varying between runs. Return the canonical
+    // name documented in `--help` instead.
+    Some(match n {
+        0 => "black",
+        1 => "red",
+        2 => "green",
+        3 => "yellow",
+        4 => "blue",
+        5 => "magenta",
+        6 => "cyan",
+        7 => "white",
+        8 => "brightblack",
+        9 => "brightred",
+        10 => "brightgreen",
+        11 => "brightyellow",
+        12 => "brightblue",
+        13 => "brightmagenta",
+        14 => "brightcyan",
+        15 => "brightwhite",
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_ansi_16_color_number_to_name_is_canonical() {
+        let expected = [
+            "black",
+            "red",
+            "green",
+            "yellow",
+            "blue",
+            "magenta",
+            "cyan",
+            "white",
+            "brightblack",
+            "brightred",
+            "brightgreen",
+            "brightyellow",
+            "brightblue",
+            "brightmagenta",
+            "brightcyan",
+            "brightwhite",
+        ];
+        for (n, name) in expected.iter().enumerate() {
+            assert_eq!(ansi_16_color_number_to_name(n as u8), Some(*name));
+            // The canonical name must round-trip to the same number.
+            assert_eq!(ansi_16_color_name_to_number(name), Some(n as u8));
+            assert_eq!(color_to_string(Color::Fixed(n as u8)), *name);
         }
+        assert_eq!(ansi_16_color_number_to_name(16), None);
     }
-    None
 }
 
 /// The color mode determines some default color choices
