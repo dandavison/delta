@@ -18,7 +18,7 @@ end-to-end-test: build
 	./tests/test_navigate_less_history_file
 
 shell-completion:
-	for shell in bash fish zsh; do ./target/release/delta --generate-completion $$shell > etc/completion/completion.$$shell; done
+	for shell in bash fish zsh; do ./target/release/delta --generate-completion $$shell > etc/completion/completion.$$shell || exit 1; done
 
 # Piped, delta wraps --help at a fixed width, so the page does not depend on the terminal
 help-output: build

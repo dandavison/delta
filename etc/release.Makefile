@@ -28,7 +28,8 @@ $(BUMP_VERSION_SENTINEL): | check-environment
 	@echo Bumping version in Cargo.toml
 	perl -pi -e "s,^version = \"$$DELTA_OLD_VERSION\",version = \"$$DELTA_NEW_VERSION\",g" Cargo.toml
 	cargo build --release
-	git add Cargo.toml Cargo.lock
+	$(MAKE) shell-completion
+	git add Cargo.toml Cargo.lock etc/completion
 	git commit -m "Bump version" || true
 	touch $(BUMP_VERSION_SENTINEL)
 
