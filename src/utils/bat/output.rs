@@ -2,7 +2,7 @@
 // src/output.rs
 // See src/utils/bat/LICENSE
 use std::ffi::OsString;
-use std::io::{self, Write};
+use std::io::{self, IsTerminal, Write};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 
@@ -85,7 +85,10 @@ impl OutputType {
         use self::PagingMode::*;
         Ok(match mode {
             Always => OutputType::try_pager(env, false, pager, config)?,
-            QuitIfOneScreen => OutputType::try_pager(env, true, pager, config)?,
+            // Like git, page only when the output is going to a terminal.
+            QuitIfOneScreen if io::stdout().is_terminal() => {
+                OutputType::try_pager(env, true, pager, config)?
+            }
             Capture => OutputType::Capture,
             _ => OutputType::stdout(),
         })

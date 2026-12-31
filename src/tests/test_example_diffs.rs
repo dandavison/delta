@@ -239,6 +239,29 @@ index 0123456..1234567 100644
     }
 
     #[test]
+    fn test_diff_recursive_normal_format_is_passed_through() {
+        // `diff -r` without `-u` follows each `diff` line with the normal format, which delta
+        // doesn't parse. Its lines used to be skipped as diff header lines.
+        DeltaTest::with_args(&["--width", "30"])
+            .with_input(DIFF_RECURSIVE_NORMAL_FORMAT)
+            .expect_after_skip(
+                1,
+                r#"
+            Only in a: just_a
+            ──────────────────────────────
+            diff -r a/changed b/changed
+            2c2
+            < old
+            ---
+            > new
+            diff -r a/more b/more
+            1a2,3
+            > added 1
+            > added 2"#,
+            );
+    }
+
+    #[test]
     #[ignore] // Ideally, delta would make this test pass. See #121.
     fn test_delta_ignores_non_diff_input() {
         let config = integration_test_utils::make_config_from_args(&[]);
@@ -325,6 +348,20 @@ index 0123456..1234567 100644
             some_submodule
             ──────────────────────────────
             ca030fd1a022..803be42ca46a"#,
+            );
+    }
+
+    #[test]
+    fn test_sha256_submodule_diff() {
+        DeltaTest::with_args(&["--width", "30"])
+            .with_input(SUBMODULE_SHA256)
+            .inspect()
+            .expect_after_skip(
+                1,
+                r#"
+            some_submodule
+            ──────────────────────────────
+            52f6587fb667..d55607a5d722 (dirty)"#,
             );
     }
 
@@ -527,6 +564,159 @@ commit 94907c0f136f46dc46ffae2dc92dca9af7eb7c2e
             &config,
         );
         assert!(output.bytes().all(|b: u8| b != b'\r'));
+    }
+
+    /// A diff of one file whose hunk removes `minus` and adds `plus`, after one unchanged line.
+    fn diff_with_changed_lines(minus: &[&str], plus: &[&str]) -> String {
+        let mut diff = format!(
+            "\
+diff --git a/f.txt b/f.txt
+index 0000001..0000002 100644
+--- a/f.txt
++++ b/f.txt
+@@ -1,{} +1,{} @@
+ unchanged\r
+",
+            minus.len() + 1,
+            plus.len() + 1
+        );
+        for line in minus {
+            diff.push_str(&format!("-{line}\n"));
+        }
+        for line in plus {
+            diff.push_str(&format!("+{line}\n"));
+        }
+        diff
+    }
+
+    fn numbered_lines(line_ending: &str) -> Vec<String> {
+        (0..100).map(|i| format!("line {i}{line_ending}")).collect()
+    }
+
+    fn as_strs(lines: &[String]) -> Vec<&str> {
+        lines.iter().map(String::as_str).collect()
+    }
+
+    #[test]
+    fn test_line_endings_are_hidden_when_changed_lines_agree() {
+        let input = diff_with_changed_lines(&["a\r", "b\r"], &["a\r", "c\r"]);
+        for args in [&[][..], &["--side-by-side"], &["--color-only"]] {
+            let config = integration_test_utils::make_config_from_args(args);
+            let output = integration_test_utils::run_delta(&input, &config);
+            assert!(!output.contains(['\r', '␍']), "{:?}:\n{}", args, output);
+            assert!(!output.contains("Line endings"), "{:?}:\n{}", args, output);
+        }
+    }
+
+    #[test]
+    fn test_line_ending_changes_are_shown_on_each_line() {
+        for (minus, plus) in [(["a", "b"], ["a\r", "c"]), (["a\r", "b"], ["a", "c"])] {
+            let input = diff_with_changed_lines(&minus, &plus);
+            for args in [&[][..], &["--side-by-side"], &["--color-only"]] {
+                let config = integration_test_utils::make_config_from_args(args);
+                let output = strip_ansi_codes(&integration_test_utils::run_delta(&input, &config));
+                assert!(!output.contains('\r'), "{:?}:\n{}", args, output);
+                assert_eq!(output.matches('␍').count(), 1, "{:?}:\n{}", args, output);
+                assert!(output.contains("a␍"), "{:?}:\n{}", args, output);
+            }
+        }
+    }
+
+    #[test]
+    fn test_line_ending_changes_in_a_large_block_are_shown_once() {
+        let (lf, crlf) = (numbered_lines(""), numbered_lines("\r"));
+        for (minus, plus, annotation) in [
+            (&lf, &crlf, "\\ Line endings: LF → CRLF"),
+            (&crlf, &lf, "\\ Line endings: CRLF → LF"),
+        ] {
+            let input = diff_with_changed_lines(&as_strs(minus), &as_strs(plus));
+            for args in [&[][..], &["--side-by-side"]] {
+                let config = integration_test_utils::make_config_from_args(args);
+                let output = strip_ansi_codes(&integration_test_utils::run_delta(&input, &config));
+                assert!(!output.contains(['\r', '␍']), "{:?}:\n{}", args, output);
+                assert_eq!(
+                    output.matches(annotation).count(),
+                    1,
+                    "{:?}:\n{}",
+                    args,
+                    output
+                );
+            }
+            let config = integration_test_utils::make_config_from_args(&[]);
+            let output = strip_ansi_codes(&integration_test_utils::run_delta(&input, &config));
+            let lines: Vec<&str> = output.lines().collect();
+            let annotation_line = lines.iter().position(|l| *l == annotation);
+            let last_removed_line = lines.iter().position(|l| *l == "line 99");
+            assert_eq!(
+                annotation_line,
+                last_removed_line.map(|i| i + 1),
+                "{}",
+                output
+            );
+
+            // --color-only must emit one line per input line.
+            let config = integration_test_utils::make_config_from_args(&["--color-only"]);
+            let output = integration_test_utils::run_delta(&input, &config);
+            assert_eq!(output.lines().count(), input.lines().count(), "{}", output);
+        }
+    }
+
+    #[test]
+    fn test_line_ending_annotation_is_not_repeated_for_later_files() {
+        let (lf, crlf) = (numbered_lines(""), numbered_lines("\r"));
+        let converted = diff_with_changed_lines(&as_strs(&lf), &as_strs(&crlf));
+        let edited = diff_with_changed_lines(&as_strs(&lf), &["changed"]).replace("f.txt", "g.txt");
+        let config = integration_test_utils::make_config_from_args(&[]);
+        let output = strip_ansi_codes(&integration_test_utils::run_delta(
+            &format!("{converted}{edited}"),
+            &config,
+        ));
+        assert_eq!(output.matches("Line endings").count(), 1, "{}", output);
+    }
+
+    #[test]
+    fn test_line_ending_change_is_shown_only_on_the_changed_line() {
+        let input = diff_with_changed_lines(&["a\r", "b\r", "c\r"], &["A\r", "B\r", "c"]);
+        for args in [&[][..], &["--side-by-side"], &["--color-only"]] {
+            let config = integration_test_utils::make_config_from_args(args);
+            let output = strip_ansi_codes(&integration_test_utils::run_delta(&input, &config));
+            assert_eq!(output.matches('␍').count(), 1, "{:?}:\n{}", args, output);
+            assert!(output.contains("c␍"), "{:?}:\n{}", args, output);
+        }
+    }
+
+    #[test]
+    fn test_unchanged_mixed_line_endings_in_a_large_block_are_not_noted() {
+        let mixed = |prefix: &str| -> Vec<String> {
+            (0..100)
+                .map(|i| format!("{prefix}{i}{}", if i % 2 == 0 { "\r" } else { "" }))
+                .collect()
+        };
+        let input = diff_with_changed_lines(&as_strs(&mixed("a")), &as_strs(&mixed("b")));
+        let config = integration_test_utils::make_config_from_args(&[]);
+        let output = strip_ansi_codes(&integration_test_utils::run_delta(&input, &config));
+        assert!(!output.contains("Line endings"), "{}", output);
+    }
+
+    #[test]
+    fn test_line_ending_with_two_carriage_returns_writes_no_carriage_return() {
+        let input = diff_with_changed_lines(&["a"], &["a\r\r"]);
+        for args in [&[][..], &["--side-by-side"], &["--color-only"]] {
+            let config = integration_test_utils::make_config_from_args(args);
+            let output = integration_test_utils::run_delta(&input, &config);
+            assert!(!output.contains('\r'), "{:?}:\n{:?}", args, output);
+        }
+    }
+
+    #[test]
+    fn test_raw_output_keeps_line_endings() {
+        let input = format!(
+            "{}not a hunk line\r\n",
+            diff_with_changed_lines(&["a", "b\r"], &["a\r", "c\r"])
+        );
+        let config = integration_test_utils::make_config_from_args(&["--raw"]);
+        let output = integration_test_utils::run_delta(&input, &config);
+        assert_eq!(strip_ansi_codes(&output), input);
     }
 
     #[test]
@@ -850,6 +1040,40 @@ index 8e37a9e..6ce4863 100644
     }
 
     #[test]
+    fn test_compact_headers_preserves_blank_context_lines() {
+        let input = concat!(
+            "diff --git a/f b/f\n--- a/f\n+++ b/f\n",
+            "@@ -1,3 +1,3 @@\n before\n \n-old\n+new\n",
+            "@@ -7 +7 @@\n-foo\n+bar\n",
+        );
+        let mut args = vec![
+            "--file-decoration-style=none",
+            "--hunk-header-decoration-style=none",
+        ];
+        DeltaTest::with_args(&args)
+            .with_input(input)
+            .expect("\n\nf\n\n1: \nbefore\n\nold\nnew\n\n7: \nfoo\nbar\n");
+        args.push("--compact-headers");
+        DeltaTest::with_args(&args)
+            .with_input(input)
+            .expect("\nf\n1: \nbefore\n\nold\nnew\n7: \nfoo\nbar\n");
+    }
+
+    #[test]
+    fn test_compact_headers_without_visible_hunk_header() {
+        for style in ["omit", "syntax"] {
+            DeltaTest::with_args(&[
+                "--compact-headers",
+                "--file-style=omit",
+                "--hunk-header-style",
+                style,
+            ])
+            .with_input("--- a/f\n+++ b/f\n@@ -1 +1 @@\n-old\n+new\n")
+            .expect("\nold\nnew\n");
+        }
+    }
+
+    #[test]
     fn test_file_decoration_style_omit() {
         _do_test_file_style_no_decoration(&[
             "--file-style",
@@ -1060,6 +1284,7 @@ src/align.rs
             &["--color-only", "--line-numbers"],
             &["--color-only", "--side-by-side"],
             &["--color-only", "--side-by-side=hunk"],
+            &["--color-only", "--compact-headers"],
             &["--color-only", "--diff-highlight"],
             &["--color-only", "--diff-so-fancy"],
             &["--color-only", "--navigate"],
@@ -1168,7 +1393,7 @@ src/align.rs
         for (n, input_line) in input_lines.into_iter().enumerate() {
             // If config.line_numbers is enabled,
             // we should remove line_numbers decoration while checking.
-            let output_line = if config.line_numbers && n > 11 {
+            let output_line = if config.line_numbers && n > 10 {
                 &output_lines[n][14..]
             } else {
                 output_lines[n]
@@ -2245,25 +2470,25 @@ src/align.rs:71: impl<'a> Alignment<'a> { │
         (blue)─────────────────────────────(blue)┐(normal)
         (blue)71(normal):(231) (81)impl(231)<(203)'a(231)> (149)Alignment(231)<(203)'a(normal)> { (blue)│(normal)
         (blue)─────────────────────────────(blue)┘(normal)
-
-        (blue)│(238) 71 (blue)│(231)        (203)for(231) (i, x_i)(blue)↵(blue) │(238) 71 (blue)│(231)        (203)for(231) (i, x_i)(blue)↵(normal)
+        (blue)│(238) 71 (blue)│(normal)                     (blue) │(238) 71 (blue)│(normal)
+        (blue)│(238) 72 (blue)│(231)        (203)for(231) (i, x_i)(blue)↵(blue) │(238) 72 (blue)│(231)        (203)for(231) (i, x_i)(blue)↵(normal)
         (blue)│(238)    (blue)│(231) i(normal)n self.x.iter().en(reverse normal)→(blue) │(238)    (blue)│(231) i(normal)n self.x.iter().en(reverse normal)→(normal)
-        (blue)│(238) 72 (blue)│(231)            (203)for(231) (j, (blue)↵(blue) │(238) 72 (blue)│(231)            (203)for(231) (j, (blue)↵(normal)
+        (blue)│(238) 73 (blue)│(231)            (203)for(231) (j, (blue)↵(blue) │(238) 73 (blue)│(231)            (203)for(231) (j, (blue)↵(normal)
         (blue)│(238)    (blue)│(231)y_(normal)j) in self.y.iter((reverse normal)→(blue) │(238)    (blue)│(231)y_(normal)j) in self.y.iter((reverse normal)→(normal)
-        (blue)│(88) 73 (blue)│(231 52)                (81)let(231) (blue)↵(blue) │(28) 73 (blue)│(231 22)                (81)let(231) (blue)↵(normal)
+        (blue)│(88) 74 (blue)│(231 52)                (81)let(231) (blue)↵(blue) │(28) 74 (blue)│(231 22)                (81)let(231) (blue)↵(normal)
         (blue)│(88)    (blue)│(231 52)(l(normal 52)eft, diag, up) =(normal 124) ((normal 52) (blue) │(28)    (blue)│(231 22)(l(normal 22)eft, diag, up) =(normal)
-        (blue)│(88) 74 (blue)│(231 52)                    (blue)↵(blue) │(28) 74 (blue)│(231 22)                    (blue)↵(normal)
+        (blue)│(88) 75 (blue)│(231 52)                    (blue)↵(blue) │(28) 75 (blue)│(231 22)                    (blue)↵(normal)
         (blue)│(88)    (blue)│(231 52)se(normal 52)lf.index(i, j + 1),(blue) │(28)    (blue)│(231 28)((normal 22)s(normal 22)elf.index(i, j + 1(reverse normal)→(normal)
-        (blue)│(88) 75 (blue)│(231 52)                    (blue)↵(blue) │(238)    (blue)│(normal)
-        (blue)│(88)    (blue)│(231 52)se(normal 52)lf.index(i, j),(normal 52)    (blue) │(238)    (blue)│(normal)
         (blue)│(88) 76 (blue)│(231 52)                    (blue)↵(blue) │(238)    (blue)│(normal)
+        (blue)│(88)    (blue)│(231 52)se(normal 52)lf.index(i, j),(normal 52)    (blue) │(238)    (blue)│(normal)
+        (blue)│(88) 77 (blue)│(231 52)                    (blue)↵(blue) │(238)    (blue)│(normal)
         (blue)│(88)    (blue)│(231 52)se(normal 52)lf.index(i + 1, j),(blue) │(238)    (blue)│(normal)
-        (blue)│(88) 77 (blue)│(231 52)                );(normal 52)   (blue) │(238)    (blue)│(normal)
-        (blue)│(238) 78 (blue)│(231)                (81)let(231) (blue)↵(blue) │(238) 75 (blue)│(231)                (81)let(231) (blue)↵(normal)
+        (blue)│(88) 78 (blue)│(231 52)                );(normal 52)   (blue) │(238)    (blue)│(normal)
+        (blue)│(238) 79 (blue)│(231)                (81)let(231) (blue)↵(blue) │(238) 76 (blue)│(231)                (81)let(231) (blue)↵(normal)
         (blue)│(238)    (blue)│(231)ca(normal)ndidates = [       (blue) │(238)    (blue)│(231)ca(normal)ndidates = [
-        (blue)│(238) 79 (blue)│(231)                    (blue)↵(blue) │(238) 76 (blue)│(231)                    (blue)↵(normal)
-        (blue)│(238)    (blue)│(231)Ce(normal)ll {               (blue) │(238)    (blue)│(231)Ce(normal)ll {
         (blue)│(238) 80 (blue)│(231)                    (blue)↵(blue) │(238) 77 (blue)│(231)                    (blue)↵(normal)
+        (blue)│(238)    (blue)│(231)Ce(normal)ll {               (blue) │(238)    (blue)│(231)Ce(normal)ll {
+        (blue)│(238) 81 (blue)│(231)                    (blue)↵(blue) │(238) 78 (blue)│(231)                    (blue)↵(normal)
         (blue)│(238)    (blue)│(231)  (normal)  parent: left,    (blue) │(238)    (blue)│(231)  (normal)  parent: left,
         "###);
     }
@@ -2740,6 +2965,19 @@ Only in b/: just_b
 +This is different from a
 ";
 
+    const DIFF_RECURSIVE_NORMAL_FORMAT: &str = "\
+Only in a: just_a
+diff -r a/changed b/changed
+2c2
+< old
+---
+> new
+diff -r a/more b/more
+1a2,3
+> added 1
+> added 2
+";
+
     const DIFF_UNIFIED_CONCATENATED: &str = "\
 --- 1/x 2022-03-06 11:16:06.313403500 -0800
 +++ 2/x 2022-03-06 11:18:14.083403500 -0800
@@ -2779,6 +3017,17 @@ index ca030fd1a0..803be42ca4 160000
 @@ -1 +1 @@
 -Subproject commit ca030fd1a02225a6fc1a834c480276d9c97a8c6f
 +Subproject commit 803be42ca46af0fbc65b54a9abfb499389516939-dirty
+";
+
+    // A submodule in a repository created with `git init --object-format=sha256`
+    const SUBMODULE_SHA256: &str = "\
+diff --git a/some_submodule b/some_submodule
+index 52f6587..d55607a 160000
+--- a/some_submodule
++++ b/some_submodule
+@@ -1 +1 @@
+-Subproject commit 52f6587fb6678390ada11c0aa23d0335127a96e8241452b43d24df6b57d52277
++Subproject commit d55607a5d7224a7484ecd1c65907f3a4223002edc43d873c37fd77ff5a147e38-dirty
 ";
 
     const SUBMODULE_CLEAN: &str = "\

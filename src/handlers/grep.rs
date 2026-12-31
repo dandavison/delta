@@ -94,6 +94,11 @@ impl StateMachine<'_> {
         if !try_parse {
             return Ok(false);
         }
+        // --color-only keeps the input's text, which rg's JSON drawn as search results would
+        // not be: it is left as it is.
+        if self.config.color_only && self.line.starts_with('{') {
+            return Ok(false);
+        }
 
         // Try parse_raw_grep_line on raw_line, and fall back to parse_grep_line
         let raw_line = self.raw_line.clone(); // TODO: avoid clone
@@ -161,6 +166,7 @@ impl StateMachine<'_> {
             if !first_path {
                 writeln!(self.painter.writer)?;
             }
+            let file_osc = self.file_osc(&grep_line);
             handlers::hunk_header::write_line_of_code_with_optional_path_and_line_number(
                 "",
                 &[(0, 0)],
@@ -177,13 +183,14 @@ impl StateMachine<'_> {
                 &HunkHeaderIncludeCodeFragment::YesNoSpace,
                 "",
                 self.config,
-                "",
+                &file_osc,
                 &HunkHeaderIncludeBlankRowAbove::No,
             )?
         }
         if new_section {
             writeln!(self.painter.writer, "--")?;
         }
+        let line_osc = self.line_osc(&grep_line);
         // Emit the actual grep hit line
         let code_style_sections = match (&grep_line.line_type, &grep_line.submatches) {
             (LineType::Match, Some(_)) => {
@@ -242,9 +249,27 @@ impl StateMachine<'_> {
             &HunkHeaderIncludeCodeFragment::YesNoSpace,
             grep_line.line_type.file_path_separator(),
             self.config,
-            "",
+            &line_osc,
             &HunkHeaderIncludeBlankRowAbove::No,
         )
+    }
+
+    /// The OSC 1717 record of the header row of `grep_line`'s file: an `f` record, so that a host
+    /// such as delta tui knows the row's file. Empty when no host asked for records.
+    fn file_osc(&self, grep_line: &GrepLine) -> String {
+        self.painter
+            .diff_line_metadata
+            .as_ref()
+            .map_or(String::new(), |md| md.osc_for_file_header(&grep_line.path))
+    }
+
+    /// The OSC 1717 record of `grep_line`'s row: a `c` record with its line, or, for a line with
+    /// no line number, its file's `f` record. Empty when no host asked for records.
+    fn line_osc(&self, grep_line: &GrepLine) -> String {
+        match (&self.painter.diff_line_metadata, grep_line.line_number) {
+            (Some(md), Some(line)) => md.osc_for_cat_line(line, &grep_line.path),
+            _ => self.file_osc(grep_line),
+        }
     }
 
     fn emit_classic_format_grep_line(&mut self, grep_line: GrepLine) -> std::io::Result<()> {
@@ -254,6 +279,7 @@ impl StateMachine<'_> {
         ) {
             // Emit context header line (`git grep -W`)
             (LineType::ContextHeader, true) => {
+                let line_osc = self.line_osc(&grep_line);
                 handlers::hunk_header::write_line_of_code_with_optional_path_and_line_number(
                     &grep_line.code,
                     &[(grep_line.line_number.unwrap_or(0), 0)],
@@ -270,11 +296,13 @@ impl StateMachine<'_> {
                     &HunkHeaderIncludeCodeFragment::Yes,
                     grep_line.line_type.file_path_separator(),
                     self.config,
-                    "",
+                    &line_osc,
                     &HunkHeaderIncludeBlankRowAbove::No,
                 )?
             }
             _ => {
+                let line_osc = self.line_osc(&grep_line);
+                write!(self.painter.writer, "{line_osc}")?;
                 if self.config.navigate {
                     write!(
                         self.painter.writer,
@@ -446,7 +474,7 @@ fn make_output_config() -> GrepOutputConfig {
     match &*process::calling_process() {
         process::CallingProcess::GitGrep(command_line)
             if command_line.short_options.contains("-W")
-                || command_line.long_options.contains("--function-context") =>
+                || command_line.has_long_option("--function-context") =>
         {
             // --function-context is in effect: i.e. the entire function is
             // being displayed. In that case we don't render the first line as a
@@ -464,7 +492,7 @@ fn make_output_config() -> GrepOutputConfig {
         }
         process::CallingProcess::GitGrep(command_line)
             if command_line.short_options.contains("-p")
-                || command_line.long_options.contains("--show-function") =>
+                || command_line.has_long_option("--show-function") =>
         {
             // --show-function is in effect, i.e. the function header is being
             // displayed, along with matches within the function. Therefore we
@@ -694,11 +722,55 @@ pub fn parse_grep_line(line: &str) -> Option<GrepLine<'_>> {
             // `path=code` grep line. Skip heuristic parsing entirely.
             process::CallingProcess::GitGrep(command_line)
                 if command_line.short_options.contains("-h")
-                    || command_line.long_options.contains("--no-filename") =>
+                    || command_line.has_long_option("--no-filename") =>
             {
                 None
             }
-            process::CallingProcess::GitGrep(_) | process::CallingProcess::OtherGrep => [
+            // With these options git grep prints the file name alone on its
+            // own line, so there is no path/separator structure to parse.
+            process::CallingProcess::GitGrep(command_line)
+                if ["-l", "-L"]
+                    .iter()
+                    .any(|o| command_line.short_options.contains(*o))
+                    || [
+                        "--name-only",
+                        "--files-with-matches",
+                        "--files-without-match",
+                        "--heading",
+                    ]
+                    .iter()
+                    .any(|o| command_line.has_long_option(o)) =>
+            {
+                None
+            }
+            // Without context options git grep emits only match lines, whose
+            // separator is ':'. So the path is everything before the first
+            // ':', and may contain '-' and '='. With -n, the path is
+            // everything before the first ':<line number>:' instead, since
+            // when a revision is searched the path starts with the revision
+            // and a ':'. Without -n that case can't be told apart from a
+            // line whose contents contain a ':'.
+            process::CallingProcess::GitGrep(command_line)
+                if !git_grep_emits_context_lines(command_line) =>
+            {
+                if command_line.short_options.contains("-n")
+                    || command_line.has_long_option("--line-number")
+                {
+                    _parse_git_grep_match_line(&GIT_GREP_NUMBERED_MATCH_LINE_REGEX, line)
+                } else {
+                    _parse_git_grep_match_line(&GIT_GREP_MATCH_LINE_REGEX, line)
+                }
+            }
+            // `-L` is not included since it means `--follow` to rg.
+            process::CallingProcess::OtherGrep(command_line)
+                if command_line.short_options.contains("-l")
+                    || ["--files-with-matches", "--files-without-match"]
+                        .iter()
+                        .any(|o| command_line.has_long_option(o)) =>
+            {
+                None
+            }
+            process::CallingProcess::GitGrep(_) | process::CallingProcess::OtherGrep(_) => [
                 &*GREP_LINE_REGEX_ASSUMING_FILE_EXTENSION_AND_LINE_NUMBER,
                 &*GREP_LINE_REGEX_ASSUMING_FILE_EXTENSION_NO_SPACES,
                 &*GREP_LINE_REGEX_ASSUMING_FILE_EXTENSION,
@@ -711,6 +783,69 @@ pub fn parse_grep_line(line: &str) -> Option<GrepLine<'_>> {
     }
 }
 
+fn git_grep_emits_context_lines(command_line: &process::CommandLine) -> bool {
+    // `-<n>` is short for `-C <n>`.
+    command_line.short_options.iter().any(|o| {
+        ["-A", "-B", "-C", "-W", "-p"].contains(&o.as_str())
+            || o[1..].chars().all(|c| c.is_ascii_digit())
+    }) || [
+        "--after-context",
+        "--before-context",
+        "--context",
+        "--function-context",
+        "--show-function",
+    ]
+    .iter()
+    .any(|o| command_line.has_long_option(o))
+}
+
+lazy_static! {
+    static ref GIT_GREP_MATCH_LINE_REGEX: Regex = Regex::new(
+        r"(?x)
+^
+(                        # 1. file name (colons not allowed)
+    [^:|\ ]                # try to be strict about what a file path can start with
+    (?:[^:]*[^:\ ])?       # a file name cannot end with whitespace
+)
+:                        # match marker
+(?:([0-9]+):)?           # 2. optional: line number followed by second match marker
+(.*)                     # 3. code (i.e. line contents)
+$
+"
+    )
+    .unwrap();
+}
+
+lazy_static! {
+    static ref GIT_GREP_NUMBERED_MATCH_LINE_REGEX: Regex = Regex::new(
+        r"(?x)
+^
+(                        # 1. file name, possibly preceded by a revision and ':'
+    [^:|\ ]                # try to be strict about what a file path can start with
+    (?:.*?[^\ ])?          # a file name cannot end with whitespace
+)
+:                        # match marker
+([0-9]+)                 # 2. line number
+:                        # second match marker
+(.*)                     # 3. code (i.e. line contents)
+$
+"
+    )
+    .unwrap();
+}
+
+fn _parse_git_grep_match_line<'b>(regex: &Regex, line: &'b str) -> Option<GrepLine<'b>> {
+    let caps = regex.captures(line)?;
+    Some(GrepLine {
+        grep_type: GrepType::Classic,
+        path: caps.get(1).unwrap().as_str().into(),
+        line_number: caps.get(2).and_then(|m| m.as_str().parse().ok()),
+        line_type: LineType::Match,
+        code: caps.get(3).unwrap().as_str().into(),
+        submatches: None,
+    })
+}
+
 pub fn parse_raw_grep_line(raw_line: &str) -> Option<GrepLine<'_>> {
     // Early exit if we don't have an escape sequence
     if !raw_line.starts_with('\x1b') {
@@ -718,7 +853,7 @@ pub fn parse_raw_grep_line(raw_line: &str) -> Option<GrepLine<'_>> {
     }
     if !matches!(
         &*process::calling_process(),
-        process::CallingProcess::GitGrep(_) | process::CallingProcess::OtherGrep
+        process::CallingProcess::GitGrep(_) | process::CallingProcess::OtherGrep(_)
     ) {
         return None;
     }
@@ -935,10 +1070,8 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn test_parse_grep_n_match_file_name_with_dashes_and_no_extension() {
         // git grep -n
-        // This fails: we can't parse it currently.
         let fake_parent_grep_command =
             "/usr/local/bin/git --doesnt-matter grep --nor-this nor_this -- nor_this";
         let _args = FakeParentArgs::once(fake_parent_grep_command);
@@ -953,6 +1086,108 @@ mod tests {
                 code: "repo=$(mktemp -d)".into(),
                 submatches: None,
             })
+        );
+    }
+
+    #[test]
+    fn test_parse_grep_match_file_name_with_dashes_and_no_extension() {
+        let fake_parent_grep_command =
+            "/usr/local/bin/git --doesnt-matter grep --nor-this nor_this -- nor_this";
+        let _args = FakeParentArgs::once(fake_parent_grep_command);
+
+        assert_eq!(
+            parse_grep_line("foo-bar:content"),
+            Some(GrepLine {
+                grep_type: GrepType::Classic,
+                path: "foo-bar".into(),
+                line_number: None,
+                line_type: LineType::Match,
+                code: "content".into(),
+                submatches: None,
+            })
+        );
+    }
+
+    #[test]
+    fn test_parse_grep_n_match_in_revision() {
+        // git grep -n needle HEAD: the path is preceded by the revision and a colon.
+        let fake_parent_grep_command = "/usr/local/bin/git --doesnt-matter grep -n needle HEAD";
+        let _args = FakeParentArgs::for_scope(fake_parent_grep_command);
+
+        assert_eq!(
+            parse_grep_line("HEAD:src/foo-bar.rs:3:let x = a:4:b;"),
+            Some(GrepLine {
+                grep_type: GrepType::Classic,
+                path: "HEAD:src/foo-bar.rs".into(),
+                line_number: Some(3),
+                line_type: LineType::Match,
+                code: "let x = a:4:b;".into(),
+                submatches: None,
+            })
+        );
+        assert_eq!(
+            parse_grep_line("src/foo-bar.rs:3:let x = a:4:b;"),
+            Some(GrepLine {
+                grep_type: GrepType::Classic,
+                path: "src/foo-bar.rs".into(),
+                line_number: Some(3),
+                line_type: LineType::Match,
+                code: "let x = a:4:b;".into(),
+                submatches: None,
+            })
+        );
+    }
+
+    #[test]
+    fn test_parse_grep_binary_file_message_not_misparsed_as_path() {
+        let fake_parent_grep_command =
+            "/usr/local/bin/git --doesnt-matter grep --nor-this nor_this -- nor_this";
+        let _args = FakeParentArgs::once(fake_parent_grep_command);
+
+        assert_eq!(parse_grep_line("Binary file foo-bar matches"), None);
+    }
+
+    #[test]
+    fn test_parse_grep_file_names_only_not_misparsed_as_path() {
+        // git grep -l / -L / --name-only etc: every line is a file name.
+        for option in [
+            "-l",
+            "-L",
+            "--name-only",
+            "--files-with-matches",
+            "--files-without-match",
+        ] {
+            let fake_parent_grep_command =
+                format!("/usr/local/bin/git --doesnt-matter grep {option} nor_this -- nor_this");
+            let _args = FakeParentArgs::for_scope(&fake_parent_grep_command);
+
+            assert_eq!(parse_grep_line("dev-account/policy.tf"), None);
+            assert_eq!(parse_grep_line("2025-10-15.html"), None);
+        }
+    }
+
+    #[test]
+    fn test_parse_grep_rg_file_names_only_not_misparsed_as_path() {
+        // rg -l etc: every line is a file name, even with --json.
+        for option in ["-l", "--files-with-matches", "--files-without-match"] {
+            let fake_parent_grep_command = format!("/usr/local/bin/rg --json {option} pattern");
+            let _args = FakeParentArgs::for_scope(&fake_parent_grep_command);
+
+            assert_eq!(parse_grep_line("test-3"), None);
+            assert_eq!(parse_grep_line("src/co-7-fig.rs"), None);
+        }
+    }
+
+    #[test]
+    fn test_parse_grep_heading_file_name_not_misparsed_as_path() {
+        // git grep --heading: the file name is on its own line.
+        let fake_parent_grep_command =
+            "/usr/local/bin/git --doesnt-matter grep --heading nor_this -- nor_this";
+        let _args = FakeParentArgs::for_scope(fake_parent_grep_command);
+
+        assert_eq!(
+            parse_grep_line("first/longer-path-which-triggers-truncate/example.txt"),
+            None
         );
     }
 
@@ -1014,7 +1249,7 @@ mod tests {
     #[test]
     fn test_parse_grep_no_match() {
         let fake_parent_grep_command =
-            "/usr/local/bin/git --doesnt-matter grep --nor-this nor_this -- nor_this";
+            "/usr/local/bin/git --doesnt-matter grep -C 3 --nor-this nor_this -- nor_this";
         let _args = FakeParentArgs::for_scope(fake_parent_grep_command);
 
         assert_eq!(
@@ -1094,7 +1329,7 @@ mod tests {
     fn test_parse_grep_n_no_match() {
         // git grep -n
         let fake_parent_grep_command =
-            "/usr/local/bin/git --doesnt-matter grep --nor-this nor_this -- nor_this";
+            "/usr/local/bin/git --doesnt-matter grep -n -C 3 --nor-this nor_this -- nor_this";
 
         let _args = FakeParentArgs::for_scope(fake_parent_grep_command);
         assert_eq!(
@@ -1189,7 +1424,7 @@ mod tests {
     fn test_parse_grep_W_context_header() {
         // git grep -W
         let fake_parent_grep_command =
-            "/usr/local/bin/git --doesnt-matter grep --nor-this nor_this -- nor_this";
+            "/usr/local/bin/git --doesnt-matter grep -W --nor-this nor_this -- nor_this";
 
         let _args = FakeParentArgs::once(fake_parent_grep_command);
         assert_eq!(
@@ -1210,7 +1445,7 @@ mod tests {
     fn test_parse_grep_W_n_context_header() {
         // git grep -n -W
         let fake_parent_grep_command =
-            "/usr/local/bin/git --doesnt-matter grep --nor-this nor_this -- nor_this";
+            "/usr/local/bin/git --doesnt-matter grep -n -W --nor-this nor_this -- nor_this";
         let _args = FakeParentArgs::once(fake_parent_grep_command);
 
         assert_eq!(
@@ -1331,5 +1566,93 @@ mod tests {
                 (miss, " state {")
             ]))
         );
+    }
+
+    /// An OSC 1717 record, as (type, new line, file).
+    type Record = Option<(String, String, String)>;
+
+    /// Each row's OSC 1717 record, and its text without styles.
+    fn records(output: &str) -> Vec<(Record, String)> {
+        let record =
+            regex::Regex::new("^\x1b\\]1717;1;([a-zA-Z]);([0-9]*);[0-9]*;([^\x1b]*)\x1b\\\\")
+                .unwrap();
+        output
+            .lines()
+            .map(|row| {
+                let found = record
+                    .captures(row)
+                    .map(|caps| (caps[1].to_owned(), caps[2].to_owned(), caps[3].to_owned()));
+                let text = record.replace(row, "");
+                let text = crate::ansi::strip_ansi_codes(&text);
+                (found, text)
+            })
+            .collect()
+    }
+
+    fn record(type_: &str, line: &str, file: &str) -> Record {
+        Some((type_.to_owned(), line.to_owned(), file.to_owned()))
+    }
+
+    /// A host such as delta tui finds the file and line of each row of grep output delta draws
+    /// in the row's OSC 1717 record: `f` for a file's header row, `c` with the line for a line.
+    #[test]
+    fn rows_drawn_from_rg_json_carry_their_file_and_line() {
+        let data = r#"{"type":"begin","data":{"path":{"text":"src/test.c"}}}
+{"type":"context","data":{"path":{"text":"src/test.c"},"lines":{"text":"// i ABC\n"},"line_number":1,"absolute_offset":0,"submatches":[]}}
+{"type":"match","data":{"path":{"text":"src/test.c"},"lines":{"text":"int f() { return 4; }\n"},"line_number":2,"absolute_offset":9,"submatches":[{"match":{"text":"int"},"start":0,"end":3}]}}
+{"type":"end","data":{"path":{"text":"src/test.c"},"binary_offset":null,"stats":{"elapsed":{"secs":0,"nanos":1,"human":"0s"},"searches":1,"searches_with_match":1,"bytes_searched":71,"bytes_printed":670,"matched_lines":1,"matches":1}}}
+"#;
+        let config = crate::tests::integration_test_utils::make_config_from_args(&[]);
+        let output =
+            crate::tests::integration_test_utils::run_delta_with_diff_line_metadata(data, &config);
+
+        let rows = records(&output);
+        assert_eq!(rows[0].0, record("f", "", "src/test.c"), "{:?}", rows);
+        assert_eq!(rows[1].0, record("c", "1", "src/test.c"), "{:?}", rows);
+        assert_eq!(rows[2].0, record("c", "2", "src/test.c"), "{:?}", rows);
+        assert!(rows[2].1.contains("int f()"), "{:?}", rows);
+    }
+
+    #[test]
+    fn rows_drawn_from_git_grep_n_carry_their_file_and_line() {
+        let _args = FakeParentArgs::for_scope("git grep -n fn");
+        let data = "src/a.rs:12:fn foo() {}\nsrc/b.rs:3:fn bar() {}\n";
+        let config = crate::tests::integration_test_utils::make_config_from_args(&[]);
+        let output =
+            crate::tests::integration_test_utils::run_delta_with_diff_line_metadata(data, &config);
+
+        let rows: Vec<_> = records(&output)
+            .into_iter()
+            .filter(|(_, text)| text.contains("fn "))
+            .collect();
+        assert_eq!(rows[0].0, record("c", "12", "src/a.rs"), "{:?}", rows);
+        assert_eq!(rows[1].0, record("c", "3", "src/b.rs"), "{:?}", rows);
+    }
+
+    #[test]
+    fn rows_drawn_from_rg_n_as_classic_grep_carry_their_file_and_line() {
+        let _args = FakeParentArgs::for_scope("rg -n hello");
+        let data = "a.txt:3:hello there\n";
+        let config = crate::tests::integration_test_utils::make_config_from_args(&[
+            "--grep-output-type",
+            "classic",
+        ]);
+        let output =
+            crate::tests::integration_test_utils::run_delta_with_diff_line_metadata(data, &config);
+
+        let rows = records(&output);
+        assert_eq!(rows[0].0, record("c", "3", "a.txt"), "{:?}", rows);
+        assert!(rows[0].1.contains("hello there"), "{:?}", rows);
+    }
+
+    /// Without a host asking for records, grep output is drawn as before.
+    #[test]
+    fn grep_rows_carry_no_records_without_a_host() {
+        let _args = FakeParentArgs::for_scope("git grep -n fn");
+        let data = "src/a.rs:12:fn foo() {}\n";
+        let config = crate::tests::integration_test_utils::make_config_from_args(&[]);
+        let output = crate::tests::integration_test_utils::run_delta(data, &config);
+
+        assert!(!output.contains("\x1b]1717"), "{:?}", output);
     }
 }

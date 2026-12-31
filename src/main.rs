@@ -28,8 +28,6 @@ use std::ffi::{OsStr, OsString};
 use std::io::{self, BufRead, Cursor, ErrorKind, IsTerminal, Write};
 use std::process::{self, Command, Stdio};
 
-use bytelines::ByteLinesReader;
-
 use crate::cli::Call;
 use crate::config::delta_unreachable;
 use crate::delta::delta;
@@ -58,31 +56,40 @@ pub mod errors {
 
 #[cfg(not(tarpaulin_include))]
 fn main() -> std::io::Result<()> {
-    #[cfg(feature = "gitu")]
+    #[cfg(feature = "tui")]
     if std::env::args_os()
         .nth(1)
         .is_some_and(|arg| subcommands::gitu::is_tui(&arg))
     {
         process::exit(subcommands::gitu::main(std::env::args_os().skip(2)));
     }
-    #[cfg(feature = "gitu")]
+    // `delta` typed alone in a git repository opens the TUI's status screen. With input piped to it,
+    // or outside a git repository, it is the plain renderer, as always.
+    #[cfg(feature = "tui")]
+    if std::env::args_os().len() == 1
+        && io::stdin().is_terminal()
+        && git2::Repository::open_from_env().is_ok()
+    {
+        process::exit(subcommands::gitu::main(std::iter::empty()));
+    }
+    #[cfg(feature = "tui")]
     if let Some(message) = subcommands::gitu::misplaced_tui(std::env::args_os()) {
         eprintln!("{message}");
         process::exit(2);
     }
-    #[cfg(feature = "rgi")]
-    if std::env::args_os()
-        .nth(1)
-        .is_some_and(|arg| subcommands::rgi::is_rgi(&arg))
-    {
-        process::exit(subcommands::rgi::main(std::env::args_os().skip(2)));
-    }
+    git_config::init();
 
     // Do this first because both parsing all the input in `run_app()` and
     // listing all processes takes about 50ms on Linux.
     // It also improves the chance that the calling process is still around when
     // input is piped into delta (e.g. `git show  --word-diff=color | delta`).
-    utils::process::start_determining_calling_process_in_thread();
+    // `--input-from` gives the calling process, so none is looked for.
+    if !std::env::args_os().any(|arg| {
+        arg.to_str()
+            .is_some_and(|arg| arg == "--input-from" || arg.starts_with("--input-from="))
+    }) {
+        utils::process::start_determining_calling_process_in_thread();
+    }
 
     // Ignore ctrl-c (SIGINT) to avoid leaving an orphaned pager process.
     // See https://github.com/dandavison/delta/issues/681
@@ -122,8 +129,28 @@ pub fn run_app(
         );
     }
     let opt = opt.unwrap_or_else(|| delta_unreachable("Opt is set"));
+    match (&opt.input_from, &call) {
+        (Some(_), Call::SubCommand(..)) => {
+            fatal("--input-from can't be given with a command for delta to run.")
+        }
+        // Set before creating the Config, which asks for the calling process.
+        (Some(command), _) => match shell_words::split(command) {
+            Ok(args) if !args.is_empty() => {
+                utils::process::set_calling_process_from_command_line(&args)
+            }
+            Ok(_) => fatal("--input-from was given no command."),
+            Err(err) => fatal(format!(
+                "Couldn't read --input-from's command {command}: {err}"
+            )),
+        },
+        // main() does not start it if an argument looked like `--input-from`.
+        #[cfg(not(test))]
+        (None, _) => utils::process::start_determining_calling_process_in_thread(),
+        #[cfg(test)]
+        (None, _) => {}
+    }
 
-    #[cfg(feature = "gitu")]
+    #[cfg(feature = "tui")]
     if opt.agent_instructions {
         // FIXME: revert this. delta-gitu 0.1.27 does not have --agent-instructions, so until delta
         // depends on one that does, delta --agent-instructions prints nothing and exits 0 instead
@@ -175,17 +202,8 @@ pub fn run_app(
         subcommands::show_config::show_config(opt, &mut stdout)?;
         return Ok(0);
     }
-    let render_markdown_enabled = opt.features.as_deref().is_some_and(|f| {
-        let mut enabled = false;
-        for token in f.split_whitespace() {
-            if token == "render-markdown" || token == "+render-markdown" {
-                enabled = true;
-            } else if token == "-render-markdown" {
-                enabled = false;
-            }
-        }
-        enabled
-    });
+    // On unless the features turn it off.
+    let render_markdown_feature = !opt.computed.features_kept_out.contains("render-markdown");
     let color_mode = opt.computed.color_mode;
     let config = config::Config::from(opt);
 
@@ -197,10 +215,18 @@ pub fn run_app(
     }
 
     // Build the diff command or open the input file before spawning the pager so errors
-    // (e.g. missing file, directory, broken symlinks, or invalid --diff-args) exit immediately
+    // (e.g. missing file, directory, broken symlinks, invalid --diff-args, or no input) exit immediately
     // without opening an empty pager.
     let action = match call {
         Call::Cat(_, cat_args) => RunAction::Cat(cat_args),
+        // Not paged: its output is a pipeline's input, as at the end of a delta tui pipeline app's line.
+        #[cfg(feature = "tui")]
+        Call::Filter(_, filter_args) => {
+            return Ok(subcommands::filter::run(
+                &filter_args,
+                config.error_exit_code,
+            ))
+        }
         Call::DeltaFile(_, path) => {
             let file = match std::fs::File::open(&path) {
                 Ok(file) => file,
@@ -222,7 +248,18 @@ pub fn run_app(
             }
         }
         Call::SubCommand(_, subcmd) => RunAction::SubCommand(subcmd),
-        Call::Delta(_) => RunAction::Stdin,
+        Call::Delta(_) => {
+            if io::stdin().is_terminal() {
+                eprintln!(
+                    "\
+                        To use delta you should normally be in a git repo, or pipe some input to it. \
+                        See https://github.com/dandavison/delta#get-started. \
+                        You can also use `delta cat`, or diff two files: `delta file_A file_B`."
+                );
+                return Ok(config.error_exit_code);
+            }
+            RunAction::Stdin
+        }
         Call::Help(_) | Call::Version(_) => delta_unreachable("handled earlier"),
     };
 
@@ -246,7 +283,7 @@ pub fn run_app(
             return match subcommands::cat::run(
                 &cat_args,
                 &config,
-                render_markdown_enabled,
+                cat_args.render_markdown.unwrap_or(render_markdown_feature),
                 color_mode,
                 writer,
             ) {
@@ -259,7 +296,7 @@ pub fn run_app(
             };
         }
         RunAction::File(reader) => {
-            let res = delta(reader.byte_lines(), &mut writer, &config);
+            let res = delta(reader, &mut writer, &config);
             if let Err(error) = res {
                 match error.kind() {
                     ErrorKind::BrokenPipe => return Ok(0),
@@ -278,17 +315,7 @@ pub fn run_app(
     if subcmd.is_none() {
         // Default delta run: read input from stdin, write to stdout or pager (pager started already^).
 
-        if io::stdin().is_terminal() {
-            eprintln!(
-                "\
-                    The main way to use delta is to configure it as the pager for git: \
-                    see https://github.com/dandavison/delta#get-started. \
-                    You can also use delta to diff two files: `delta file_A file_B`."
-            );
-            return Ok(config.error_exit_code);
-        }
-
-        let res = delta(io::stdin().lock().byte_lines(), &mut writer, &config);
+        let res = delta(io::stdin().lock(), &mut writer, &config);
 
         if let Err(error) = res {
             match error.kind() {
@@ -334,7 +361,7 @@ pub fn run_app(
             .unwrap_or_else(|| panic!("Failed to open stdout"));
         let cmd_stdout_buf = io::BufReader::new(cmd_stdout);
 
-        let res = delta(cmd_stdout_buf.byte_lines(), &mut writer, &config);
+        let res = delta(cmd_stdout_buf, &mut writer, &config);
 
         if let Err(error) = res {
             let _ = cmd.wait(); // for clippy::zombie_processes
