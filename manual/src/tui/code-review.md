@@ -45,15 +45,11 @@ delta asks before it does anything on GitHub that other people can see. It never
 
 ## Coding agents
 
-delta does not start coding agents. You run an agent yourself, for example in another terminal, and it waits for messages from delta and replies in the threads:
-
-1. Give the agent the instructions printed by `delta --agent-instructions`, for example as a skill.
-2. Ask the agent to listen for messages from delta. It runs `delta tui threads listen`, which waits for a message. The agent listens to the worktree or directory it runs in; if the TUI is in another one, tell the agent which.
-3. In the TUI, press `@` on a thread, or anywhere else to send a message about the whole review or file, and type your message. The agent's progress and its reply appear in the thread. The thread's border pulses until the agent replies.
+Press `@` on a thread to send a message to a coding agent, or anywhere else to send one about the whole review or file. The agent's progress and its reply appear in the thread. The thread's border pulses until the agent replies.
 
 The quickest way to ask an agent about a line is to write your comment and finish it by typing `@@`: this saves the comment and asks the agent to respond to it, in one step. A pasted `@@` is text.
 
-`@<name>` in a message sends it only to the agent that listens with `--agent <name>`. Typing `/` in the empty `@` prompt lists prompts to send: `walkthrough`, `review`, and prompts of your own. In a prompt, `{range}` is replaced with the review's commit range. A prompt starting with `@` is read from that file:
+`@<name>` in a message sends it to the agent of that name. Typing `/` in the empty `@` prompt lists prompts to send: `walkthrough`, `review`, and prompts of your own. In a prompt, `{range}` is replaced with the review's commit range. A prompt starting with `@` is read from that file:
 
 ```gitconfig
 [delta]
@@ -61,7 +57,59 @@ The quickest way to ask an agent about a line is to write your comment and finis
     agent-prompt = style @~/prompts/style.md
 ```
 
-To have delta start a command for each message instead, set `send-message-command`. The command runs with `sh -c` in the repository's root, with the message on stdin and `DELTA_BRANCH`, `DELTA_AGENT`, `DELTA_COMMIT`, `DELTA_THREAD` and `DELTA_TARGET` in its environment. What it prints to stdout is posted as the reply when it exits with status 0. A line of JSON on stdout, `{"type":"progress","body":"..."}` or `{"type":"reply","body":"..."}`, updates the thread while it runs. `ctrl+c` stops the command.
+### Which agent session gets the message
+
+An agent session is a conversation with an agent, with its history. Tell delta which agents you use:
+
+```gitconfig
+[delta]
+    agent = claude delta tui acp claude
+    agent = agy delta tui acp agy
+    agent = codex delta tui acp codex
+```
+
+When you send a message in a new thread, delta lists your agents' sessions, with the title and directory of each, and whether it is open, those in this directory first. Choose one, or a new session: typing an agent's name, as `claude`, selects a new session of it. The reply appears in the thread, and your later messages in the thread go to the same session. An agent's reply says which session it is from, with the session's directory, when that is not the session of the reply before it, and the box you write a reply in says where it will go.
+
+The agent is sent what you would type to it yourself: where the comment is, with the file's full path, the lines it is on, and what you wrote. It answers as it would answer you, and delta puts its answer in the thread.
+
+`delta tui acp` speaks the [Agent Client Protocol](https://agentclientprotocol.com) (ACP) to delta. For each message it finds out where the session is:
+
+| the session | what happens | what you need |
+|---|---|---|
+| is new, or is not open | delta starts the agent to answer, and it exits after its reply | `claude-agent-acp` for Claude Code, `codex-acp` for Codex, nothing more for Antigravity |
+| is open in a terminal | the message is sent to it there, as if you had typed it, and the reply is read from the session's transcript | tmux or [Rex](https://www.superlogical.com/rex). Codex works in any terminal |
+| is open anywhere else | the message is refused, as messages can be lost if two programs use one session | close the session there |
+
+If the agent in the terminal is working, it takes the message when it can. A message is refused if the agent is waiting for you, for example for permission, or if there is text in its input box that you haven't sent.
+
+`ctrl+c` stops an agent that delta started, and so does quitting delta. For a session open in a terminal it only stops waiting for the reply. An agent that delta starts works in the repository you are in, with its own settings, but anything it asks permission for is refused.
+
+This doesn't work on Windows for sessions that are open. The files it reads to find open sessions and their replies are not documented by the agents, so an update of an agent can break it.
+
+### An agent that is listening
+
+An agent on another machine, or one that isn't listed above, can wait for messages instead:
+
+1. Give the agent the instructions printed by `delta --agent-instructions`, for example as a skill.
+2. Ask the agent to listen for messages from delta. It runs `delta tui threads listen`, which waits for a message. The agent listens to the worktree or directory it runs in; if the TUI is in another one, tell the agent which.
+
+While an agent is listening, messages in new threads go to it. If several are, mention the one the message is for, as `@<name>`.
+
+### Other agents
+
+`agent` can be any command that speaks ACP on its stdin and stdout, such as `agent = copilot copilot --acp`. Don't choose a session of its that is open in another program.
+
+### Choosing sessions your own way
+
+Set `choose-session` to the name of a command of yours, to use it in place of the list. It is given the terminal, so it can run a program such as fzf:
+
+```gitconfig
+[delta]
+    choose-session = pick-session
+    command = pick-session my-sessions | fzf
+```
+
+The command prints `<session> <agent>`, or `new <agent>` for a new session.
 
 ## Walkthroughs
 
@@ -69,7 +117,7 @@ A walkthrough is a branch's diff in chapters, in an order that explains the chan
 
 ## Command line
 
-`delta tui threads` reads, writes and imports comments, and `delta tui review` syncs reviews with GitHub. They are for scripts and agents; see `delta tui threads -h` and `delta tui review -h`.
+`delta tui threads` reads, writes and imports comments, and `delta tui review` syncs reviews with GitHub. `delta tui sessions` lists your agents' sessions, and `delta tui send` sends a message to one and prints its reply. They are for scripts and agents; see `delta tui threads -h`, `delta tui review -h` and `delta tui send -h`.
 
 ## Storage
 
