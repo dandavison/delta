@@ -353,43 +353,17 @@ pub fn run_app(
             eprintln!("Failed to execute the command {subcmd_bin:?}: {err}");
             return Ok(config.error_exit_code);
         }
-        let mut cmd = cmd.unwrap();
+        let cmd = cmd.unwrap();
+        let (subcmd_status, stderr_lines) =
+            match run_piped_subcommand(cmd, &subcmd_kind, &mut writer, &config) {
+                SubCmdOutcome::EarlyExit(code) => return Ok(code),
+                SubCmdOutcome::Finished {
+                    status,
+                    stderr_lines,
+                } => (status, stderr_lines),
+            };
 
-        let cmd_stdout = cmd
-            .stdout
-            .take()
-            .unwrap_or_else(|| panic!("Failed to open stdout"));
-        let cmd_stdout_buf = io::BufReader::new(cmd_stdout);
-
-        let res = delta(cmd_stdout_buf, &mut writer, &config);
-
-        if let Err(error) = res {
-            let _ = cmd.wait(); // for clippy::zombie_processes
-            match error.kind() {
-                ErrorKind::BrokenPipe => return Ok(0),
-                _ => {
-                    eprintln!("{error}");
-                    return Ok(config.error_exit_code);
-                }
-            }
-        };
-
-        let subcmd_status = cmd
-            .wait()
-            .unwrap_or_else(|_| {
-                delta_unreachable(&format!("{subcmd_kind:?} process not running."));
-            })
-            .code()
-            .unwrap_or_else(|| {
-                eprintln!("delta: {subcmd_kind:?} process terminated without exit status.");
-                config.error_exit_code
-            });
-
-        let mut stderr_lines = io::BufReader::new(
-            cmd.stderr
-                .unwrap_or_else(|| panic!("Failed to open stderr")),
-        )
-        .lines();
+        let mut stderr_lines = stderr_lines.into_iter();
         if let Some(line1) = stderr_lines.next() {
             // prefix the first error line with the called subcommand
             eprintln!(
@@ -431,6 +405,70 @@ pub fn run_app(
     }
 
     // `output_type` drop impl runs here
+}
+
+enum SubCmdOutcome {
+    EarlyExit(i32),
+    Finished {
+        status: i32,
+        stderr_lines: Vec<io::Result<String>>,
+    },
+}
+
+fn run_piped_subcommand(
+    mut cmd: process::Child,
+    subcmd_kind: &SubCmdKind,
+    writer: &mut dyn Write,
+    config: &config::Config,
+) -> SubCmdOutcome {
+    let cmd_stdout = cmd
+        .stdout
+        .take()
+        .unwrap_or_else(|| panic!("Failed to open stdout"));
+    let cmd_stderr = cmd
+        .stderr
+        .take()
+        .unwrap_or_else(|| panic!("Failed to open stderr"));
+    // Drain stderr concurrently while reading stdout so a child that fills the
+    // OS stderr pipe buffer before closing stdout cannot deadlock.
+    let stderr_handle = std::thread::spawn(move || {
+        io::BufReader::new(cmd_stderr)
+            .lines()
+            .collect::<Vec<io::Result<String>>>()
+    });
+    let cmd_stdout_buf = io::BufReader::new(cmd_stdout);
+
+    let res = delta(cmd_stdout_buf, writer, config);
+
+    if let Err(error) = res {
+        let _ = cmd.wait(); // for clippy::zombie_processes
+        let _ = stderr_handle.join();
+        return match error.kind() {
+            ErrorKind::BrokenPipe => SubCmdOutcome::EarlyExit(0),
+            _ => {
+                eprintln!("{error}");
+                SubCmdOutcome::EarlyExit(config.error_exit_code)
+            }
+        };
+    }
+
+    let status = cmd
+        .wait()
+        .unwrap_or_else(|_| {
+            delta_unreachable(&format!("{subcmd_kind:?} process not running."));
+        })
+        .code()
+        .unwrap_or_else(|| {
+            eprintln!("delta: {subcmd_kind:?} process terminated without exit status.");
+            config.error_exit_code
+        });
+
+    let stderr_lines = stderr_handle.join().unwrap_or_default();
+
+    SubCmdOutcome::Finished {
+        status,
+        stderr_lines,
+    }
 }
 
 #[cfg(test)]
@@ -525,5 +563,103 @@ index 1234567..89abcdef 100644
         )
         .unwrap();
         assert_eq!(exit_code, 2);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn stderr_flood_helper() {
+        if std::env::var_os("DELTA_TEST_STDERR_FLOOD").is_none() {
+            return;
+        }
+        let mut err = io::stderr().lock();
+        let line = "w".repeat(1024);
+        for _ in 0..256 {
+            writeln!(err, "{line}").unwrap();
+        }
+        err.flush().unwrap();
+        let mut out = io::stdout().lock();
+        writeln!(
+            out,
+            "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1 +1 @@\n-old\n+new"
+        )
+        .unwrap();
+        out.flush().unwrap();
+    }
+
+    #[test]
+    fn test_subcommand_large_stderr_does_not_deadlock() {
+        #[cfg(unix)]
+        let child = Command::new("sh")
+            .args([
+                "-c",
+                "line='wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww'; \
+                 line=\"$line$line$line$line$line$line$line$line$line$line$line$line$line$line$line$line\"; \
+                 i=0; while [ $i -lt 256 ]; do printf '%s\\n' \"$line\" >&2; i=$((i + 1)); done; \
+                 printf 'diff --git a/f b/f\\n--- a/f\\n+++ b/f\\n@@ -1 +1 @@\\n-old\\n+new\\n'",
+            ])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        #[cfg(windows)]
+        let child = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "main_tests::stderr_flood_helper", "--nocapture"])
+            .env("DELTA_TEST_STDERR_FLOOD", "1")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let child_id = child.id();
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        let handle = std::thread::spawn(move || {
+            let mut writer = Cursor::new(vec![]);
+            let cfg = crate::tests::integration_test_utils::make_config_from_args(&[
+                "--true-color=always",
+                "--width=80",
+            ]);
+            let outcome = run_piped_subcommand(child, &SubCmdKind::Diff, &mut writer, &cfg);
+            let _ = tx.send((outcome, writer.into_inner()));
+        });
+
+        match rx.recv_timeout(std::time::Duration::from_secs(15)) {
+            Ok((
+                SubCmdOutcome::Finished {
+                    status,
+                    stderr_lines,
+                },
+                out_bytes,
+            )) => {
+                handle.join().unwrap();
+                assert_eq!(status, 0);
+                assert!(
+                    stderr_lines.len() >= 256,
+                    "expected >=256 stderr lines, got {}",
+                    stderr_lines.len()
+                );
+                let out_str = String::from_utf8(out_bytes).unwrap();
+                assert!(
+                    out_str.contains("new"),
+                    "expected diff output, got: {}",
+                    out_str
+                );
+            }
+            Ok((SubCmdOutcome::EarlyExit(code), _)) => {
+                panic!("unexpected early exit with code {}", code);
+            }
+            Err(_) => {
+                // Clean up deadlocked child before failing the test.
+                #[cfg(windows)]
+                let _ = Command::new("taskkill")
+                    .args(["/PID", &child_id.to_string(), "/F"])
+                    .output();
+                #[cfg(unix)]
+                let _ = Command::new("kill")
+                    .args(["-9", &child_id.to_string()])
+                    .output();
+                let _ = handle.join();
+                panic!("run_piped_subcommand deadlocked when child wrote >256KB to stderr");
+            }
+        }
     }
 }
