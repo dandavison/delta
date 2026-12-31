@@ -59,47 +59,47 @@ The quickest way to ask an agent about a line is to write your comment and finis
 
 ### Which agent session gets the message
 
-An agent session is a conversation with an agent, with its history. A message can go to a new session or to one that exists already. If it exists, what matters is whether another program, such as the agent in your terminal, has it open:
+An agent session is a conversation with an agent, with its history. Tell delta which agents you use:
 
-| the session | how delta knows | how the message gets there | how progress and the reply come back | what you set up |
-|---|---|---|---|---|
-| is new | `choose-session` prints `new <agent>`, or you press `enter` at the prompt for an ID | delta runs the agent's ACP command as a child process: `session/new`, then `session/prompt` with the message | `session/update` notifications on the process's stdout are progress. The agent's last text before the turn ends is the reply | `agent = <name> <ACP command>`, such as `claude-agent-acp` |
-| exists, and no program has it open | `choose-session` prints `<session> <agent>`, or you type the ID | as above, but with `session/resume`, or `session/load` if the agent can't resume | as above | as above |
-| is open in another program, and its agent is listening | `delta tui threads listen` holds a lock file while it runs | the message is written to delta's SQLite database. `threads listen`, which polls it, prints the message and exits, which wakes the agent | the agent runs `delta tui threads progress` and `delta tui threads reply`, which write to the database | the agent has delta's skill, and you ask it to listen |
-| is open in another program, and its agent is not listening | `choose-session` prints `<session> <agent> live` | delta runs `live-session-command` with the message on stdin. The command might paste it into the agent's terminal | the command's stdout: JSON lines, `{"type":"progress","body":"..."}` and `{"type":"reply","body":"..."}`. The command has to get these from the agent somehow, such as from its transcript file | `live-session-command` |
+```gitconfig
+[delta]
+    agent = claude delta tui acp claude
+    agent = agy delta tui acp agy
+    agent = codex delta tui acp codex
+```
 
-ACP is the [Agent Client Protocol](https://agentclientprotocol.com): JSON-RPC over the agent process's stdin and stdout. delta runs one process for each message, and it exits after the reply. The session's ID is stored with the agent's comments, so that the next message in the thread resumes the same session.
+When you send a message in a new thread, delta lists your agents' sessions, with the title and directory of each, and whether it is open. Choose one, or a new session. The reply appears in the thread, and your later messages in the thread go to the same session. The thread's first row says which session that is.
 
-If a session is open in another program and there is no way to send to it, delta refuses to send the message.
+`delta tui acp` speaks the [Agent Client Protocol](https://agentclientprotocol.com) (ACP) to delta. For each message it finds out where the session is:
 
-Only one program at a time can use a session. If two do, messages can be lost. delta can't tell whether another program has a session open, so it relies on you, or on your `choose-session` command, to say so.
+| the session | what happens | what you need |
+|---|---|---|
+| is new, or is not open | delta starts the agent to answer, and it exits after its reply | `claude-agent-acp` for Claude Code, `codex-acp` for Codex, nothing more for Antigravity |
+| is open in a terminal | the message is sent to it there, as if you had typed it, and the reply is read from the session's transcript | tmux or [Rex](https://www.superlogical.com/rex). Codex works in any terminal |
+| is open anywhere else | the message is refused, as messages can be lost if two programs use one session | close the session there |
 
-Once an agent has replied in a thread, your later messages in that thread go to the same session. In a new thread, a message goes to the agent that is listening, if there is one. Otherwise you choose a session.
+If the agent in the terminal is working, it takes the message when it can. A message is refused if the agent is waiting for you, for example for permission, or if there is text in its input box that you haven't sent.
+
+`ctrl+c` stops an agent that delta started, and so does quitting delta. For a session open in a terminal it only stops waiting for the reply. An agent that delta starts works in the repository you are in, with its own settings, but anything it asks permission for is refused.
+
+This doesn't work on Windows for sessions that are open. The files it reads to find open sessions and their replies are not documented by the agents, so an update of an agent can break it.
 
 ### An agent that is listening
+
+An agent on another machine, or one that isn't listed above, can wait for messages instead:
 
 1. Give the agent the instructions printed by `delta --agent-instructions`, for example as a skill.
 2. Ask the agent to listen for messages from delta. It runs `delta tui threads listen`, which waits for a message. The agent listens to the worktree or directory it runs in; if the TUI is in another one, tell the agent which.
 
-If several agents are listening, mention the one the message is for, as `@<name>`.
+While an agent is listening, messages in new threads go to it. If several are, mention the one the message is for, as `@<name>`.
 
-### An agent that delta starts
+### Other agents
 
-Tell delta how to start each agent, with a command that speaks the [Agent Client Protocol](https://agentclientprotocol.com):
+`agent` can be any command that speaks ACP on its stdin and stdout, such as `agent = copilot copilot --acp`. Don't choose a session of its that is open in another program.
 
-```gitconfig
-[delta]
-    agent = claude claude-agent-acp
-    agent = codex codex-acp
-```
+### Choosing sessions your own way
 
-delta asks for the ID of the session to continue. Press `enter` with no ID for a new session. If you have several agents, mention the one you want, as `@claude`.
-
-The agent runs until it has replied. `ctrl+c` stops it, and so does quitting delta. It works with its own settings, but anything it asks permission for is refused. While it is working, it can't be sent another message.
-
-### Choosing a session
-
-To choose a session from a list instead of typing its ID, set `choose-session` to the name of a command of yours. It is given the terminal, so it can run a program such as fzf:
+Set `choose-session` to the name of a command of yours, to use it in place of the list. It is given the terminal, so it can run a program such as fzf:
 
 ```gitconfig
 [delta]
@@ -107,29 +107,7 @@ To choose a session from a list instead of typing its ID, set `choose-session` t
     command = pick-session my-sessions | fzf
 ```
 
-The command prints one of these:
-
-| printed | the message goes to |
-|---|---|
-| `new <agent>` | a new session |
-| `<session> <agent>` | that session, which no program has open |
-| `<session> <agent> live` | that session, which is open in another program |
-| `<session> <agent> copy` | a copy of that session, which stays as it is |
-
-### A session that is open in another program
-
-Set `live-session-command` to a command that sends a message to the program. It gets the message on stdin, and what it prints is posted as the reply:
-
-```gitconfig
-[delta]
-    live-session-command = my-send-to-session {agent} {session}
-```
-
-How to do this depends on the program. For an agent in a terminal, the command can paste the message into it. Check first that the agent is ready for it: if the agent is asking for permission, `enter` could approve it, and if the agent has exited, the message would go to your shell.
-
-### A command for every message
-
-To have delta start a command for each message instead, set `send-message-command`. The command runs with `sh -c` in the repository's root, with the message on stdin and `DELTA_BRANCH`, `DELTA_AGENT`, `DELTA_COMMIT`, `DELTA_THREAD` and `DELTA_TARGET` in its environment. What it prints to stdout is posted as the reply when it exits with status 0. A line of JSON on stdout, `{"type":"progress","body":"..."}` or `{"type":"reply","body":"..."}`, updates the thread while it runs. `ctrl+c` stops the command.
+The command prints `<session> <agent>`, or `new <agent>` for a new session.
 
 ## Walkthroughs
 
