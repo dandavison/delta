@@ -862,6 +862,82 @@ fn cat_reports_a_directory_and_continues_with_the_next_file() {
     assert!(String::from_utf8_lossy(&out.stderr).contains("subdir"));
 }
 
+/// As in a diff, bytes that are not valid UTF-8 are shown as U+FFFD, and the next lines and files
+/// are still shown.
+#[test]
+fn cat_shows_files_that_are_not_utf8() {
+    let dir = TempDir::new();
+    let text = dir.path().join("menu.txt");
+    std::fs::write(&text, b"tea\ncaf\xe9 au lait\nwater\n").unwrap();
+    let markdown = dir.path().join("menu.md");
+    std::fs::write(&markdown, b"# Caf\xe9\n\njuice\n").unwrap();
+
+    let out = delta()
+        .args([
+            "--no-gitconfig",
+            "--paging=never",
+            "cat",
+            "--color=always",
+            text.to_str().unwrap(),
+            markdown.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = strip_sgr(&String::from_utf8_lossy(&out.stdout));
+    for expected in [
+        "tea\ncaf\u{fffd} au lait\nwater\n",
+        "Caf\u{fffd}\n",
+        "juice\n",
+    ] {
+        assert!(
+            stdout.contains(expected),
+            "missing {:?}:\n{}",
+            expected,
+            stdout
+        );
+    }
+}
+
+/// Same as [`cat_shows_files_that_are_not_utf8`], for stdin.
+#[test]
+fn cat_shows_stdin_that_is_not_utf8() {
+    for file_name in ["menu.txt", "menu.md"] {
+        let mut child = delta()
+            .args([
+                "--no-gitconfig",
+                "--paging=never",
+                "cat",
+                "--color=always",
+                "--file-name",
+                file_name,
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(b"caf\xe9\n\ntea\n")
+            .unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert!(
+            out.status.success(),
+            "stderr: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let stdout = strip_sgr(&String::from_utf8_lossy(&out.stdout));
+        assert!(stdout.contains("caf\u{fffd}\n\ntea\n"), "{}", stdout);
+    }
+}
+
 #[test]
 fn cat_outputs_input_bytes_unchanged_when_piped() {
     let dir = TempDir::new();

@@ -249,10 +249,10 @@ pub fn run(
         if path.as_os_str() == "-" {
             let display_name = args.file_name.as_deref();
             if can_render_markdown(output, render_markdown_enabled, args, display_name) {
-                let mut content = String::new();
-                io::stdin().read_to_string(&mut content)?;
+                let mut content = Vec::new();
+                io::stdin().read_to_end(&mut content)?;
                 render_source(
-                    &content,
+                    &String::from_utf8_lossy(&content),
                     display_name,
                     None,
                     args,
@@ -297,10 +297,10 @@ pub fn run(
             can_render_markdown(output, render_markdown_enabled, args, Some(&display_name));
 
         if can_use_markdown {
-            match fs::read_to_string(path) {
+            match fs::read(path) {
                 Ok(content) => {
                     render_source(
-                        &content,
+                        &String::from_utf8_lossy(&content),
                         Some(&display_name),
                         abs_path.as_deref(),
                         args,
@@ -531,6 +531,14 @@ pub(crate) fn write_styled_file_header(
     })
 }
 
+/// Like `BufRead::read_line`, but with U+FFFD in place of invalid UTF-8, as in diffs.
+fn read_line_lossy<R: BufRead>(reader: &mut R, line: &mut String) -> io::Result<usize> {
+    let mut bytes = Vec::new();
+    let n = reader.read_until(b'\n', &mut bytes)?;
+    line.push_str(&String::from_utf8_lossy(&bytes));
+    Ok(n)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn render_code_reader<R: BufRead>(
     mut reader: R,
@@ -549,7 +557,7 @@ fn render_code_reader<R: BufRead>(
     }
 
     let mut first_line = String::new();
-    let has_first_line = reader.read_line(&mut first_line)? > 0;
+    let has_first_line = read_line_lossy(&mut reader, &mut first_line)? > 0;
 
     let mut painter = Painter::new(writer, config);
     if let Some(lang) = args.language.as_deref() {
@@ -581,7 +589,7 @@ fn render_code_reader<R: BufRead>(
             have_line = false;
         } else {
             raw_line.clear();
-            let n = reader.read_line(&mut raw_line)?;
+            let n = read_line_lossy(&mut reader, &mut raw_line)?;
             if n == 0 {
                 break;
             }
