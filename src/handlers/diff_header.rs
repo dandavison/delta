@@ -334,18 +334,18 @@ impl StateMachine<'_> {
                 &mut self.mode_info,
                 self.config,
                 &osc,
-            )
+            )?;
         } else if !self.config.color_only
             && self.should_handle()
             && self.handled_diff_header_header_line_file_pair != self.current_file_pair
         {
             self._handle_diff_header_header_line(self.source == Source::DiffUnified)?;
-            self.handled_diff_header_header_line_file_pair
-                .clone_from(&self.current_file_pair);
-            Ok(())
         } else {
-            Ok(())
+            return Ok(());
         }
+        self.handled_diff_header_header_line_file_pair
+            .clone_from(&self.current_file_pair);
+        Ok(())
     }
 }
 
@@ -953,6 +953,41 @@ new mode 100755
         b.txt (mode +x)
         ───────────────────────────────────────────
         ");
+    }
+
+    #[test]
+    fn test_mode_only_header_is_not_repeated_in_next_commit() {
+        let input = "\
+commit aaaaaaa
+diff --git a/a.sh b/a.sh
+old mode 100644
+new mode 100755
+
+commit bbbbbbb
+diff --git a/b.txt b/b.txt
+new file mode 100644
+--- /dev/null
++++ b/b.txt
+@@ -0,0 +1 @@
++hello
+";
+        let result = DeltaTest::with_args(&[]).with_input(input);
+        let headers: Vec<_> = result
+            .output
+            .lines()
+            .filter(|line| {
+                line.starts_with("commit ") || line.contains("a.sh") || line.contains("b.txt")
+            })
+            .collect();
+        assert_eq!(
+            headers,
+            [
+                "commit aaaaaaa",
+                "a.sh (mode +x)",
+                "commit bbbbbbb",
+                "added: b.txt"
+            ]
+        );
     }
 
     #[test]
