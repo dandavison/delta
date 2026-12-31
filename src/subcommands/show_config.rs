@@ -270,6 +270,8 @@ fn write_config(config: &config::Config, writer: &mut dyn Write) -> std::io::Res
 
 fn write_additional_styles(config: &config::Config, writer: &mut dyn Write) -> std::io::Result<()> {
     for (key, style) in [
+        ("commit-meta-style", Some(config.commit_meta_style)),
+        ("commit-message-style", Some(config.commit_message_style)),
         ("blame-code-style", config.blame_code_style),
         ("blame-separator-style", config.blame_separator_style),
         (

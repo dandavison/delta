@@ -29,6 +29,7 @@ impl StateMachine<'_> {
         self.painter.paint_buffered_minus_and_plus_lines();
         self.handle_pending_line_with_diff_name()?;
         self.state = State::CommitMeta;
+        self.commit_section = CommitSection::start(&self.line);
         if styled && self.should_handle() {
             self.painter.emit()?;
             self._handle_commit_meta_header_line()?;
@@ -107,6 +108,182 @@ fn is_format_patch_from_line(line: &str) -> bool {
         .is_some_and(|hash| {
             matches!(hash.len(), 40 | 64) && hash.bytes().all(|b| b.is_ascii_hexdigit())
         })
+}
+
+/// Position within the standard metadata and message that follow a Git commit.
+#[derive(Debug, Default, Clone, Copy)]
+pub enum CommitSection {
+    #[default]
+    None,
+    HeaderLine {
+        graph: bool,
+    },
+    Headers {
+        graph: bool,
+    },
+    Message {
+        graph: bool,
+        prefix_len: usize,
+    },
+}
+
+fn is_graph_char(c: char) -> bool {
+    matches!(c, ' ' | '*' | '|' | '/' | '\\' | '_' | '.' | '-')
+}
+
+fn graph_prefix_len(line: &str) -> usize {
+    line.find(|c: char| !is_graph_char(c)).unwrap_or(line.len())
+}
+
+impl CommitSection {
+    fn start(line: &str) -> Self {
+        let prefix = graph_prefix_len(line);
+        let Some(rest) = line[prefix..].strip_prefix("commit ") else {
+            return Self::None;
+        };
+        let hash = rest.split_whitespace().next().unwrap_or("");
+        if (4..=64).contains(&hash.len()) && hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+            Self::HeaderLine { graph: prefix > 0 }
+        } else {
+            Self::None
+        }
+    }
+}
+
+/// Map an offset in plain text to the corresponding offset in text containing
+/// ANSI escape sequences, such as hyperlinks.
+fn formatted_offset(formatted: &str, visible: usize, end: bool) -> usize {
+    let mut seen = 0;
+    for element in crate::ansi::AnsiElementIterator::new(formatted) {
+        if let crate::ansi::Element::Text(start, stop) = element {
+            let len = stop - start;
+            if visible < seen + len {
+                return start + visible - seen;
+            }
+            seen += len;
+            if end && visible == seen {
+                return stop;
+            }
+        }
+    }
+    formatted.len()
+}
+
+pub(crate) fn paint_commit_section(
+    formatted: &str,
+    range: std::ops::Range<usize>,
+    style: crate::style::Style,
+) -> String {
+    let start = formatted_offset(formatted, range.start, false);
+    let end = formatted_offset(formatted, range.end, true);
+    format!(
+        "{}{}{}",
+        &formatted[..start],
+        style.paint(&formatted[start..end]),
+        &formatted[end..]
+    )
+}
+
+impl StateMachine<'_> {
+    pub(crate) fn format_commit_section(
+        &mut self,
+    ) -> Option<(std::ops::Range<usize>, crate::style::Style)> {
+        let meta = self.config.commit_meta_style;
+        let message = self.config.commit_message_style;
+        if meta.is_raw && message.is_raw {
+            return None;
+        }
+        if self.state != State::CommitMeta {
+            self.commit_section = CommitSection::None;
+            return None;
+        }
+
+        let line = self.line.as_str();
+        let (range, style) = match self.commit_section {
+            CommitSection::None => return None,
+            CommitSection::HeaderLine { graph } => {
+                // A raw commit header is passed through as an unchanged line.
+                self.commit_section = CommitSection::Headers { graph };
+                return None;
+            }
+            CommitSection::Headers { graph } => {
+                let prefix = if graph { graph_prefix_len(line) } else { 0 };
+                let rest = &line[prefix..];
+                if rest.is_empty() {
+                    self.commit_section = CommitSection::Message {
+                        graph,
+                        prefix_len: prefix,
+                    };
+                    return None;
+                }
+                const FIELDS: &[&str] = &[
+                    "Merge:",
+                    "Author:",
+                    "AuthorDate:",
+                    "Date:",
+                    "Commit:",
+                    "Committer:",
+                    "CommitDate:",
+                    "Reflog:",
+                    "Reflog message:",
+                ];
+                let field = FIELDS.iter().find(|field| rest.starts_with(**field));
+                match field {
+                    Some(field) => (prefix..prefix + field.len(), meta),
+                    None => {
+                        self.commit_section = CommitSection::None;
+                        return None;
+                    }
+                }
+            }
+            CommitSection::Message { graph, prefix_len } => {
+                if line.is_empty() || (graph && graph_prefix_len(line) == line.len()) {
+                    return None;
+                }
+                let start = if line
+                    .get(prefix_len..)
+                    .is_some_and(|rest| rest.starts_with("    "))
+                {
+                    Some(prefix_len + 4)
+                } else if graph {
+                    // The graph may change between lines of the same commit.
+                    // Find four spaces that introduce the message after a
+                    // graph prefix consisting of two-character columns.
+                    (0..line.len())
+                        .step_by(2)
+                        .take_while(|&i| {
+                            line.is_char_boundary(i) && graph_prefix_len(&line[..i]) == i
+                        })
+                        .find(|&i| {
+                            line.is_char_boundary(i + 4.min(line.len() - i))
+                                && line[i..].starts_with("    ")
+                        })
+                        .map(|i| i + 4)
+                } else {
+                    None
+                };
+                let Some(start) = start else {
+                    self.commit_section = CommitSection::None;
+                    return None;
+                };
+                if start == line.len() {
+                    return None;
+                }
+                (start..line.len(), message)
+            }
+        };
+
+        // Preserve colors that were already present in the input.
+        if style.is_raw
+            || style.is_omitted
+            || self.config.raw
+            || crate::ansi::AnsiElementIterator::new(&self.raw_line)
+                .any(|element| matches!(element, crate::ansi::Element::Sgr(..)))
+        {
+            return None;
+        }
+        Some((range, style))
+    }
 }
 
 #[cfg(test)]
@@ -353,5 +530,122 @@ stash@{2 days ago}: On main: Another message
     fn test_no_commit_record_when_no_host_negotiated() {
         let config = make_config_from_args(&["--commit-style", "raw"]);
         assert!(!run_delta(LOG, &config).contains("1717"));
+    }
+
+    #[test]
+    fn test_colorize_commit_metadata_and_message() {
+        let input = "\
+commit 8a9c3f2b1d4e5f60718293a4b5c6d7e8f9012345
+Merge: 1111111 2222222
+Author: Someone <someone@example.com>
+AuthorDate: Mon Jan 1 00:00:00 2024 +0000
+Commit: Someone <someone@example.com>
+CommitDate: Mon Jan 1 00:00:00 2024 +0000
+Date: Mon Jan 1 00:00:00 2024 +0000
+
+    A commit
+
+    Author: mentioned in the message
+
+diff --git a/a b/a
+index 1111111..2222222 100644
+--- a/a
++++ b/a
+@@ -1 +1 @@
+-x
++y
+Author: outside the commit
+";
+        let default = make_config_from_args(&[]);
+        let config = make_config_from_args(&[
+            "--commit-meta-style",
+            "red bold",
+            "--commit-message-style",
+            "green",
+        ]);
+        let output = run_delta(input, &config);
+        let baseline = run_delta(input, &default);
+        for field in [
+            "Merge:",
+            "Author:",
+            "AuthorDate:",
+            "Commit:",
+            "CommitDate:",
+            "Date:",
+        ] {
+            let painted = config.commit_meta_style.paint(field).to_string();
+            assert!(output.contains(&painted), "missing {}: {:?}", field, output);
+        }
+        let message = config.commit_message_style;
+        assert!(output.contains(&format!("    {}", message.paint("A commit"))));
+        assert!(output.contains(&format!(
+            "    {}",
+            message.paint("Author: mentioned in the message")
+        )));
+        assert!(output.contains("\nAuthor: outside the commit\n"));
+        assert_eq!(
+            crate::ansi::strip_ansi_codes(&output),
+            crate::ansi::strip_ansi_codes(&baseline)
+        );
+        assert!(!baseline.contains(&config.commit_meta_style.paint("Author:").to_string()));
+
+        // Each option can be enabled independently.
+        let only_meta = make_config_from_args(&["--commit-meta-style", "blue"]);
+        let only_meta_output = run_delta(LOG, &only_meta);
+        assert!(only_meta_output.contains(&only_meta.commit_meta_style.paint("Date:").to_string()));
+        assert!(only_meta_output.contains("    A commit\n"));
+    }
+
+    #[test]
+    fn test_colorize_commit_metadata_in_graph_and_preserve_existing_colors() {
+        let input = "\
+* commit 8a9c3f2b1d4e5f60718293a4b5c6d7e8f9012345
+| Author: Someone <someone@example.com>
+| Date:   Mon Jan 1 00:00:00 2024 +0000
+|\x20
+|     First message
+|\x20
+* commit 1b2c3d4e5f60718293a4b5c6d7e8f9012345678
+  \x1b[35mAuthor: Already colored\x1b[0m
+  Date:   Mon Jan 1 00:00:00 2024 +0000
+\x20\x20
+      Second message
+";
+        let config = make_config_from_args(&[
+            "--commit-regex",
+            r"^[*| ]*commit ",
+            "--commit-meta-style",
+            "red",
+            "--commit-message-style",
+            "yellow",
+            "--raw",
+        ]);
+        // --raw must leave the input unchanged.
+        let raw = run_delta(input, &config);
+        assert!(!raw.contains(&config.commit_meta_style.paint("Date:").to_string()));
+
+        let config = make_config_from_args(&[
+            "--commit-regex",
+            r"^[*| ]*commit ",
+            "--commit-meta-style",
+            "red",
+            "--commit-message-style",
+            "yellow",
+        ]);
+        let output = run_delta(input, &config);
+        assert_eq!(
+            crate::ansi::strip_ansi_codes(&output),
+            crate::ansi::strip_ansi_codes(input)
+        );
+        assert!(output.contains(&format!("| {}", config.commit_meta_style.paint("Author:"))));
+        assert!(output.contains(&format!(
+            "|     {}",
+            config.commit_message_style.paint("First message")
+        )));
+        assert!(output.contains("  \x1b[35mAuthor: Already colored\x1b[0m"));
+        assert!(output.contains(&format!(
+            "      {}",
+            config.commit_message_style.paint("Second message")
+        )));
     }
 }
