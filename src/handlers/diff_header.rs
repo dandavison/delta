@@ -5,7 +5,7 @@ use std::path::Path;
 use unicode_segmentation::UnicodeSegmentation;
 
 use super::draw;
-use crate::config::Config;
+use crate::config::{Config, HunkHeaderIncludeFilePath};
 use crate::delta::{DiffType, Source, State, StateMachine};
 use crate::{features, utils};
 
@@ -279,8 +279,28 @@ impl StateMachine<'_> {
             &self.plus_file_event,
             self.config,
         );
-        // FIXME: no support for 'raw'
         let osc = self.diff_header_osc();
+        // A rename or copy can be the whole diff. Keep its description when
+        // file names are requested in hunk headers and file headers are omitted.
+        if self.config.file_style.is_omitted
+            && !self.config.hunk_header_style.is_omitted
+            && matches!(
+                self.config.hunk_header_style_include_file_path,
+                HunkHeaderIncludeFilePath::Yes
+            )
+            && matches!(
+                (&self.minus_file_event, &self.plus_file_event),
+                (FileEvent::Rename, FileEvent::Rename) | (FileEvent::Copy, FileEvent::Copy)
+            )
+        {
+            let description = self.config.hunk_header_file_style.paint(&line);
+            return features::diff_line_metadata::write_with_header_osc(
+                self.painter.writer,
+                &osc,
+                |w| writeln!(w, "{description}"),
+            );
+        }
+        // FIXME: no support for 'raw'
         write_generic_diff_header_header_line(
             &line,
             &line,
