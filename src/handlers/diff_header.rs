@@ -495,6 +495,13 @@ pub fn get_repeated_file_path_from_diff_line(line: &str) -> Option<String> {
             if first_path == second_path {
                 return Some(first_path);
             }
+            // With --src-prefix and --dst-prefix, the names differ only in the first component.
+            match (first_path.split_once('/'), second_path.split_once('/')) {
+                (Some((_, first)), Some((_, second))) if first == second => {
+                    return Some(first.to_string());
+                }
+                _ => {}
+            }
         }
     }
     None
@@ -918,6 +925,11 @@ index 0ddd0f3..b8cb000 100644
         assert_eq!(
             get_repeated_file_path_from_diff_line(r#"diff --git "a/quoted" "b/quoted""#),
             Some("quoted".to_string())
+        );
+        // --src-prefix=old/ --dst-prefix=new/
+        assert_eq!(
+            get_repeated_file_path_from_diff_line("diff --git old/src/main.rs new/src/main.rs"),
+            Some("src/main.rs".to_string())
         );
         assert_eq!(
             get_repeated_file_path_from_diff_line("diff --git 1/src/main.rs 2/src/main.rs"),
