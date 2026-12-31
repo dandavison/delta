@@ -61,12 +61,12 @@ The quickest way to ask an agent about a line is to write your comment and finis
 
 An agent session is a conversation with an agent, with its history. A message can go to a new session or to one that exists already. If it exists, what matters is whether another program, such as the agent in your terminal, has it open:
 
-| the session | how the message gets there | what you set up |
-|---|---|---|
-| is new | delta starts the agent | `agent` |
-| exists, and no program has it open | delta starts the agent, which continues the session | `agent` |
-| is open in another program, and its agent is listening | the agent collects the message | ask the agent to listen |
-| is open in another program, and its agent is not listening | a command of yours sends the message to that program | `live-session-command` |
+| the session | how delta knows | how the message gets there | how progress and the reply come back | what you set up |
+|---|---|---|---|---|
+| is new | you choose a new session | delta starts the agent | the agent sends them to delta | the command that starts the agent (`agent` in git config) |
+| exists, and no program has it open | you choose the session | delta starts the agent, which continues the session | the agent sends them to delta | the command that starts the agent (`agent` in git config) |
+| is open in another program, and its agent is listening | `delta tui threads listen` is running | the agent collects the message | the agent runs `delta tui threads progress` and `delta tui threads reply` | nothing in git config: ask the agent to listen |
+| is open in another program, and its agent is not listening | you choose the session, and your `choose-session` command says it is open | a command of yours sends the message to that program | your command prints them | the command that sends the message (`live-session-command` in git config) |
 
 If a session is open in another program and there is no way to send to it, delta refuses to send the message.
 
