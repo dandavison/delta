@@ -122,6 +122,11 @@ enum Stop {
     LineLimit,
 }
 
+/// Stops at the first grapheme which takes up room.
+fn is_zero_width(text: &str) -> bool {
+    text.graphemes(true).all(|g| g.width() == 0)
+}
+
 /// Wrap the given `line` if it is longer than `line_width`. Wrap to at most
 /// [Config::WrapConfig::max_lines](WrapConfig::max_lines) lines,
 /// then truncate again - but never truncate if it is `0`. Place
@@ -203,6 +208,59 @@ where
 
         let (style, text) = stack.pop().unwrap();
 
+        // A zero-width character (e.g. a combining accent) at the start of a segment belongs
+        // to the grapheme at the end of the previous segment. Keep it on the same line, so
+        // that the result does not depend on where the input was cut into segments (the
+        // syntax and diff sections of a line are wrapped separately and must agree).
+        if let Some(first) = text.graphemes(true).next().filter(|g| g.width() == 0) {
+            if curr_line.has_text() && !text.starts_with(|c: char| c.is_control()) {
+                // Take the whole run of zero-width graphemes at once: looking past it once
+                // per grapheme would take time quadratic in its length.
+                let zero_len: usize = text
+                    .graphemes(true)
+                    .take_while(|g| g.width() == 0)
+                    .map(str::len)
+                    .sum();
+                // Some characters (e.g. U+FE0F) widen the grapheme before them, which the
+                // separate widths do not show. Measure the grapheme as a whole.
+                let (prev_style, prev_text) = *curr_line.line_segments.last().unwrap();
+                let prev_start = prev_text
+                    .grapheme_indices(true)
+                    .next_back()
+                    .map_or(0, |(i, _)| i);
+                let prev_grapheme = &prev_text[prev_start..];
+                let widened = prev_grapheme.to_string() + first;
+                let extra = widened.width().saturating_sub(prev_grapheme.width());
+                let new_len = curr_line.len + extra;
+                // Looked at lazily: scanning all of the remaining text for every wrapped line
+                // would take time quadratic in the length of the input line.
+                let mut rest = std::iter::once(&text[zero_len..])
+                    .chain(stack.iter().rev().map(|(_, rest)| *rest))
+                    .filter(|rest| !rest.is_empty());
+                let fits = new_len < line_width
+                    || (new_len == line_width
+                        && (rest.clone().all(is_zero_width)
+                            || (rest.next() == Some("\n") && rest.next().is_none())));
+
+                if fits {
+                    curr_line.push_and_set_len((style, &text[..zero_len]), new_len);
+                    if zero_len < text.len() {
+                        stack.push((style, &text[zero_len..]));
+                    }
+                } else {
+                    // The widened grapheme does not fit: move it to the next line.
+                    let mut line_segments = std::mem::take(&mut curr_line.line_segments);
+                    line_segments.last_mut().unwrap().1 = &prev_text[..prev_start];
+                    line_segments.push((symbol_style, &wrap_config.left_symbol));
+                    result.push(line_segments);
+                    curr_line = CurrLine::reset();
+                    stack.push((style, text));
+                    stack.push((prev_style, prev_grapheme));
+                }
+                continue;
+            }
+        }
+
         let split_width = line_width
             .saturating_sub(curr_line.len)
             .saturating_sub(left_symbol_width);
@@ -248,6 +306,11 @@ where
                     // Do not count the '\n': + 0
                     curr_line.push_and_set_len((*next_style, *nl), new_len + 0);
                     stack.pop();
+                    false
+                }
+                // Only zero-width text (e.g. combining accents) follows: it needs no room.
+                Some(_) if stack.iter().all(|(_, rest)| is_zero_width(rest)) => {
+                    curr_line.push_and_set_len((style, text), new_len);
                     false
                 }
                 _ => true,
@@ -975,6 +1038,71 @@ mod tests {
     }
 
     #[test]
+    fn test_wrap_line_zero_width_char_at_start_of_segment() {
+        let cfg = mk_wrap_cfg(&TEST_WRAP_CFG);
+        let text = |lines: Vec<LineSections<Style>>| {
+            lines
+                .iter()
+                .map(|line| line.iter().map(|(_, t)| *t).collect::<String>())
+                .collect::<Vec<_>>()
+        };
+
+        // The same text, once in a single segment and once cut in front of the combining accent.
+        for width in 3..9 {
+            let joined = wrap_test(&cfg, vec![(*S1, "ab(\u{301}cdef")], width);
+            let cut = wrap_test(&cfg, vec![(*S1, "ab("), (*S1, "\u{301}cdef")], width);
+            assert_eq!(text(joined), text(cut), "width {width}");
+        }
+    }
+
+    #[test]
+    fn test_wrap_line_zero_width_segment_after_perfect_fit() {
+        let cfg = mk_wrap_cfg(&TEST_WRAP_CFG);
+        let text = |lines: Vec<LineSections<Style>>| {
+            lines
+                .iter()
+                .map(|line| line.iter().map(|(_, t)| *t).collect::<String>())
+                .collect::<Vec<_>>()
+        };
+
+        let joined = wrap_test(&cfg, vec![(*S1, "abc\u{200b}")], 3);
+        let cut = wrap_test(&cfg, vec![(*S1, "abc"), (*S1, "\u{200b}")], 3);
+        assert_eq!(text(joined), vec!["abc\u{200b}"]);
+        assert_eq!(text(cut), vec!["abc\u{200b}"]);
+    }
+
+    #[test]
+    fn test_wrap_line_variation_selector_at_start_of_segment() {
+        let cfg = mk_wrap_cfg(&TEST_WRAP_CFG);
+        let text = |lines: Vec<LineSections<Style>>| {
+            lines
+                .iter()
+                .map(|line| line.iter().map(|(_, t)| *t).collect::<String>())
+                .collect::<Vec<_>>()
+        };
+
+        // U+FE0F (emoji presentation) widens the character before it, so the width of a
+        // line must not depend on whether it is cut between the two.
+        for line in [
+            "ab\u{2764}\u{fe0f}cdef",
+            "x#\u{fe0f}\n",
+            "x\u{1f600}\u{fe0f}y\u{2764}\u{fe0f}",
+        ] {
+            let cuts: Vec<usize> = line.char_indices().map(|(i, _)| i).skip(1).collect();
+            for width in 2..9 {
+                let joined = text(wrap_test(&cfg, vec![(*S1, line)], width));
+                for &a in &cuts {
+                    for &b in cuts.iter().filter(|&&b| b > a) {
+                        let parts = vec![(*S1, &line[..a]), (*S1, &line[a..b]), (*S1, &line[b..])];
+                        let cut = text(wrap_test(&cfg, parts, width));
+                        assert_eq!(joined, cut, "{line:?} cut at {a},{b}, width {width}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn test_wrap_line_unlimited_unicode_and_long() {
         let cfg = mk_wrap_cfg(&WrapConfig {
             max_lines: 0,
@@ -1002,12 +1130,16 @@ mod tests {
         let lines = wrap_test(&cfg, line, 4);
         assert_eq!(lines, vec![vec![(*S1, "abcd\u{200b}")]]);
 
-        // split_width == 0 with leading zero-width character should not consume it on the previous line.
+        // A leading zero-width character stays on the line of the preceding segment, as it
+        // would if the two segments were one.
         let line = vec![(*S1, "abc"), (*S2, "\u{200b}de")];
         let lines = wrap_test(&cfg, line, 4);
         assert_eq!(
             lines,
-            vec![vec![(*S1, "abc"), (*SD, W)], vec![(*S2, "\u{200b}de")]]
+            vec![
+                vec![(*S1, "abc"), (*S2, "\u{200b}"), (*SD, W)],
+                vec![(*S2, "de")]
+            ]
         );
 
         // Very long line wraps cleanly with unlimited max_lines.
