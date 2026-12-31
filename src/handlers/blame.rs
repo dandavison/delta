@@ -311,9 +311,6 @@ pub fn format_blame_metadata(
             }
             Some(Placeholder::Str("author")) => Some(Cow::from(blame.author)),
             Some(Placeholder::Str("initials")) => Some(Cow::from(initials(blame.author))),
-            Some(Placeholder::Str("commit")) if config.hyperlinks => Some(
-                hyperlinks::format_commit_hash_with_osc8_hyperlink(blame.commit, config),
-            ),
             Some(Placeholder::Str("commit")) => Some(Cow::from(blame.commit)),
             None => None,
             _ => unreachable!("Unexpected `git blame` input"),
@@ -323,12 +320,16 @@ pub fn format_blame_metadata(
             // characters need fewer.
             let char_width = (width + field.as_ref().chars().count())
                 .saturating_sub(UnicodeWidthStr::width(field.as_ref()));
-            s.push_str(&format::pad(
-                &field,
-                char_width,
-                alignment_spec,
-                placeholder.precision,
-            ))
+            let padded = format::pad(&field, char_width, alignment_spec, placeholder.precision);
+            // Link the commit after padding it, so that the escape sequences and the URL are neither
+            // counted in the width nor cut off by the precision.
+            if config.hyperlinks && placeholder.placeholder == Some(Placeholder::Str("commit")) {
+                s.push_str(&hyperlinks::format_commit_hash_with_osc8_hyperlink(
+                    &padded, config,
+                ));
+            } else {
+                s.push_str(&padded);
+            }
         }
         suffix = placeholder.suffix.as_str();
     }
@@ -866,6 +867,35 @@ mod tests {
         );
         assert_eq!(format("{initials:<1}|", "dandavison"), "d|");
         assert_eq!(format("{initials:<2}|", "E\u{301}dith Piaf"), "E\u{301}P|");
+    }
+
+    #[test]
+    fn test_format_blame_metadata_with_commit_hyperlink() {
+        let config = integration_test_utils::make_config_from_args(&[
+            "--hyperlinks",
+            "--hyperlinks-commit-link-format",
+            "https://example.com/{commit}",
+        ]);
+        let format = |fmt: &str| {
+            let format_data =
+                format::parse_line_number_format(fmt, &BLAME_PLACEHOLDER_REGEX, false);
+            let mut blame = make_blame_line_with_author("");
+            blame.commit = "ea82f2d0";
+            format_blame_metadata(&format_data, &blame, &config)
+        };
+        let link = |commit: &str| {
+            format!("\x1b]8;;https://example.com/{commit}\x1b\\{commit}\x1b]8;;\x1b\\")
+        };
+        assert_eq!(format("{commit:<8}|"), format!("{}|", link("ea82f2d0")));
+        assert_eq!(
+            format("{commit:<12}|"),
+            format!("{}    |", link("ea82f2d0"))
+        );
+        assert_eq!(
+            format("{commit:>12}|"),
+            format!("    {}|", link("ea82f2d0"))
+        );
+        assert_eq!(format("{commit:<7.7}|"), format!("{}|", link("ea82f2d")));
     }
 
     #[test]
