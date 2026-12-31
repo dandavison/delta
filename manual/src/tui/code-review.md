@@ -45,21 +45,87 @@ delta asks before it does anything on GitHub that other people can see. It never
 
 ## Coding agents
 
-delta does not start coding agents. You run an agent yourself, for example in another terminal, and it waits for messages from delta and replies in the threads:
-
-1. Give the agent the instructions printed by `delta --agent-instructions`, for example as a skill.
-2. Ask the agent to listen for messages from delta. It runs `delta tui threads listen`, which waits for a message. The agent listens to the worktree or directory it runs in; if the TUI is in another one, tell the agent which.
-3. In the TUI, press `@` on a thread, or anywhere else to send a message about the whole review or file, and type your message. The agent's progress and its reply appear in the thread. The thread's border pulses until the agent replies.
+Press `@` on a thread to send a message to a coding agent, or anywhere else to send one about the whole review or file. The agent's progress and its reply appear in the thread. The thread's border pulses until the agent replies.
 
 The quickest way to ask an agent about a line is to write your comment and finish it by typing `@@`: this saves the comment and asks the agent to respond to it, in one step. A pasted `@@` is text.
 
-`@<name>` in a message sends it only to the agent that listens with `--agent <name>`. Typing `/` in the empty `@` prompt lists prompts to send: `walkthrough`, `review`, and prompts of your own. In a prompt, `{range}` is replaced with the review's commit range. A prompt starting with `@` is read from that file:
+`@<name>` in a message sends it to the agent of that name. Typing `/` in the empty `@` prompt lists prompts to send: `walkthrough`, `review`, and prompts of your own. In a prompt, `{range}` is replaced with the review's commit range. A prompt starting with `@` is read from that file:
 
 ```gitconfig
 [delta]
     agent-prompt = bugs Look for bugs in {range}
     agent-prompt = style @~/prompts/style.md
 ```
+
+### Which agent session gets the message
+
+An agent session is a conversation with an agent, with its history. A message can go to a new session or to one that exists already. If it exists, what matters is whether another program, such as the agent in your terminal, has it open:
+
+| the session | how the message gets there | what you set up |
+|---|---|---|
+| is new | delta starts the agent | `agent` |
+| exists, and no program has it open | delta starts the agent, which continues the session | `agent` |
+| is open in another program, and its agent is listening | the agent collects the message | ask the agent to listen |
+| is open in another program, and its agent is not listening | a command of yours sends the message to that program | `live-session-command` |
+
+If a session is open in another program and there is no way to send to it, delta refuses to send the message.
+
+Only one program at a time can use a session. If two do, messages can be lost. delta can't tell whether another program has a session open, so it relies on you, or on your `choose-session` command, to say so.
+
+Once an agent has replied in a thread, your later messages in that thread go to the same session. In a new thread, a message goes to the agent that is listening, if there is one. Otherwise you choose a session.
+
+### An agent that is listening
+
+1. Give the agent the instructions printed by `delta --agent-instructions`, for example as a skill.
+2. Ask the agent to listen for messages from delta. It runs `delta tui threads listen`, which waits for a message. The agent listens to the worktree or directory it runs in; if the TUI is in another one, tell the agent which.
+
+If several agents are listening, mention the one the message is for, as `@<name>`.
+
+### An agent that delta starts
+
+Tell delta how to start each agent, with a command that speaks the [Agent Client Protocol](https://agentclientprotocol.com):
+
+```gitconfig
+[delta]
+    agent = claude claude-agent-acp
+    agent = codex codex-acp
+```
+
+delta asks for the ID of the session to continue. Press `enter` with no ID for a new session. If you have several agents, mention the one you want, as `@claude`.
+
+The agent runs until it has replied. `ctrl+c` stops it, and so does quitting delta. It works with its own settings, but anything it asks permission for is refused. While it is working, it can't be sent another message.
+
+### Choosing a session
+
+To choose a session from a list instead of typing its ID, set `choose-session` to the name of a command of yours. It is given the terminal, so it can run a program such as fzf:
+
+```gitconfig
+[delta]
+    choose-session = pick-session
+    command = pick-session my-sessions | fzf
+```
+
+The command prints one of these:
+
+| printed | the message goes to |
+|---|---|
+| `new <agent>` | a new session |
+| `<session> <agent>` | that session, which no program has open |
+| `<session> <agent> live` | that session, which is open in another program |
+| `<session> <agent> copy` | a copy of that session, which stays as it is |
+
+### A session that is open in another program
+
+Set `live-session-command` to a command that sends a message to the program. It gets the message on stdin, and what it prints is posted as the reply:
+
+```gitconfig
+[delta]
+    live-session-command = my-send-to-session {agent} {session}
+```
+
+How to do this depends on the program. For an agent in a terminal, the command can paste the message into it. Check first that the agent is ready for it: if the agent is asking for permission, `enter` could approve it, and if the agent has exited, the message would go to your shell.
+
+### A command for every message
 
 To have delta start a command for each message instead, set `send-message-command`. The command runs with `sh -c` in the repository's root, with the message on stdin and `DELTA_BRANCH`, `DELTA_AGENT`, `DELTA_COMMIT`, `DELTA_THREAD` and `DELTA_TARGET` in its environment. What it prints to stdout is posted as the reply when it exits with status 0. A line of JSON on stdout, `{"type":"progress","body":"..."}` or `{"type":"reply","body":"..."}`, updates the thread while it runs. `ctrl+c` stops the command.
 
