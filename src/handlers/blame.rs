@@ -196,6 +196,10 @@ impl StateMachine<'_> {
 #[derive(Debug)]
 pub struct BlameLine<'a> {
     pub commit: &'a str,
+    /// The file name, if git printed one (e.g. `git blame -C` or `-f`).
+    pub file: Option<&'a str>,
+    /// The width in bytes that git padded the file name to, which is the same on every line.
+    pub file_column_width: usize,
     pub author: &'a str,
     /// The timestamp as git printed it.
     pub timestamp: &'a str,
@@ -221,7 +225,8 @@ lazy_static! {
     |
     [?*]?\ +               # boundary commit hash blanked by `git blame -b`, optionally with a marker
 )
-(?:[\ ].+?)??      # optional file name (lazy so the first ' (' opens the author)
+(?:\ +([^\ ](?:.*?[^\ ])??))??  # optional file name (lazy so the first ' (' opens the author)
+((?:\ +[0-9]+)?\ *)             # padding of the file name, after the original line number if `git blame -n`
 [\ ]
 \(                 # open ( is the first one after a space, so a path that starts with ( or contains ` (`
                    # is not supported: author names may contain ` (` too (which is more likely)
@@ -259,17 +264,21 @@ pub fn parse_git_blame_line<'a>(line: &'a str, timestamp_format: &str) -> Option
     let caps = BLAME_LINE_REGEX.captures(line)?;
 
     let commit = caps.get(1).unwrap().as_str().trim();
-    let author = caps.get(2).unwrap().as_str();
-    let timestamp = caps.get(3).unwrap().as_str();
+    let file = caps.get(2).map(|file| file.as_str());
+    let file_column_width = file.map_or(0, |file| file.len() + caps.get(3).unwrap().as_str().len());
+    let author = caps.get(4).unwrap().as_str();
+    let timestamp = caps.get(5).unwrap().as_str();
 
     let time = DateTime::parse_from_str(timestamp, timestamp_format).ok();
 
-    let line_number = caps.get(4).unwrap().as_str().parse::<usize>().ok()?;
+    let line_number = caps.get(6).unwrap().as_str().parse::<usize>().ok()?;
 
-    let code = caps.get(5).unwrap().as_str();
+    let code = caps.get(7).unwrap().as_str();
 
     Some(BlameLine {
         commit,
+        file,
+        file_column_width,
         author,
         timestamp,
         time,
@@ -281,7 +290,7 @@ pub fn parse_git_blame_line<'a>(line: &'a str, timestamp_format: &str) -> Option
 lazy_static! {
     // line numbers (`{n}`) change with every line and are set separately via `blame-separator-format`
     pub static ref BLAME_PLACEHOLDER_REGEX: Regex =
-        format::make_placeholder_regex(&["timestamp", "author", "initials", "commit"]);
+        format::make_placeholder_regex(&["timestamp", "author", "initials", "commit", "file"]);
 }
 
 pub fn format_blame_metadata(
@@ -295,7 +304,11 @@ pub fn format_blame_metadata(
         s.push_str(placeholder.prefix.as_str());
 
         let alignment_spec = placeholder.alignment_spec.unwrap_or(format::Align::Left);
-        let width = placeholder.width.unwrap_or(15);
+        let default_width = match placeholder.placeholder {
+            Some(Placeholder::Str("file")) => blame.file_column_width,
+            _ => 15,
+        };
+        let width = placeholder.width.unwrap_or(default_width);
 
         let field = match placeholder.placeholder {
             Some(Placeholder::Str("timestamp")) => {
@@ -315,6 +328,7 @@ pub fn format_blame_metadata(
                 hyperlinks::format_commit_hash_with_osc8_hyperlink(blame.commit, config),
             ),
             Some(Placeholder::Str("commit")) => Some(Cow::from(blame.commit)),
+            Some(Placeholder::Str("file")) => Some(Cow::from(blame.file.unwrap_or(""))),
             None => None,
             _ => unreachable!("Unexpected `git blame` input"),
         };
@@ -505,7 +519,7 @@ mod tests {
         let line =
             "61f180c8 (Kangwook Lee (이강욱) 2021-06-09 23:33:59 +0900 130)     let mut output_type =";
         let caps = BLAME_LINE_REGEX.captures(line).unwrap();
-        assert_eq!(caps.get(2).unwrap().as_str(), "Kangwook Lee (이강욱)");
+        assert_eq!(caps.get(4).unwrap().as_str(), "Kangwook Lee (이강욱)");
     }
 
     #[test]
@@ -869,6 +883,115 @@ mod tests {
     }
 
     #[test]
+    fn test_blame_line_file() {
+        let sha256 = "a".repeat(64);
+        for (line, commit, file) in [
+            // git blame -C, -f
+            (
+                "c5225204 src/c.rs (A 2026-12-25 22:08:07 +0000  1) x",
+                "c5225204",
+                Some("src/c.rs"),
+            ),
+            (
+                "^b5a829a a.rs     (A 2026-12-25 22:07:30 +0000  2) x",
+                "^b5a829a",
+                Some("a.rs"),
+            ),
+            (
+                "c5225204 my file 2.rs (A 2026-12-25 22:08:07 +0000  1) x",
+                "c5225204",
+                Some("my file 2.rs"),
+            ),
+            // git blame -b -C
+            (
+                "         a.rs     (A 2026-12-25 22:07:30 +0000  8) x",
+                "",
+                Some("a.rs"),
+            ),
+            // git blame -n -f
+            (
+                "c5225204 a.rs      7 (A 2026-12-25 22:07:30 +0000  8) x",
+                "c5225204",
+                Some("a.rs"),
+            ),
+            // git blame -n
+            (
+                "c5225204  7 (A 2026-12-25 22:07:30 +0000  8) x",
+                "c5225204",
+                None,
+            ),
+            (
+                "c5225204 (A 2026-12-25 22:07:30 +0000  8) x",
+                "c5225204",
+                None,
+            ),
+            // the first ` (` opens the author
+            (
+                "^df7ab82 src/(auth)/page.tsx    (Bob (Jr) 2026-12-25 22:07:30 +0000 12) x",
+                "^df7ab82",
+                Some("src/(auth)/page.tsx"),
+            ),
+            // git blame -l, in a SHA-256 repository
+            (
+                &format!("{sha256} (A 2026-12-25 22:07:30 +0000  8) x"),
+                &sha256,
+                None,
+            ),
+        ] {
+            let blame = parse_git_blame_line(line, "%Y-%m-%d %H:%M:%S %z").unwrap();
+            assert_eq!((blame.commit, blame.file), (commit, file), "{line:?}");
+        }
+    }
+
+    #[test]
+    fn test_blame_format_with_file() {
+        let format = |fmt: &str, input: &str| {
+            let output =
+                DeltaTest::with_args(&["--blame-format", fmt, "--blame-separator-format", "none"])
+                    .with_input(input)
+                    .output;
+            crate::ansi::strip_ansi_codes(&output)
+        };
+        let with_files = "\
+c5225204 src/c.rs (A 2026-12-25 22:08:07 +0000  9) x
+^b5a829a a.rs     (A 2026-12-25 22:07:30 +0000 10) y";
+        let with_files_and_line_numbers = "\
+c5225204 src/c.rs  9 (A 2026-12-25 22:08:07 +0000  9) x
+^b5a829a a.rs     10 (A 2026-12-25 22:07:30 +0000 10) y";
+        let without_files = "\
+c5225204 (A 2026-12-25 22:08:07 +0000  9) x
+^b5a829a (A 2026-12-25 22:07:30 +0000 10) y";
+
+        // Without a width, the column is as wide as git made it.
+        assert_eq!(
+            format("{file}|{commit:<8}", with_files),
+            "src/c.rs|c5225204│ x\na.rs    |^b5a829a│ y\n"
+        );
+        assert_eq!(
+            format("{file}|{commit:<8}", with_files_and_line_numbers),
+            "src/c.rs   |c5225204│ x\na.rs       |^b5a829a│ y\n"
+        );
+        assert_eq!(
+            format("{file}|{commit:<8}", without_files),
+            "|c5225204│ x\n|^b5a829a│ y\n"
+        );
+        // git pads by the number of bytes.
+        assert_eq!(
+            format(
+                "{file}|{commit:<8}",
+                "\
+^6da76bd é.rs   (A 2026-12-25 22:07:30 +0000 3) x
+a9e5fed8 main.rs (A 2026-12-25 22:08:07 +0000 4) y"
+            ),
+            "é.rs   |^6da76bd│ x\nmain.rs|a9e5fed8│ y\n"
+        );
+        assert_eq!(
+            format("{file:<6.6}|{commit:<8}", with_files),
+            "src/c.|c5225204│ x\na.rs  |^b5a829a│ y\n"
+        );
+    }
+
+    #[test]
     fn test_color_assignment() {
         let mut writer = Cursor::new(vec![0; 512]);
         let config = integration_test_utils::make_config_from_args(&[
@@ -1075,6 +1198,8 @@ mod tests {
         let time = chrono::DateTime::parse_from_rfc3339(timestamp).unwrap();
         BlameLine {
             commit: "",
+            file: None,
+            file_column_width: 0,
             author: "",
             timestamp,
             time: Some(time),
@@ -1095,6 +1220,8 @@ mod tests {
     fn make_blame_line_with_author(author: &str) -> BlameLine<'_> {
         BlameLine {
             commit: "",
+            file: None,
+            file_column_width: 0,
             author,
             timestamp: "",
             time: Some(chrono::DateTime::default()),
