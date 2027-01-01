@@ -88,6 +88,9 @@ pub fn truncate_str<'a>(s: &'a str, display_width: usize, tail: &str) -> Cow<'a,
                             result.push(' ');
                         }
                     }
+                    // The next item may start with a grapheme that is narrow enough to still fit,
+                    // but no more text may follow the cut.
+                    used = display_width;
                     break;
                 }
                 result.push_str(g);
@@ -462,6 +465,15 @@ mod tests {
         assert_eq!(truncate_str_short(double, 0), "");
         assert_eq!(truncate_str_short(double, 1), "");
         assert_eq!(truncate_str_short(double, 2), double);
+    }
+
+    #[test]
+    fn test_truncate_str_at_double_width_grapheme_when_ansi_sequence_follows_cut() {
+        assert_eq!(truncate_str("1＃\x1b[31m4", 2, ""), "1 \x1b[31m");
+        assert_eq!(
+            truncate_str("12＃\x1b[31m＃\x1b[0m45", 4, "→"),
+            "12 \x1b[31m\x1b[0m→"
+        );
     }
 
     #[test]
