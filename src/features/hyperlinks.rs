@@ -1159,4 +1159,28 @@ Already \x1b]8;;https://example.com\x1b\\#77\x1b]8;;\x1b\\ linked
 
         assert!(!output.contains("\x1b]8;"));
     }
+
+    #[test]
+    fn test_hyperlinks_for_absolute_delta_diff_input_paths_are_not_joined_to_cwd() {
+        // `delta /etc/a.txt /etc/b.txt` runs `git diff --no-index`, whose headers carry
+        // `etc/a.txt` and `etc/b.txt` (root stripped). Hyperlinks must point at the
+        // absolute paths the user passed, not at delta's cwd joined with those paths.
+        let mut config =
+            make_config_from_args(&["--hyperlinks", "--hyperlinks-file-link-format", "{path}"]);
+        config.minus_file = Some(PathBuf::from("/etc/a.txt"));
+        config.plus_file = Some(PathBuf::from("/etc/b.txt"));
+        let input = "\
+diff --git a/etc/a.txt b/etc/b.txt
+index 587be6b..975fbec 100644
+--- a/etc/a.txt
++++ b/etc/b.txt
+@@ -1 +1 @@
+-x
++y
+";
+        let output = integration_test_utils::run_delta(input, &config);
+        assert!(output.contains(&format_osc8_hyperlink("/etc/a.txt", "etc/a.txt")));
+        assert!(output.contains(&format_osc8_hyperlink("/etc/b.txt", "etc/b.txt")));
+        assert!(!output.contains("/fake/delta/cwd/etc/"));
+    }
 }

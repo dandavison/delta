@@ -6,6 +6,9 @@ use super::process::calling_process;
 
 // Infer absolute path to `relative_path`.
 pub fn absolute_path(relative_path: &str, config: &Config) -> Option<PathBuf> {
+    if let Some(path) = absolute_path_of_delta_diff_input(relative_path, config) {
+        return Some(path);
+    }
     match (
         &config.cwd_of_delta_process,
         &config.cwd_of_user_shell_process,
@@ -23,6 +26,29 @@ pub fn absolute_path(relative_path: &str, config: &Config) -> Option<PathBuf> {
         _ => None,
     }
     .map(normalize_path)
+}
+
+/// When delta compares two files (`delta file_a file_b`) it runs `git diff --no-index` on them.
+/// For an absolute input path, git writes the path into the diff with its root (e.g. the leading
+/// `/`) stripped, so the parsed path looks relative (e.g. `etc/a.txt` for `/etc/a.txt`). Resolve
+/// it back to the absolute path the user passed instead of joining it onto delta's cwd.
+fn absolute_path_of_delta_diff_input(relative_path: &str, config: &Config) -> Option<PathBuf> {
+    // Only the two-file diff mode sets both paths; a single file argument is a patch to display.
+    let plus_file = config.plus_file.as_deref()?;
+    let minus_file = config.minus_file.as_deref()?;
+    let diff_components: Vec<&std::ffi::OsStr> =
+        normal_components(Path::new(relative_path)).collect();
+    IntoIterator::into_iter([minus_file, plus_file]).find_map(|input| {
+        (input.is_absolute() && normal_components(input).eq(diff_components.iter().copied()))
+            .then(|| normalize_path(input))
+    })
+}
+
+fn normal_components(path: &Path) -> impl Iterator<Item = &std::ffi::OsStr> {
+    path.components().filter_map(|component| match component {
+        Component::Normal(name) => Some(name),
+        _ => None,
+    })
 }
 
 #[allow(clippy::needless_borrows_for_generic_args)] // Lint has known problems, &path != path
@@ -122,5 +148,66 @@ pub fn fake_delta_cwd_for_tests() -> PathBuf {
     #[cfg(target_os = "windows")]
     {
         PathBuf::from(r"C:\fake\delta\cwd")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tests::integration_test_utils::make_config_from_args;
+
+    #[cfg(not(target_os = "windows"))]
+    const ABS_A: &str = "/etc/a.txt";
+    #[cfg(not(target_os = "windows"))]
+    const ABS_B: &str = "/etc/b.txt";
+    #[cfg(target_os = "windows")]
+    const ABS_A: &str = r"C:\etc\a.txt";
+    #[cfg(target_os = "windows")]
+    const ABS_B: &str = r"C:\etc\b.txt";
+
+    fn config_with_minus_file(minus: PathBuf, plus: Option<PathBuf>) -> Config {
+        let mut config = make_config_from_args(&[]);
+        config.minus_file = Some(minus);
+        config.plus_file = plus;
+        config
+    }
+
+    #[test]
+    fn test_absolute_path_maps_absolute_delta_diff_input_paths() {
+        // `delta /etc/a.txt /etc/b.txt` runs `git diff --no-index`, which writes the
+        // paths into the diff without their root components (`etc/a.txt`, `etc/b.txt`).
+        let config = config_with_minus_file(PathBuf::from(ABS_A), Some(PathBuf::from(ABS_B)));
+        assert_eq!(
+            absolute_path("etc/a.txt", &config),
+            Some(PathBuf::from(ABS_A))
+        );
+        assert_eq!(
+            absolute_path("etc/b.txt", &config),
+            Some(PathBuf::from(ABS_B))
+        );
+        // A path unrelated to the two inputs is still resolved relative to delta's cwd.
+        assert_eq!(
+            absolute_path("etc/c.txt", &config),
+            Some(fake_delta_cwd_for_tests().join("etc/c.txt"))
+        );
+    }
+
+    #[test]
+    fn test_absolute_path_keeps_cwd_join_for_relative_delta_diff_inputs() {
+        let config =
+            config_with_minus_file(PathBuf::from("etc/a.txt"), Some(PathBuf::from("etc/b.txt")));
+        assert_eq!(
+            absolute_path("etc/a.txt", &config),
+            Some(fake_delta_cwd_for_tests().join("etc/a.txt"))
+        );
+    }
+
+    #[test]
+    fn test_absolute_path_does_not_map_single_file_argument_mode() {
+        let config = config_with_minus_file(PathBuf::from(ABS_A), None);
+        assert_eq!(
+            absolute_path("etc/a.txt", &config),
+            Some(fake_delta_cwd_for_tests().join("etc/a.txt"))
+        );
     }
 }
