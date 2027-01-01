@@ -18,6 +18,10 @@ pub struct ReusableHighlightLines<'a> {
     highlighter: Highlighter<'a>,
     parse_state: ParseState,
     highlight_state: HighlightState,
+    /// State of the removed (old) side while it differs from the added (new) side, e.g.
+    /// when a removed line closes a multiline string that an added line leaves open.
+    /// `None` while both sides are in the same state.
+    minus_state: Option<(ParseState, HighlightState)>,
 }
 
 impl<'a> ReusableHighlightLines<'a> {
@@ -28,23 +32,102 @@ impl<'a> ReusableHighlightLines<'a> {
             highlighter,
             parse_state: ParseState::new(syntax),
             highlight_state,
+            minus_state: None,
         }
     }
 
     pub fn reset(&mut self, syntax: &SyntaxReference) {
         self.parse_state = ParseState::new(syntax);
         self.highlight_state = HighlightState::new(&self.highlighter, ScopeStack::new());
+        self.minus_state = None;
     }
 
+    /// Snapshot the current state for the removed side of a subhunk, unless a divergent
+    /// removed-side state is already being kept.
+    pub fn begin_subhunk(&mut self) {
+        if self.minus_state.is_none() {
+            self.minus_state = Some((self.parse_state.clone(), self.highlight_state.clone()));
+        }
+    }
+
+    /// Drop the separate removed-side state once both sides are in the same state again.
+    pub fn reconcile_sides(&mut self) {
+        if let Some((parse_state, highlight_state)) = &self.minus_state {
+            if parse_state == &self.parse_state && highlight_state == &self.highlight_state {
+                self.minus_state = None;
+            }
+        }
+    }
+
+    /// Highlight a line that belongs to both sides (a context line). The returned styles
+    /// use the new-side state; the removed-side state is advanced too if it is kept.
     pub fn highlight_line<'b>(
         &mut self,
         line: &'b str,
         syntax_set: &SyntaxSet,
     ) -> Result<Vec<(SyntectStyle, &'b str)>, syntect::Error> {
-        let ops = self.parse_state.parse_line(line, syntax_set)?;
-        let iter = HighlightIterator::new(&mut self.highlight_state, &ops, line, &self.highlighter);
-        Ok(iter.collect())
+        if let Some((parse_state, highlight_state)) = self.minus_state.as_mut() {
+            if let Ok(ops) = parse_state.parse_line(line, syntax_set) {
+                let iter = HighlightIterator::new(highlight_state, &ops, line, &self.highlighter);
+                let _: Vec<_> = iter.collect();
+            }
+        }
+        let sections = highlight_with_state(
+            &self.highlighter,
+            &mut self.parse_state,
+            &mut self.highlight_state,
+            line,
+            syntax_set,
+        )?;
+        self.reconcile_sides();
+        Ok(sections)
     }
+
+    /// Highlight a removed line using the removed side's state.
+    pub fn highlight_minus_line<'b>(
+        &mut self,
+        line: &'b str,
+        syntax_set: &SyntaxSet,
+    ) -> Result<Vec<(SyntectStyle, &'b str)>, syntect::Error> {
+        let (parse_state, highlight_state) = self
+            .minus_state
+            .as_mut()
+            .expect("begin_subhunk must be called before highlighting removed lines");
+        highlight_with_state(
+            &self.highlighter,
+            parse_state,
+            highlight_state,
+            line,
+            syntax_set,
+        )
+    }
+
+    /// Highlight an added line using the new side's state, leaving the removed side alone.
+    pub fn highlight_plus_line<'b>(
+        &mut self,
+        line: &'b str,
+        syntax_set: &SyntaxSet,
+    ) -> Result<Vec<(SyntectStyle, &'b str)>, syntect::Error> {
+        highlight_with_state(
+            &self.highlighter,
+            &mut self.parse_state,
+            &mut self.highlight_state,
+            line,
+            syntax_set,
+        )
+    }
+}
+
+fn highlight_with_state<'a, 'b>(
+    highlighter: &Highlighter<'a>,
+    parse_state: &mut ParseState,
+    highlight_state: &mut HighlightState,
+    line: &'b str,
+    syntax_set: &SyntaxSet,
+) -> Result<Vec<(SyntectStyle, &'b str)>, syntect::Error> {
+    let ops = parse_state.parse_line(line, syntax_set)?;
+    let iter = HighlightIterator::new(highlight_state, &ops, line, highlighter);
+    Ok(iter.collect())
 }
 
 use crate::cli;
@@ -924,10 +1007,26 @@ pub fn paint_minus_and_plus_lines(
     minus_no_newline_marker: Option<&str>,
     config: &config::Config,
 ) {
+    if let Some(highlighter) = highlighter.as_mut() {
+        highlighter.begin_subhunk();
+    }
     let syntax_style_sections = MinusPlus::new(
-        get_syntax_style_sections_for_lines(lines[Minus], highlighter.as_mut(), config),
-        get_syntax_style_sections_for_lines(lines[Plus], highlighter.as_mut(), config),
+        get_syntax_style_sections_for_lines_on_side(
+            lines[Minus],
+            highlighter.as_mut(),
+            config,
+            HighlightSide::Minus,
+        ),
+        get_syntax_style_sections_for_lines_on_side(
+            lines[Plus],
+            highlighter.as_mut(),
+            config,
+            HighlightSide::Plus,
+        ),
     );
+    if let Some(highlighter) = highlighter.as_mut() {
+        highlighter.reconcile_sides();
+    }
     let (mut diff_style_sections, line_alignment) = get_diff_style_sections(&lines, config);
     let lines_have_homolog = edits::make_lines_have_homolog(&line_alignment);
     Painter::update_diff_style_sections(
@@ -1005,10 +1104,44 @@ pub fn paint_minus_and_plus_lines(
     }
 }
 
+/// Which side of a diff a line belongs to, for syntax highlighting state.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum HighlightSide {
+    /// A line on both sides (a context line), or a single-sided view such as blame.
+    Both,
+    /// A removed line: uses the removed-side state.
+    Minus,
+    /// An added line: uses the new-side state.
+    Plus,
+}
+
+fn highlight_line_on_side<'b>(
+    highlighter: &mut ReusableHighlightLines,
+    side: HighlightSide,
+    line: &'b str,
+    config: &config::Config,
+) -> Vec<(SyntectStyle, &'b str)> {
+    match side {
+        HighlightSide::Both => highlighter.highlight_line(line, &config.syntax_set),
+        HighlightSide::Minus => highlighter.highlight_minus_line(line, &config.syntax_set),
+        HighlightSide::Plus => highlighter.highlight_plus_line(line, &config.syntax_set),
+    }
+    .unwrap()
+}
+
 pub fn get_syntax_style_sections_for_lines<'a>(
     lines: &'a [(String, State)],
     highlighter: Option<&mut ReusableHighlightLines>,
     config: &config::Config,
+) -> Vec<LineSections<'a, SyntectStyle>> {
+    get_syntax_style_sections_for_lines_on_side(lines, highlighter, config, HighlightSide::Both)
+}
+
+fn get_syntax_style_sections_for_lines_on_side<'a>(
+    lines: &'a [(String, State)],
+    highlighter: Option<&mut ReusableHighlightLines>,
+    config: &config::Config,
+    side: HighlightSide,
 ) -> Vec<LineSections<'a, SyntectStyle>> {
     let mut line_sections = Vec::new();
     match (
@@ -1023,11 +1156,7 @@ pub fn get_syntax_style_sections_for_lines<'a>(
                 // characters or wider UTF-8, but `truncate_str_short` in the
                 // else branch corrects that.
                 if line.len() < config.max_syntax_length || config.max_syntax_length == 0 {
-                    line_sections.push(
-                        highlighter
-                            .highlight_line(line, &config.syntax_set)
-                            .unwrap(),
-                    );
+                    line_sections.push(highlight_line_on_side(highlighter, side, line, config));
                 } else {
                     let with_syntax = ansi::truncate_str_short(line, config.max_syntax_length);
                     let plain = &line[with_syntax.len()..];
@@ -1037,11 +1166,12 @@ pub fn get_syntax_style_sections_for_lines<'a>(
                     // Also, as lines are no longer newline terminated they might not be
                     // highlighted correctly, and because of lifetimes inserting '\n' here is not
                     // possible, also see `prepare()`.
-                    line_sections.push(
-                        highlighter
-                            .highlight_line(with_syntax, &config.syntax_set)
-                            .unwrap(),
-                    );
+                    line_sections.push(highlight_line_on_side(
+                        highlighter,
+                        side,
+                        with_syntax,
+                        config,
+                    ));
 
                     if !plain.is_empty() {
                         line_sections

@@ -2240,6 +2240,39 @@ src/align.rs:71: impl<'a> Alignment<'a> { │
     }
 
     #[test]
+    fn test_syntax_state_of_removed_lines_does_not_affect_added_lines() {
+        // Both the removed and the added line close the template string opened on the
+        // context line above them. Each side must be parsed from the same pre-subhunk
+        // state, so the added line does not re-open the string for the context line below.
+        let input = "\
+--- a/a.js
++++ b/a.js
+@@ -1,3 +1,3 @@
+ const message = `Count:
+-${count}`;
++${Math.round(count)}`;
+ if (ready) render();
+";
+        let config =
+            integration_test_utils::make_config_from_args(&["--side-by-side", "--width", "120"]);
+        let output = integration_test_utils::run_delta(input, &config);
+        let stripped = strip_ansi_codes(&output);
+        let line_number = 9;
+        let line = stripped.lines().nth(line_number).unwrap();
+        let substring = "if (ready) render();";
+        let substring_begin = line.find(substring).unwrap();
+        ansi_test_utils::assert_line_has_syntax_highlighted_substring(
+            &output,
+            line_number,
+            substring_begin,
+            substring,
+            "a.js",
+            State::HunkZero(DiffType::Unified, None),
+            &config,
+        );
+    }
+
+    #[test]
     fn test_git_diff_is_unchanged_under_color_only() {
         let config = integration_test_utils::make_config_from_args(&["--color-only"]);
         let input = DIFF_WITH_TWO_ADDED_LINES;
