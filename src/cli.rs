@@ -34,7 +34,7 @@ const TERM_FALLBACK_WIDTH: usize = 79;
              For a coding agent to tell you what delta can do, and set it up and configure it, give it \
              the output of `delta --agent-instructions`.",
     version,
-    color = ColorChoice::Always,
+    color = ColorChoice::Auto,
     // output is wrapped by delta later:
     term_width = usize::MAX,
     max_term_width = usize::MAX,
