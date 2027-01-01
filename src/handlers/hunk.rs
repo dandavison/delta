@@ -113,6 +113,10 @@ impl StateMachine<'_> {
         {
             metadata.hold_combined_line(prefix);
         }
+        // The hunk has as many lines as its header says, so a line which is not a hunk line ends
+        // it. Without this, the diffstat of the next commit in `git log -p --stat --oneline` is
+        // taken for unchanged lines and loses its leading space.
+        let hunk_is_complete = self.hunk_lines_remaining == (0, 0);
         self.state = match new_state {
             Some(HunkMinus(diff_type, raw_line)) => {
                 if let HunkPlus(_, _) = self.state {
@@ -202,7 +206,21 @@ impl StateMachine<'_> {
                     self.painter.output_buffer.push('\r');
                 }
                 self.painter.output_buffer.push('\n');
-                State::HunkZero(Unified, None)
+                // "\ No newline at end of file" may still be followed by added lines.
+                if hunk_is_complete
+                    && !self.line.starts_with('\\')
+                    && matches!(
+                        self.state,
+                        HunkHeader(Unified, ..)
+                            | HunkMinus(Unified, _)
+                            | HunkZero(Unified, _)
+                            | HunkPlus(Unified, _)
+                    )
+                {
+                    State::Unknown
+                } else {
+                    State::HunkZero(Unified, None)
+                }
             }
         };
         self.painter.emit()?;
@@ -636,6 +654,33 @@ diff --git a/f b/f
 -- 
 2.55.0
 ";
+
+    #[test]
+    fn test_diff_stat_after_a_hunk_is_not_a_hunk_line() {
+        // `git log -p --stat --oneline`
+        let input = "\
+2222222 two
+ f | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/f b/f
+--- a/f
++++ b/f
+@@ -1 +1 @@
+-b
++c
+1111111 one
+ f | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+";
+        let output = run_delta(input, &make_config_from_args(&[]));
+        let output = strip_ansi_codes(&output);
+        assert!(
+            output.contains("\n1111111 one\n f | 2 +-\n 1 file changed"),
+            "{}",
+            output
+        );
+    }
 
     #[test]
     fn test_format_patch_series_later_patch_is_not_a_hunk() {
