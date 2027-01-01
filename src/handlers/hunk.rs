@@ -95,13 +95,20 @@ impl StateMachine<'_> {
             && self.hunk_lines_remaining.0 > 0
             && self.hunk_lines_remaining.1 > 0
             && !is_word_diff();
-        let new_state = new_line_state(
+        let mut new_state = new_line_state(
             &self.line,
             &self.raw_line,
             &self.state,
             empty_line_is_unchanged,
             self.config,
         );
+        if self.config.raw && self.line_ends_with_cr {
+            if let Some(HunkMinus(_, Some(raw)) | HunkPlus(_, Some(raw)) | HunkZero(_, Some(raw))) =
+                &mut new_state
+            {
+                raw.insert(raw.len() - 1, '\r');
+            }
+        }
         if let (
             Some(
                 HunkMinus(Combined(MergeParents::Prefix(prefix), _), _)

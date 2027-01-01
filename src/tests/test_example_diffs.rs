@@ -622,6 +622,38 @@ index 0000001..0000002 100644
         }
     }
 
+    const DIFF_WITH_MOVED_LINES: &str = "\
+diff --git a/f.txt b/f.txt
+--- a/f.txt
++++ b/f.txt
+@@ -1,3 +1,3 @@
+\x1b[34m context\x1b[m\r
+\x1b[1;35m-first\x1b[m\r
+\x1b[1;35m-second\x1b[m
+\x1b[1;36m+\x1b[m\x1b[1;36mfirst\x1b[m
+\x1b[1;36m+\x1b[m\x1b[1;36msecond\x1b[m\r
+";
+
+    #[test]
+    fn test_line_ending_changes_keep_moved_line_colors() {
+        let config = integration_test_utils::make_config_from_args(&[]);
+        let output = integration_test_utils::run_delta(DIFF_WITH_MOVED_LINES, &config);
+        assert!(!output.contains(['\r', '␍']), "{}", output);
+        let ansi = ansi::explain_ansi(&output, false);
+        assert!(ansi.contains("(bold purple)first"), "{}", ansi);
+        assert!(ansi.contains("(bold cyan)second"), "{}", ansi);
+    }
+
+    #[test]
+    fn test_raw_output_keeps_moved_line_endings() {
+        let config = integration_test_utils::make_config_from_args(&["--raw"]);
+        let output = integration_test_utils::run_delta(DIFF_WITH_MOVED_LINES, &config);
+        assert_eq!(
+            strip_ansi_codes(&output),
+            strip_ansi_codes(DIFF_WITH_MOVED_LINES)
+        );
+    }
+
     #[test]
     fn test_line_ending_changes_in_a_large_block_are_shown_once() {
         let (lf, crlf) = (numbered_lines(""), numbered_lines("\r"));
