@@ -301,7 +301,8 @@ impl<'p> Painter<'p> {
     /// painted so far: it is wrong if later added lines have a line ending that earlier ones did
     /// not. With --color-only, which must emit one line per input line, there is no note, so a
     /// subhunk longer than the buffers does not show line endings. A removed or added line that is
-    /// not paired with another line shows no '␍'.
+    /// not paired with another line shows no '␍'. Lines painted from the raw input, such as lines
+    /// Git colors as moved, also show no '␍'.
     fn show_line_endings(&mut self, subhunk_ends: bool) {
         if self.config.raw {
             return;
@@ -362,11 +363,17 @@ impl<'p> Painter<'p> {
             let (Some(m), Some(p)) = (minus_index, plus_index) else {
                 continue;
             };
-            let line = match (minus_ends_with_cr[m], plus_ends_with_cr[p]) {
-                (true, false) => &mut self.minus_lines[m].0,
-                (false, true) => &mut self.plus_lines[p].0,
+            let (line, state) = match (minus_ends_with_cr[m], plus_ends_with_cr[p]) {
+                (true, false) => &mut self.minus_lines[m],
+                (false, true) => &mut self.plus_lines[p],
                 _ => continue,
             };
+            if matches!(
+                state,
+                State::HunkMinus(_, Some(_)) | State::HunkPlus(_, Some(_))
+            ) {
+                continue;
+            }
             line.insert(line.len() - 1, '␍');
         }
     }
