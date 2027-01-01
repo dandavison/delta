@@ -765,18 +765,42 @@ fn strip_osc8_hyperlinks(s: &str) -> String {
     while let Some(idx) = rest.find("\x1b]8;") {
         out.push_str(&rest[..idx]);
         let after = &rest[idx + 4..];
-        let end_st = after.find("\x1b\\").map(|i| i + 2);
-        let end_bel = after.find('\x07').map(|i| i + 1);
-        match (end_st, end_bel) {
-            (Some(a), Some(b)) => rest = &after[a.min(b)..],
-            (Some(a), None) => rest = &after[a..],
-            (None, Some(b)) => rest = &after[b..],
-            (None, None) => {
-                rest = "";
-                break;
-            }
-        }
+        // Look for BEL only as far as ST: rendered markdown rarely has a BEL, so looking for one
+        // to the end of `s` at every link would take time quadratic in the length of a file.
+        let st = after.find("\x1b\\");
+        let bel = after[..st.unwrap_or(after.len())].find('\x07');
+        rest = match (bel, st) {
+            (Some(i), _) => &after[i + 1..],
+            (None, Some(i)) => &after[i + 2..],
+            (None, None) => "",
+        };
     }
     out.push_str(rest);
     out
+}
+
+#[cfg(all(test, feature = "tui"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_strip_osc8_hyperlinks() {
+        for (input, expected) in [
+            ("", ""),
+            ("no links \x1b[1mbold\x1b[0m", "no links \x1b[1mbold\x1b[0m"),
+            // Terminated by ST
+            ("a \x1b]8;;http://x\x1b\\b\x1b]8;;\x1b\\ c", "a b c"),
+            // Terminated by BEL
+            ("a \x1b]8;;http://x\x07b\x1b]8;;\x07 c", "a b c"),
+            // Each link ends at whichever terminator comes first
+            ("\x1b]8;;x\x07b\x1b]8;;\x1b\\ c", "b c"),
+            ("\x1b]8;;x\x1b\\b\x1b]8;;\x07 c", "b c"),
+            // A BEL in the text after a link stays
+            ("\x1b]8;;x\x1b\\b\x07\x1b]8;;\x1b\\ \x07c", "b\x07 \x07c"),
+            // Not terminated
+            ("a \x1b]8;;http://x", "a "),
+        ] {
+            assert_eq!(strip_osc8_hyperlinks(input), expected, "{input:?}");
+        }
+    }
 }
