@@ -1,7 +1,7 @@
 // Based on code from https://github.com/sharkdp/bat a1b9334a44a2c652f52dddaa83dbacba57372468
 // See src/utils/bat/LICENSE
 
-use std::io::{self, Write};
+use std::io::{self, IsTerminal, Write};
 
 use ansi_term::Colour::Green;
 use ansi_term::Style;
@@ -25,10 +25,10 @@ pub fn list_languages() -> std::io::Result<()> {
     languages.sort_by_key(|lang| lang.name.to_uppercase());
 
     let loop_through = false;
-    let colored_output = true;
 
     let stdout = io::stdout();
     let mut stdout = stdout.lock();
+    let colored_output = stdout.is_terminal();
 
     if loop_through {
         for lang in languages {
