@@ -91,6 +91,16 @@ impl StateMachine<'_> {
         Ok(handled_line)
     }
 
+    /// Draw the lines held for a merge conflict whose closing marker never came.
+    pub fn end_unclosed_merge_conflict(&mut self) -> std::io::Result<()> {
+        if let State::MergeConflict(merge_parents, _) = self.state.clone() {
+            // Not the name an earlier conflict closed with.
+            self.painter.merge_conflict_commit_names[Theirs] = None;
+            self.paint_buffered_merge_conflict_lines(&merge_parents)?;
+        }
+        Ok(())
+    }
+
     /// Advance the OSC 1717 line counters past the current line, which is in a
     /// merge conflict, and return its record.
     fn read_conflict_line(&mut self, merge_parents: &MergeParents) -> Option<Record> {
@@ -538,6 +548,37 @@ ancestor ⟶   HEAD │
                 "⟦1;a;5;;file⟧b",
             ]
         );
+    }
+
+    /// The closing marker can be gone, for instance from a half resolved conflict.
+    #[test]
+    fn test_merge_conflict_without_closing_marker_keeps_its_lines() {
+        let unclosed =
+            GIT_TOY_MERGE_CONFLICT_NO_CONTEXT.replace("++>>>>>>> 0c20c9d... wip\n", "  c\n");
+        let next_hunk = "@@@ -9,1 -9,1 +14,1 @@@\n  d\n";
+        let next_file = "\
+diff --git a/d b/d
+--- a/d
++++ b/d
+@@ -1 +1 @@
+-x
++d
+";
+        let config = integration_test_utils::make_config_from_args(&[]);
+        for rest in ["", next_hunk, next_file] {
+            let output = integration_test_utils::run_delta(&format!("{unclosed}{rest}"), &config);
+            let output = strip_ansi_codes(&output);
+            let mut lines = output.lines();
+            let expected = ["a", "b", "c", "d"];
+            for expected in &expected[..if rest.is_empty() { 3 } else { 4 }] {
+                assert!(
+                    lines.any(|line| line.trim() == *expected),
+                    "no {} in:\n{}",
+                    expected,
+                    output
+                );
+            }
+        }
     }
 
     const GIT_MERGE_CONFLICT_WITH_REMOVED_LINE: &str = "\

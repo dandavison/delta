@@ -191,6 +191,7 @@ impl<'a> StateMachine<'a> {
         }
 
         self.release_held_header_rows()?;
+        self.end_unclosed_merge_conflict()?;
         self.handle_pending_line_with_diff_name()?;
         self.painter.paint_buffered_minus_and_plus_lines();
         self.painter.emit()?;
@@ -229,6 +230,12 @@ impl<'a> StateMachine<'a> {
             && !handlers::diff_header::continues_file_header(&self.line)
         {
             self.release_held_header_rows()?;
+        }
+
+        // A line of a hunk starts with its prefix. Any other line ends the hunk, and with it a
+        // merge conflict whose closing marker never came.
+        if !(self.line.is_empty() || self.line.starts_with([' ', '+', '-', '\\'])) {
+            self.end_unclosed_merge_conflict()?;
         }
 
         // Every method named handle_* must return std::io::Result<bool>.
