@@ -352,6 +352,13 @@ index 0123456..1234567 100644
     }
 
     #[test]
+    fn test_removed_submodule_diff_shows_the_commit() {
+        DeltaTest::with_args(&["--width", "30"])
+            .with_input(SUBMODULE_REMOVED)
+            .expect_contains("Subproject commit ca030fd1a02225a6fc1a834c480276d9c97a8c6f");
+    }
+
+    #[test]
     fn test_sha256_submodule_diff() {
         DeltaTest::with_args(&["--width", "30"])
             .with_input(SUBMODULE_SHA256)
@@ -3038,6 +3045,16 @@ index ca030fd1a0..803be42ca4 160000
 @@ -1 +1 @@
 -Subproject commit ca030fd1a02225a6fc1a834c480276d9c97a8c6f
 +Subproject commit 803be42ca46af0fbc65b54a9abfb499389516939
+";
+
+    const SUBMODULE_REMOVED: &str = "\
+diff --git a/some_submodule b/some_submodule
+deleted file mode 160000
+index ca030fd1a0..0000000000
+--- a/some_submodule
++++ /dev/null
+@@ -1 +0,0 @@
+-Subproject commit ca030fd1a02225a6fc1a834c480276d9c97a8c6f
 ";
 
     const SUBMODULE_DIRTY_AT_SAME_COMMIT: &str = "\

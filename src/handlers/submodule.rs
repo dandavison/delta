@@ -35,7 +35,10 @@ impl StateMachine<'_> {
 
     #[inline]
     fn test_submodule_short_line(&self) -> bool {
+        // The row for both commits is drawn at the "+" line, so only take the "-" line of a
+        // hunk that has one: the hunk of a removed submodule does not.
         matches!(self.state, State::HunkHeader(_, _, _, _))
+            && self.hunk_lines_remaining == (1, 1)
             && self.line.starts_with("-Subproject commit ")
             || matches!(self.state, State::SubmoduleShort(_))
                 && self.line.starts_with("+Subproject commit ")
