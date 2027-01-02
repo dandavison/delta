@@ -582,7 +582,8 @@ fn make_grep_line_regex(regex_variant: GrepLineRegex) -> Regex {
         }
         GrepLineRegex::WithFileExtensionAndLineNumber | GrepLineRegex::WithFileExtension => {
             r"
-        (                        # 1. file name (colons not allowed)
+        (                        # 1. file name (colons not allowed after the drive)
+            (?:[A-Za-z]:[\\/])?      # a Windows drive, e.g. C:\
             [^:|\ ]                 # try to be strict about what a file path can start with
             [^:]*                   # anything
             [^\ ]\.[^.\ :=-]{1,10}  # extension
@@ -591,7 +592,8 @@ fn make_grep_line_regex(regex_variant: GrepLineRegex) -> Regex {
         }
         GrepLineRegex::WithFileExtensionNoSpaces => {
             r"
-        (                        # 1. file name (colons not allowed)
+        (                        # 1. file name (colons not allowed after the drive)
+            (?:[A-Za-z]:[\\/])?      # a Windows drive, e.g. C:\
             [^:|\ ]+                # try to be strict about what a file path can start with
             [^\ ]\.[^.\ :=-]{1,6}   # extension
         )
@@ -599,7 +601,8 @@ fn make_grep_line_regex(regex_variant: GrepLineRegex) -> Regex {
         }
         GrepLineRegex::WithoutSeparatorCharacters => {
             r"
-        (                        # 1. file name (colons not allowed)
+        (                        # 1. file name (colons not allowed after the drive)
+            (?:[A-Za-z]:[\\/])?      # a Windows drive, e.g. C:\
             [^:|\ =-]               # try to be strict about what a file path can start with
             [^:=-]*                 # anything except separators
             [^:\ ]                  # a file name cannot end with whitespace
@@ -1208,6 +1211,53 @@ mod tests {
                 submatches: None,
             })
         );
+    }
+
+    #[test]
+    fn test_parse_grep_windows_drive_letter() {
+        // rg prints such paths when it is given one to search
+        let _args = FakeParentArgs::for_scope(r"C:\tools\rg.exe -n foo C:\Users\Some One\x-y");
+
+        for (line, path, line_number, line_type) in [
+            (
+                r"C:\Users\Some One\x-y\a.rs:3:let a = 1;",
+                r"C:\Users\Some One\x-y\a.rs",
+                Some(3),
+                LineType::Match,
+            ),
+            (
+                r"C:\Users\Some One\x-y\a.rs-2-let a = 1;",
+                r"C:\Users\Some One\x-y\a.rs",
+                Some(2),
+                LineType::Context,
+            ),
+            (
+                "d:/src/a.rs:let a = 1;",
+                "d:/src/a.rs",
+                None,
+                LineType::Match,
+            ),
+            (
+                r"C:\src\Makefile:3:let a = 1;",
+                r"C:\src\Makefile",
+                Some(3),
+                LineType::Match,
+            ),
+        ] {
+            assert_eq!(
+                parse_grep_line(line),
+                Some(GrepLine {
+                    grep_type: GrepType::Classic,
+                    path: path.into(),
+                    line_number,
+                    line_type,
+                    code: "let a = 1;".into(),
+                    submatches: None,
+                }),
+                "{}",
+                line
+            );
+        }
     }
 
     #[test]
