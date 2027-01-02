@@ -265,7 +265,27 @@ fn write_config(config: &config::Config, writer: &mut dyn Write) -> std::io::Res
         tab_width = config.tab_cfg.width(),
         tokenization_regex = format_option_value(config.tokenization_regex.to_string()),
     )?;
+    // Environment variables that can interfere with delta's output but aren't
+    // delta options themselves — surfaced here since they're otherwise invisible
+    // (see https://github.com/dandavison/delta/issues/2151, where $LESSOPEN
+    // caused a phantom ANSI reset that took real effort to track down).
+    writeln!(
+        writer,
+        "    $LESSOPEN                     = {lessopen}
+    $LESS                         = {less}
+    $PAGER                        = {pager_env}",
+        lessopen = format_env_var("LESSOPEN"),
+        less = format_env_var("LESS"),
+        pager_env = format_env_var("PAGER"),
+    )?;
     Ok(())
+}
+
+fn format_env_var(name: &str) -> String {
+    match std::env::var(name) {
+        Ok(value) => format_option_value(value),
+        Err(_) => "unset".to_string(),
+    }
 }
 
 fn write_additional_styles(config: &config::Config, writer: &mut dyn Write) -> std::io::Result<()> {
@@ -500,6 +520,20 @@ mod tests {
     }
 
     #[test]
+    fn test_show_config_env_vars() {
+        let opt = integration_test_utils::make_options_from_args(&[]);
+        let mut writer = Cursor::new(vec![0; 1024]);
+        show_config(opt, &mut writer).unwrap();
+        let mut s = String::new();
+        writer.rewind().unwrap();
+        writer.read_to_string(&mut s).unwrap();
+        let s = ansi::strip_ansi_codes(&s);
+        assert!(s.contains("$LESSOPEN"));
+        assert!(s.contains("$LESS "));
+        assert!(s.contains("$PAGER"));
+    }
+
+    #[test]
     fn test_show_config_side_by_side_hunk() {
         let opt = integration_test_utils::make_options_from_args(&["--side-by-side=hunk"]);
         let mut writer = Vec::new();
@@ -518,6 +552,9 @@ mod tests {
         let keys: Vec<_> = output
             .lines()
             .map(|line| line.split_once('=').unwrap().0.trim())
+            // Environment variables are surfaced alongside the CLI options but
+            // are not CLI options, so they do not appear in the expected set.
+            .filter(|key| !key.starts_with('$'))
             .collect();
         let actual: BTreeSet<_> = keys.iter().copied().collect();
         assert_eq!(keys.len(), actual.len(), "duplicate config keys");
