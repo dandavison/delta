@@ -119,7 +119,8 @@ impl StateMachine<'_> {
         }
         let first_path = previous_path.is_none();
         let new_path = first_path || previous_path.as_deref() != Some(&grep_line.path);
-        let line_number_jump = previous_line < &grep_line.line_number.as_ref().map(|n| n - 1);
+        let line_number_jump =
+            previous_line < &grep_line.line_number.and_then(|n| n.checked_sub(1));
         // Emit a '--' section separator when output contains context lines (i.e. *grep option -A, -B, -C is in effect).
         let new_section = !new_path
             && (previous_line_type == Some(&LineType::Context)
@@ -1654,5 +1655,28 @@ mod tests {
         let output = crate::tests::integration_test_utils::run_delta(data, &config);
 
         assert!(!output.contains("\x1b]1717"), "{:?}", output);
+    }
+
+    #[test]
+    fn test_git_grep_line_zero_does_not_underflow() {
+        let _args = FakeParentArgs::for_scope("git grep foo");
+        let data = "config.yaml:0: foo\n";
+        let config = crate::tests::integration_test_utils::make_config_from_args(&[]);
+        let output = crate::tests::integration_test_utils::run_delta(data, &config);
+        let stripped = crate::ansi::strip_ansi_codes(&output);
+
+        assert!(stripped.contains("config.yaml"), "{:?}", stripped);
+        assert!(stripped.contains("foo"), "{:?}", stripped);
+    }
+
+    #[test]
+    fn test_grep_context_followed_by_line_zero_does_not_emit_separator() {
+        let _args = FakeParentArgs::for_scope("git grep -C 1 foo");
+        let data = "config.yaml-1- bar\nconfig.yaml:0: foo\n";
+        let config = crate::tests::integration_test_utils::make_config_from_args(&[]);
+        let output = crate::tests::integration_test_utils::run_delta(data, &config);
+        let stripped = crate::ansi::strip_ansi_codes(&output);
+
+        assert!(!stripped.contains("\n--\n"), "{:?}", stripped);
     }
 }
